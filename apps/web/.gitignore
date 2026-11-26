@@ -1,0 +1,17 @@
+# Next.js build & dependencies
+node_modules/
+.next/
+out/
+
+# Local environment secrets (never commit)
+.env
+.env.*
+!.env.example
+
+# Local SQLite/LibSQL database files
+data/*.db
+data/*.db-*
+
+# TypeScript build cache
+*.tsbuildinfo
+next-env.d.ts

@@ -1,0 +1,145 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #090b1a;
+  --glass-bg: rgba(15, 16, 23, 0.62);
+  --glass-bg-card: rgba(15, 16, 23, 0.72);
+  --glass-bg-strong: rgba(16, 17, 25, 0.90);
+  --glass-bg-side: rgba(13, 14, 21, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.11);
+  --glass-border-strong: rgba(255, 255, 255, 0.20);
+  --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --ink: #f3f4f8;
+  --ink-2: #a5a8b8;
+  --ink-3: #6e7285;
+  --accent: #8f9bff;
+  --accent-soft: rgba(143, 155, 255, 0.16);
+  --accent-border: rgba(143, 155, 255, 0.38);
+  --teal: #5eead4;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --err: #f87171;
+}
+
+body[data-scene="sunset"] {
+  --bg-canvas: #160a10;
+  --accent: #f6a98a;
+  --accent-soft: rgba(246, 169, 138, 0.16);
+  --accent-border: rgba(246, 169, 138, 0.38);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg-canvas);
+  color: var(--ink);
+  font-family: var(--font-sans), "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  transition: background 0.6s ease;
+}
+
+.font-display {
+  font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;
+}
+
+code,
+pre,
+kbd,
+.font-mono {
+  font-family: var(--font-mono), "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-blueprint-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 35%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 35%, transparent 100%);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.glass-panel {
+  background: rgba(15, 16, 24, 0.78);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  backdrop-filter: blur(12px) saturate(135%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), 0 16px 40px rgba(0, 0, 0, 0.42);
+  contain: layout style;
+}
+
+.glass-strong {
+  background: rgba(14, 15, 23, 0.95);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: var(--glass-specular), 0 24px 68px rgba(0, 0, 0, 0.68);
+  contain: layout style;
+}
+
+@keyframes pfShimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
+}
+
+.pf-shimmer-bar {
+  background: linear-gradient(90deg, transparent, var(--accent), var(--teal), transparent);
+  animation: pfShimmer 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+@keyframes pfRadarSweep {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.pf-radar-sweep {
+  animation: pfRadarSweep 2.2s linear infinite;
+  will-change: transform;
+}
+
+@keyframes pfPulseRing {
+  0% { transform: scale(0.75); opacity: 0.75; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+
+.pf-pulse-ring {
+  animation: pfPulseRing 1.8s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-shimmer-bar,
+  .pf-radar-sweep,
+  .pf-pulse-ring { animation: none; }
+}
+
+/* Obsidian Liquid Glass overrides for React Flow & Mermaid */
+.react-flow {
+  --xy-background-color-default: transparent;
+  --xy-controls-button-background-color-default: rgba(15, 16, 23, 0.86);
+  --xy-controls-button-background-color-hover-default: rgba(34, 38, 56, 0.96);
+  --xy-controls-button-color-default: #cfd4e6;
+  --xy-controls-button-border-color-default: rgba(255, 255, 255, 0.12);
+}
+
+.react-flow__controls {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.mermaid-svg-wrap svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}

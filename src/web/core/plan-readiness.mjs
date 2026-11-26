@@ -73,6 +73,18 @@ export function masalahStrukturRencana(docs, starter){
   /* starter aktif: fondasi sudah ada di bundel, task pertama = migrasi/delta bukan scaffold (samakan dgn worker.auditPlan) */
   if(!starter && !KATA_SCAFFOLD.test(judul))
     out.push("task pertama '" + potongTeks(pertama.title, 48) + "' bukan scaffold — tidak ada yang menyiapkan file dasar proyek");
+  if(!starter && KATA_SCAFFOLD.test(judul)){
+    const scaffoldFiles = new Set((Array.isArray(pertama.files_or_areas) ? pertama.files_or_areas : [])
+      .map(file=>String(file).replace(/\\/g, "/").toLowerCase()));
+    if(!scaffoldFiles.has("package.json")) out.push("task scaffold pertama wajib membuat package.json");
+    if(!scaffoldFiles.has(".gitignore")) out.push("task scaffold pertama wajib membuat .gitignore");
+    const scaffoldText = [pertama.title, pertama.description,
+      ...(Array.isArray(pertama.acceptance_criteria) ? pertama.acceptance_criteria : []),
+      pertama.verification].join(" ");
+    for(const entry of ["node_modules/", "exports/", "exports-test/", "dist/"])
+      if(!scaffoldText.toLowerCase().includes(entry))
+        out.push("task scaffold pertama wajib memastikan .gitignore mengabaikan " + entry);
+  }
   for(const t of list){
     const id = t.id || "task";
     const raw = String(t.verification || "").trim();

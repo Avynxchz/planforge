@@ -1,0 +1,105 @@
+import fs from "node:fs";
+import path from "node:path";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import {
+  buildPlanforgeBundleFiles,
+  createZipBuffer,
+  defaultGatesConfig,
+  type GatesConfigV2
+} from "@/lib/plan-engine/connect-bundle";
+import {
+  parseBriefDoc,
+  parsePrdDoc,
+  parseRoadmapDoc,
+  parseTasksDoc
+} from "@/lib/plan-engine/normalize";
+import type { PlanBundle } from "@/lib/plan-engine/schema";
+
+export const runtime = "nodejs";
+
+const ExportRequestSchema = z.object({
+  starterId: z.string().optional().default(""),
+  domainPack: z.string().optional().default("auto"),
+  agentKey: z.string().optional().default("agy"),
+  projectDir: z.string().optional().default(""),
+  gates: z.unknown().optional(),
+  docs: z.object({
+    brief: z.unknown().optional(),
+    prd: z.unknown().optional(),
+    roadmap: z.unknown().optional(),
+    tasks: z.unknown().optional()
+  })
+});
+
+function findRootWorkerFile(): string | null {
+  const candidates = [
+    path.resolve(process.cwd(), "../../worker.mjs"),
+    path.resolve(process.cwd(), "../worker.mjs"),
+    path.resolve(process.cwd(), "worker.mjs")
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+export async function POST(req: Request) {
+  try {
+    const raw = await req.json();
+    const parsed = ExportRequestSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json({ ok: false, error: "Payload ekspor ZIP tidak valid." }, { status: 400 });
+    }
+    const input = parsed.data;
+    const bundle: PlanBundle = {
+      brief: input.docs.brief ? parseBriefDoc(input.docs.brief) : undefined,
+      prd: input.docs.prd ? parsePrdDoc(input.docs.prd) : undefined,
+      roadmap: input.docs.roadmap ? parseRoadmapDoc(input.docs.roadmap) : undefined,
+      tasks: input.docs.tasks ? parseTasksDoc(input.docs.tasks) : undefined
+    };
+
+    const gates: GatesConfigV2 =
+      input.gates && typeof input.gates === "object"
+        ? { ...defaultGatesConfig(input.agentKey), ...(input.gates as Partial<GatesConfigV2>) }
+        : defaultGatesConfig(input.agentKey);
+
+    const files = buildPlanforgeBundleFiles({
+      bundle,
+      gates,
+      starterId: input.starterId,
+      domainPack: input.domainPack,
+      projectDir: input.projectDir,
+      agentKey: input.agentKey
+    });
+
+    const zipEntries: Array<{ name: string; content: string | Uint8Array }> = files.map((f) => ({
+      name: f.path,
+      content: f.content
+    }));
+
+    const workerPath = findRootWorkerFile();
+    if (workerPath) {
+      zipEntries.push({
+        name: "worker.mjs",
+        content: fs.readFileSync(workerPath)
+      });
+    }
+
+    const zipBytes = createZipBuffer(zipEntries);
+    const slug = (bundle.prd?.project_name || bundle.brief?.project_name || "planforge")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32) || "planforge";
+
+    return new Response(Buffer.from(zipBytes), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/zip",
+        "Content-Disposition": `attachment; filename="planforge-${slug}.zip"`,
+        "Cache-Control": "no-store"
+      }
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  }
+}

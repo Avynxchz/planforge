@@ -1,0 +1,1697 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  KeyRound,
+  RefreshCw,
+  X
+} from "lucide-react";
+import { CURATED_MODELS, formatModelName, PROVIDERS, type ProviderId } from "@/lib/ai/providers";
+import { defaultGatesConfig, type ConnectMetaV2, type GatesConfigV2 } from "@/lib/plan-engine/connect-bundle";
+import { applyDiscoveryAnswersV2 } from "@/lib/plan-engine/normalize";
+import type { BriefDoc, HealthIssue, HealthReport, PlanStageKey, TaskItem, TasksDoc } from "@/lib/plan-engine/schema";
+import type { StarterBlueprint } from "@/lib/plan-engine/starters";
+import { AtmoCanvas } from "./AtmoCanvas";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { HomeComposer, type ComposerMode } from "./HomeComposer";
+import { Sidebar } from "./Sidebar";
+import { BriefStudioView, HealthStudioView } from "./studio/BriefHealthViews";
+import { useLiveLedgerSync } from "./workspace/useLiveLedgerSync";
+import {
+  BYOK_STORAGE_KEY,
+  DEFAULT_BYOK,
+  getDiscoveryQuestionCount,
+  getNextMissingStage,
+  hasUnansweredDiscovery,
+  makeBlankPlan
+} from "./workspace/workspace-helpers";
+import { FloatingTopControls, WorkspaceHeader } from "./workspace/WorkspaceHeader";
+import {
+  CommandPaletteModal,
+  EmptyStageView,
+  GuideDrawer,
+  PipelineProgressCard
+} from "./workspace/WorkspaceOverlays";
+
+const PanelSkeleton = () => (
+  <div className="glass-panel flex min-h-[260px] items-center justify-center rounded-2xl p-6 text-xs text-[#8d92a6]">
+    Memuat modul PlanForge Studio...
+  </div>
+);
+
+const AuthModal = dynamic(() => import("./AuthModal").then((m) => m.AuthModal), { ssr: false });
+const ByokModal = dynamic(() => import("./ByokModal").then((m) => m.ByokModal), { ssr: false });
+const WebChatModal = dynamic(() => import("./WebChatModal").then((m) => m.WebChatModal), { ssr: false });
+const DiscoveryWizard = dynamic(
+  () => import("./DiscoveryWizard").then((m) => m.DiscoveryWizard),
+  { ssr: false, loading: PanelSkeleton }
+);
+const PrdStudioView = dynamic(
+  () => import("./studio/PrdStudioView").then((m) => m.PrdStudioView),
+  { ssr: false, loading: PanelSkeleton }
+);
+const RoadmapFlowView = dynamic(
+  () => import("./studio/RoadmapFlowView").then((m) => m.RoadmapFlowView),
+  { ssr: false, loading: PanelSkeleton }
+);
+const TasksBoardView = dynamic(
+  () => import("./studio/TasksBoardView").then((m) => m.TasksBoardView),
+  { ssr: false, loading: PanelSkeleton }
+);
+const ChatRefineView = dynamic(
+  () => import("./studio/ChatRefineView").then((m) => m.ChatRefineView),
+  { ssr: false, loading: PanelSkeleton }
+);
+const ConnectHubView = dynamic(
+  () => import("./hubs/ConnectHubView").then((m) => m.ConnectHubView),
+  { ssr: false, loading: PanelSkeleton }
+);
+const MonitorHubView = dynamic(
+  () => import("./hubs/MonitorHubView").then((m) => m.MonitorHubView),
+  { ssr: false, loading: PanelSkeleton }
+);
+const GatesHubView = dynamic(
+  () => import("./hubs/GatesHubView").then((m) => m.GatesHubView),
+  { ssr: false, loading: PanelSkeleton }
+);
+const TemplatesHubView = dynamic(
+  () => import("./hubs/TemplatesHubView").then((m) => m.TemplatesHubView),
+  { ssr: false, loading: PanelSkeleton }
+);
+import type { MonitorSnapshot } from "./hubs/MonitorHubView";
+import type { WebChatImportedPayload } from "./WebChatModal";
+import type {
+  ActivePlanRecord,
+  AuthUser,
+  ByokConfig,
+  ChatMessageItem,
+  NavSection,
+  RevisionItem,
+  SessionSummary,
+  StageKey,
+  StudioTab
+} from "./types";
+
+export function WorkspaceShell() {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [plan, setPlan] = useState<ActivePlanRecord>(() => makeBlankPlan());
+  const [nav, setNav] = useState<NavSection>("home");
+  const [studioTab, setStudioTab] = useState<StudioTab>("prd");
+  const [sideCollapsed, setSideCollapsed] = useState(false);
+  const [mobileSideOpen, setMobileSideOpen] = useState(false);
+
+  const [byok, setByok] = useState<ByokConfig>(DEFAULT_BYOK);
+  const lastLiveProviderRef = useRef<ProviderId>("openrouter");
+
+  const [byokOpen, setByokOpen] = useState(false);
+  const [byokStage, setByokStage] = useState<StageKey>("clarify");
+  const [webChatMode, setWebChatMode] = useState(false);
+  const [webChatOpen, setWebChatOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [cmdkQuery, setCmdkQuery] = useState("");
+  const [pendingDeleteSession, setPendingDeleteSession] = useState<{ id: string; title: string } | null>(null);
+  const [deletingSession, setDeletingSession] = useState(false);
+  const [toast, setToast] = useState("");
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Generation state
+  const [runningStage, setRunningStage] = useState<StageKey | null>(null);
+  const [runProgressMsg, setRunProgressMsg] = useState("");
+  const [runElapsedSec, setRunElapsedSec] = useState(0);
+  const [runError, setRunError] = useState<{ stage: StageKey; message: string } | null>(null);
+  const [pendingDiscovery, setPendingDiscovery] = useState<BriefDoc | null>(null);
+  const [focusFeature, setFocusFeature] = useState<string | null>(null);
+  const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessageItem[]>([]);
+  const [revisions, setRevisions] = useState<RevisionItem[]>([]);
+  const [refining, setRefining] = useState(false);
+  const [restoringRevId, setRestoringRevId] = useState<string | null>(null);
+  const planRef = useRef(plan);
+  planRef.current = plan;
+  const abortRef = useRef<AbortController | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast("");
+    }, 2800);
+  }, []);
+
+  // Load non-secret BYOK preferences from localStorage (keys themselves stay in memory or encrypted server vault)
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(BYOK_STORAGE_KEY) || "null");
+      if (saved && typeof saved === "object") {
+        setByok((prev) => {
+          const nextProv: ProviderId =
+            saved.provider && PROVIDERS[saved.provider as ProviderId] ? saved.provider : prev.provider;
+          const nextBase =
+            nextProv === "demo"
+              ? "demo"
+              : saved.baseUrl && saved.baseUrl !== "demo"
+                ? saved.baseUrl
+                : PROVIDERS[nextProv].baseUrl;
+          return {
+            ...prev,
+            provider: nextProv,
+            baseUrl: nextBase,
+            reasoningEffort: saved.reasoningEffort || prev.reasoningEffort,
+            interactiveClarify: saved.interactiveClarify !== false,
+            stageModels: saved.stageModels ? { ...prev.stageModels, ...saved.stageModels } : prev.stageModels
+          };
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          BYOK_STORAGE_KEY,
+          JSON.stringify({
+            provider: byok.provider,
+            baseUrl: byok.baseUrl,
+            reasoningEffort: byok.reasoningEffort,
+            interactiveClarify: byok.interactiveClarify,
+            stageModels: byok.stageModels
+          })
+        );
+        if (byok.provider !== "demo") lastLiveProviderRef.current = byok.provider;
+      } catch {
+        // ignore
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [byok.provider, byok.baseUrl, byok.reasoningEffort, byok.interactiveClarify, byok.stageModels]);
+
+  useEffect(() => {
+    if (!runningStage) {
+      setRunElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const id = setInterval(() => {
+      setRunElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [runningStage]);
+
+  const refreshSessions = useCallback(async () => {
+    try {
+      const res = await fetch("/api/plans", { cache: "no-store" });
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.sessions)) {
+        setSessions(data.sessions);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const refreshSavedKeyHints = useCallback(async () => {
+    try {
+      const res = await fetch("/api/keys", { cache: "no-store" });
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.keys)) {
+        const hints: Record<string, string> = {};
+        for (const k of data.keys) hints[k.provider] = k.keyHint;
+        setByok((prev) => ({ ...prev, savedKeyHints: hints }));
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const refreshPlanHistory = useCallback(async (planId: string) => {
+    if (!planId) {
+      setChatMessages([]);
+      setRevisions([]);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/plans/${planId}/chat`, { cache: "no-store" });
+      const data = await res.json();
+      if (data.ok) {
+        setChatMessages(Array.isArray(data.messages) ? data.messages : []);
+        setRevisions(Array.isArray(data.revisions) ? data.revisions : []);
+      }
+    } catch {
+      // ignore transient error
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPlanHistory(plan.id);
+  }, [plan.id, refreshPlanHistory]);
+
+  // Initial bootstrap: Auth + Saved Keys + DB Sessions in parallel (zero waterfall)
+  useEffect(() => {
+    void (async () => {
+      const [meOutcome] = await Promise.allSettled([
+        fetch("/api/auth/me", { cache: "no-store" }).then((r) => r.json()),
+        refreshSessions()
+      ]);
+      if (meOutcome.status === "fulfilled" && meOutcome.value?.ok && meOutcome.value?.user) {
+        setUser(meOutcome.value.user);
+        void refreshSavedKeyHints();
+      }
+    })();
+  }, [refreshSessions, refreshSavedKeyHints]);
+
+  // Global keyboard shortcuts (Ctrl+K, Escape)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdkOpen((v) => !v);
+        setCmdkQuery("");
+      } else if (e.key === "Escape") {
+        setCmdkOpen(false);
+        setGuideOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  async function ensurePersistedPlan(current: ActivePlanRecord): Promise<ActivePlanRecord> {
+    if (current.id) return current;
+    const res = await fetch("/api/plans", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: current.title,
+        idea: current.idea,
+        domainPack: current.domainPack,
+        starterId: current.starterId,
+        language: current.language,
+        targetAgent: current.targetAgent,
+        audience: current.audience,
+        constraints: current.constraints
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || "Gagal membuat sesi baru.");
+    const created: ActivePlanRecord = { ...current, id: data.plan.id, title: data.plan.title };
+    setPlan(created);
+    await refreshSessions();
+    return created;
+  }
+
+  async function savePlanToDb(next: ActivePlanRecord) {
+    if (!next.id) return;
+    try {
+      await fetch(`/api/plans/${next.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: next.title,
+          idea: next.idea,
+          domainPack: next.domainPack,
+          starterId: next.starterId,
+          language: next.language,
+          targetAgent: next.targetAgent,
+          audience: next.audience,
+          constraints: next.constraints,
+          status: next.status,
+          brief: next.brief,
+          prd: next.prd,
+          roadmap: next.roadmap,
+          tasks: next.tasks,
+          health: next.health,
+          gates: next.gates,
+          connectMeta: next.connectMeta
+        })
+      });
+      await refreshSessions();
+    } catch {
+      // ignore transient save error
+    }
+  }
+
+  function handleUpdatePlanField(patch: Partial<ActivePlanRecord>) {
+    setPlan((prev) => {
+      const next = { ...prev, ...patch };
+      if (next.id) {
+        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = setTimeout(() => {
+          void savePlanToDb(next);
+        }, 500);
+      }
+      return next;
+    });
+  }
+
+  async function handleNewPlan() {
+    if (runningStage) {
+      showToast("Tunggu proses selesai atau klik Stop sebelum buat sesi baru.");
+      return;
+    }
+    if (plan.id) await savePlanToDb(plan);
+    setPendingDiscovery(null);
+    setRunError(null);
+    setFocusFeature(null);
+    setFocusTaskId(null);
+    setChatMessages([]);
+    setRevisions([]);
+    setPlan(makeBlankPlan(""));
+    setNav("home");
+    showToast("Sesi baru siap — sesi sebelumnya tersimpan aman di sidebar");
+  }
+
+  async function handleSelectSession(id: string) {
+    if (runningStage) {
+      showToast("Tunggu proses selesai atau klik Stop sebelum berpindah sesi.");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/plans/${id}`, { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.error || "Gagal membuka sesi.");
+        return;
+      }
+      const p = data.plan;
+      const loaded: ActivePlanRecord = {
+        id: p.id,
+        title: p.title || "Sesi baru",
+        idea: p.idea || "",
+        domainPack: p.domainPack || "auto",
+        starterId: p.starterId || "",
+        language: p.language || "Bahasa Indonesia",
+        targetAgent: p.targetAgent || "Antigravity",
+        audience: p.audience || "",
+        constraints: p.constraints || "",
+        status: p.status || "draft",
+        brief: p.brief || null,
+        prd: p.prd || null,
+        roadmap: p.roadmap || null,
+        tasks: p.tasks || null,
+        health: p.health || null,
+        gates: p.gates || defaultGatesConfig("agy"),
+        connectMeta: p.connectMeta || null
+      };
+      setPendingDiscovery(
+        byok.interactiveClarify && hasUnansweredDiscovery(loaded.brief, loaded.prd)
+          ? loaded.brief
+          : null
+      );
+      setRunError(null);
+      setFocusFeature(null);
+      setFocusTaskId(null);
+      setPlan(loaded);
+      if (loaded.prd || loaded.tasks || loaded.brief) {
+        setNav("studio");
+        setStudioTab(loaded.tasks ? "tasks" : loaded.prd ? "prd" : "brief");
+      } else {
+        setNav("home");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  function handleDeleteSession(id: string) {
+    if (runningStage) {
+      showToast("Hentikan pipeline sebelum menghapus sesi.");
+      return;
+    }
+    const target = sessions.find((s) => s.id === id);
+    setPendingDeleteSession({
+      id,
+      title: target?.title || (plan.id === id ? plan.title : "Sesi proyek")
+    });
+  }
+
+  async function confirmDeleteSession() {
+    if (!pendingDeleteSession || deletingSession) return;
+    const { id } = pendingDeleteSession;
+    setDeletingSession(true);
+    try {
+      const res = await fetch(`/api/plans/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        showToast("Gagal menghapus sesi proyek.");
+        return;
+      }
+      if (plan.id === id) {
+        setPlan(makeBlankPlan(""));
+        setNav("home");
+      }
+      setPendingDeleteSession(null);
+      await refreshSessions();
+      showToast("Sesi dihapus");
+    } catch {
+      showToast("Gagal menghapus sesi proyek.");
+    } finally {
+      setDeletingSession(false);
+    }
+  }
+
+  async function callStageApi(
+    stage: PlanStageKey,
+    currentPlan: ActivePlanRecord,
+    activeByok: ByokConfig,
+    signal: AbortSignal,
+    opts?: { milestoneIndex?: number; progressMsg?: string; isLastChunk?: boolean }
+  ): Promise<ActivePlanRecord> {
+    setRunningStage(stage);
+    const labelMap: Record<PlanStageKey, string> = {
+      clarify: "Brief & Discovery",
+      prd: "PRD, ERD & API Contracts",
+      roadmap: "Roadmap Milestone",
+      tasks: "Daftar Task Eksekusi"
+    };
+    setRunProgressMsg(opts?.progressMsg || `Sedang membangun: ${labelMap[stage]}...`);
+
+    const res = await fetch("/api/plan/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({
+        stage,
+        provider: activeByok.provider,
+        baseUrl: activeByok.baseUrl,
+        apiKey: activeByok.apiKey,
+        model: activeByok.stageModels[stage] || "",
+        reasoningEffort: activeByok.reasoningEffort,
+        ...(typeof opts?.milestoneIndex === "number" ? { milestoneIndex: opts.milestoneIndex } : {}),
+        config: {
+          idea: currentPlan.idea,
+          projectName: currentPlan.title === "Sesi baru" ? "" : currentPlan.title,
+          audience: currentPlan.audience,
+          constraints: currentPlan.constraints,
+          language: currentPlan.language,
+          targetAgent: currentPlan.targetAgent,
+          domainPack: currentPlan.domainPack,
+          starterId: currentPlan.starterId
+        },
+        docs: {
+          brief: currentPlan.brief,
+          prd: currentPlan.prd,
+          roadmap: currentPlan.roadmap,
+          tasks: currentPlan.tasks
+        }
+      })
+    });
+
+    const rawText = await res.text();
+    let data: {
+      ok?: boolean;
+      error?: string;
+      domainPack?: ActivePlanRecord["domainPack"];
+      bundle?: {
+        brief?: ActivePlanRecord["brief"];
+        prd?: ActivePlanRecord["prd"];
+        roadmap?: ActivePlanRecord["roadmap"];
+        tasks?: ActivePlanRecord["tasks"];
+      };
+      health?: ActivePlanRecord["health"];
+    } = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      throw new Error(
+        `Server mengembalikan respons tidak valid (HTTP ${res.status}): ${rawText.slice(0, 180) || "empty response"}`
+      );
+    }
+
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `Tahap ${stage} gagal (HTTP ${res.status})`);
+    }
+
+    const isDoneAll = stage === "tasks" && opts?.isLastChunk !== false;
+    const updated: ActivePlanRecord = {
+      ...currentPlan,
+      title:
+        data.bundle?.prd?.project_name ||
+        data.bundle?.brief?.project_name ||
+        currentPlan.title,
+      domainPack: currentPlan.domainPack === "auto" ? data.domainPack || "auto" : currentPlan.domainPack,
+      brief: data.bundle?.brief || currentPlan.brief,
+      prd: data.bundle?.prd || currentPlan.prd,
+      roadmap: data.bundle?.roadmap || currentPlan.roadmap,
+      tasks: data.bundle?.tasks || currentPlan.tasks,
+      health: data.health || currentPlan.health,
+      status: isDoneAll ? "ready" : "in_progress"
+    };
+    setPlan(updated);
+    await savePlanToDb(updated);
+    return updated;
+  }
+
+  async function runPipelineFrom(
+    startStage: PlanStageKey,
+    initialPlan: ActivePlanRecord,
+    activeByok: ByokConfig,
+    skipDiscoveryPause = false
+  ) {
+    if (abortRef.current) {
+      showToast("Pipeline masih berjalan. Klik Stop terlebih dahulu jika ingin mengulang.");
+      return;
+    }
+    if (!initialPlan.idea.trim()) {
+      showToast("Tulis ide proyek terlebih dahulu.");
+      return;
+    }
+    const prof = PROVIDERS[activeByok.provider];
+    const hasKey =
+      activeByok.provider === "demo" ||
+      !prof.needsKey ||
+      Boolean(activeByok.apiKey.trim()) ||
+      Boolean(activeByok.savedKeyHints[activeByok.provider]);
+
+    if (!hasKey) {
+      setByokStage(startStage);
+      setByokOpen(true);
+      showToast(`Isi API key ${prof.label} di BYOK Studio atau pilih mode Demo.`);
+      return;
+    }
+
+    setRunError(null);
+    setPendingDiscovery(null);
+    setNav("studio");
+
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    let current = await ensurePersistedPlan(initialPlan);
+    const stages: PlanStageKey[] = ["clarify", "prd", "roadmap", "tasks"];
+    const startIdx = stages.indexOf(startStage);
+    let activeStage: PlanStageKey = startStage;
+
+    try {
+      for (let i = Math.max(0, startIdx); i < stages.length; i++) {
+        const st = stages[i];
+        activeStage = st;
+
+        if (
+          st === "tasks" &&
+          activeByok.provider !== "demo" &&
+          current.roadmap &&
+          current.roadmap.milestones.length > 1
+        ) {
+          const milestones = current.roadmap.milestones;
+          for (let mIdx = 0; mIdx < milestones.length; mIdx++) {
+            const ms = milestones[mIdx];
+            current = await callStageApi("tasks", current, activeByok, ctrl.signal, {
+              milestoneIndex: mIdx,
+              isLastChunk: mIdx === milestones.length - 1,
+              progressMsg: `Menyusun Task Milestone ${mIdx + 1}/${milestones.length}: ${ms.title}...`
+            });
+            setStudioTab("tasks");
+          }
+          setStudioTab(current.health && !current.health.ready ? "health" : "tasks");
+          continue;
+        }
+
+        current = await callStageApi(st, current, activeByok, ctrl.signal);
+        if (st === "clarify") {
+          setStudioTab("brief");
+          if (
+            activeByok.interactiveClarify &&
+            !skipDiscoveryPause &&
+            current.brief &&
+            getDiscoveryQuestionCount(current.brief) > 0
+          ) {
+            setPendingDiscovery(current.brief);
+            setRunningStage(null);
+            setRunProgressMsg("");
+            return;
+          }
+        } else if (st === "prd") {
+          setStudioTab("prd");
+        } else if (st === "roadmap") {
+          setStudioTab("roadmap");
+        } else if (st === "tasks") {
+          setStudioTab(current.health && !current.health.ready ? "health" : "tasks");
+        }
+      }
+      showToast("Rencana proyek berhasil dibangun & tersimpan di database!");
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        showToast("Pipeline dihentikan. Tahap yang sudah selesai tetap tersimpan.");
+      } else {
+        const message = err instanceof Error ? err.message : String(err);
+        setRunError({ stage: activeStage, message });
+      }
+    } finally {
+      setRunningStage(null);
+      setRunProgressMsg("");
+      abortRef.current = null;
+    }
+  }
+
+  async function handleDiscoveryComplete(answers: Array<{ question_id: string; answer: string }>) {
+    if (!plan.brief) return;
+    const answeredBrief = applyDiscoveryAnswersV2(plan.brief, answers);
+    const updated: ActivePlanRecord = { ...plan, brief: answeredBrief };
+    setPlan(updated);
+    setPendingDiscovery(null);
+    await savePlanToDb(updated);
+    await runPipelineFrom("prd", updated, byok, true);
+  }
+
+  async function handleWebChatImported(imported: WebChatImportedPayload) {
+    const persisted = await ensurePersistedPlan(plan);
+    const updated: ActivePlanRecord = {
+      ...persisted,
+      title:
+        imported.bundle.prd?.project_name ||
+        imported.bundle.brief?.project_name ||
+        persisted.title,
+      domainPack: persisted.domainPack === "auto" ? imported.domainPack : persisted.domainPack,
+      brief: imported.bundle.brief || persisted.brief,
+      prd: imported.bundle.prd || persisted.prd,
+      roadmap: imported.bundle.roadmap || persisted.roadmap,
+      tasks: imported.bundle.tasks || persisted.tasks,
+      health: imported.health,
+      status: "ready"
+    };
+    setPlan(updated);
+    setPendingDiscovery(null);
+    setRunError(null);
+    setWebChatOpen(false);
+    await savePlanToDb(updated);
+    setNav("studio");
+    setStudioTab(
+      imported.health && !imported.health.ready
+        ? "health"
+        : updated.tasks?.tasks.length
+          ? "tasks"
+          : "prd"
+    );
+    showToast(
+      `Impor Web Chat sukses: ${imported.stats.features} fitur · ${imported.stats.tasks} task (Skor Health ${imported.stats.healthScore}).`
+    );
+  }
+
+  async function handleQuickDemo(domain: "pos-fnb" | "game-3d") {
+    const demoByok: ByokConfig = { ...byok, provider: "demo", baseUrl: "demo", verified: true };
+    setByok(demoByok);
+    const seedIdea =
+      domain === "game-3d"
+        ? "Game 3D eksplorasi antariksa di browser pakai Three.js 60 FPS tanpa backend dan simpan progres di localStorage."
+        : "Aplikasi kasir warung FnB di HP dengan QR menu, snapshot harga, rekap omzet harian CSV, dan mode offline-first.";
+    const fresh: ActivePlanRecord = {
+      ...makeBlankPlan(""),
+      idea: seedIdea,
+      domainPack: domain
+    };
+    setPlan(fresh);
+    await runPipelineFrom("clarify", fresh, demoByok, true);
+  }
+
+  async function handleAutoRepair() {
+    if (!plan.prd || !plan.health) return;
+    setRunningStage("audit");
+    setRunProgressMsg("Menjalankan Auto-Repair konvergen (Cherry-Pick)...");
+    setRunError(null);
+    try {
+      const res = await fetch("/api/plan/repair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: byok.provider,
+          baseUrl: byok.baseUrl,
+          apiKey: byok.apiKey,
+          model: byok.stageModels.audit || byok.stageModels.prd,
+          reasoningEffort: byok.reasoningEffort,
+          config: {
+            idea: plan.idea,
+            projectName: plan.title,
+            domainPack: plan.domainPack,
+            starterId: plan.starterId
+          },
+          docs: {
+            brief: plan.brief,
+            prd: plan.prd,
+            roadmap: plan.roadmap,
+            tasks: plan.tasks
+          }
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setRunError({ stage: "audit", message: data.error || "Auto-Repair gagal." });
+        return;
+      }
+      const next: ActivePlanRecord = {
+        ...plan,
+        brief: data.bundle?.brief || plan.brief,
+        prd: data.bundle?.prd || plan.prd,
+        roadmap: data.bundle?.roadmap || plan.roadmap,
+        tasks: data.bundle?.tasks || plan.tasks,
+        health: data.health || plan.health
+      };
+      setPlan(next);
+      await savePlanToDb(next);
+      showToast(
+        `Auto-Repair selesai: ${data.summary?.beforeBlockers || 0} -> ${data.summary?.afterBlockers || 0} blocker.`
+      );
+    } finally {
+      setRunningStage(null);
+      setRunProgressMsg("");
+    }
+  }
+
+  async function handleReevaluateHealth() {
+    if (!plan.prd && !plan.tasks && !plan.roadmap) return;
+    try {
+      const res = await fetch("/api/plan/health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          starterId: plan.starterId,
+          docs: {
+            brief: plan.brief,
+            prd: plan.prd,
+            roadmap: plan.roadmap,
+            tasks: plan.tasks
+          }
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.error || "Gagal mengecek Health.");
+        return;
+      }
+      const next: ActivePlanRecord = {
+        ...plan,
+        brief: data.bundle?.brief || plan.brief,
+        prd: data.bundle?.prd || plan.prd,
+        roadmap: data.bundle?.roadmap || plan.roadmap,
+        tasks: data.bundle?.tasks || plan.tasks,
+        health: data.health || plan.health
+      };
+      setPlan(next);
+      await savePlanToDb(next);
+      showToast(
+        `Health diperbarui: skor ${data.health?.score ?? 0} (${data.health?.blockers?.length ?? 0} blocker).`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  function handleUpdateTaskStatus(taskId: string, nextStatus: TaskItem["status"]) {
+    if (!plan.tasks) return;
+    const updatedTasks = plan.tasks.tasks.map((t) =>
+      t.id === taskId ? { ...t, status: nextStatus } : t
+    );
+    const next: ActivePlanRecord = {
+      ...plan,
+      tasks: { ...plan.tasks, tasks: updatedTasks }
+    };
+    setPlan(next);
+    void savePlanToDb(next);
+    showToast(`${taskId} -> ${nextStatus}`);
+  }
+
+  function handleJumpHealthIssue(issue: HealthIssue) {
+    if (issue.stage === "tasks") {
+      setFocusTaskId(issue.targetId || null);
+      setStudioTab("tasks");
+    } else if (issue.stage === "roadmap") {
+      setStudioTab("roadmap");
+    } else {
+      setStudioTab("prd");
+    }
+  }
+
+  async function handleSendRefine(message: string) {
+    if (!plan.prd || refining) return;
+    const prof = PROVIDERS[byok.provider];
+    const hasKey =
+      byok.provider === "demo" ||
+      !prof.needsKey ||
+      Boolean(byok.apiKey.trim()) ||
+      Boolean(byok.savedKeyHints[byok.provider]);
+
+    if (!hasKey) {
+      setByokStage("prd");
+      setByokOpen(true);
+      showToast(`Isi API key ${prof.label} di BYOK Studio atau aktifkan mode Demo.`);
+      return;
+    }
+
+    setRefining(true);
+    try {
+      const persisted = await ensurePersistedPlan(plan);
+      const res = await fetch("/api/plan/refine", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          planId: persisted.id,
+          message,
+          provider: byok.provider,
+          baseUrl: byok.baseUrl,
+          apiKey: byok.apiKey,
+          model: byok.stageModels.prd || byok.stageModels.audit || "",
+          reasoningEffort: byok.reasoningEffort,
+          config: {
+            projectName: persisted.title,
+            domainPack: persisted.domainPack,
+            starterId: persisted.starterId,
+            language: persisted.language,
+            targetAgent: persisted.targetAgent
+          },
+          docs: {
+            brief: persisted.brief,
+            prd: persisted.prd,
+            roadmap: persisted.roadmap,
+            tasks: persisted.tasks
+          }
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.error || "Revisi chat gagal dijalankan.");
+        return;
+      }
+
+      const next: ActivePlanRecord = {
+        ...persisted,
+        title: data.bundle?.prd?.project_name || persisted.title,
+        starterId: data.effectiveStarterId ?? persisted.starterId,
+        brief: data.bundle?.brief || persisted.brief,
+        prd: data.bundle?.prd || persisted.prd,
+        roadmap: data.bundle?.roadmap || persisted.roadmap,
+        tasks: data.bundle?.tasks || persisted.tasks,
+        health: data.health || persisted.health
+      };
+      setPlan(next);
+      if (Array.isArray(data.messages)) setChatMessages(data.messages);
+      if (Array.isArray(data.revisions)) setRevisions(data.revisions);
+      await refreshSessions();
+      showToast(
+        `Auto-Sync selesai (${(data.changedStages || []).join(", ") || "PRD"}) · Health ${data.afterScore ?? next.health?.score ?? 100}`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRefining(false);
+    }
+  }
+
+  async function handleRestoreRevision(revisionId: string) {
+    if (!plan.id || restoringRevId) return;
+    setRestoringRevId(revisionId);
+    try {
+      const res = await fetch(`/api/plans/${plan.id}/revisions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restore", revisionId })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.error || "Gagal memulihkan revisi.");
+        return;
+      }
+      const snap = data.snapshot;
+      setPlan((prev) => ({
+        ...prev,
+        title: snap.title || prev.title,
+        domainPack: snap.domainPack || prev.domainPack,
+        starterId: snap.starterId ?? prev.starterId,
+        brief: snap.brief || null,
+        prd: snap.prd || null,
+        roadmap: snap.roadmap || null,
+        tasks: snap.tasks || null,
+        health: snap.health || null
+      }));
+      if (Array.isArray(data.revisions)) setRevisions(data.revisions);
+      if (Array.isArray(data.messages)) setChatMessages(data.messages);
+      await refreshSessions();
+      showToast("Revisi dipulihkan — backup keadaan sebelumnya tersimpan aman.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRestoringRevId(null);
+    }
+  }
+
+  async function handleManualSnapshot() {
+    if (!plan.id) {
+      showToast("Simpan atau bangun rencana terlebih dahulu.");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/plans/${plan.id}/revisions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "snapshot", note: `Snapshot manual (${plan.prd?.storage_mode || "draft"})` })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.error || "Gagal menyimpan snapshot.");
+        return;
+      }
+      if (Array.isArray(data.revisions)) setRevisions(data.revisions);
+      showToast("Snapshot revisi manual tersimpan.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  function handleSaveGates(nextGates: GatesConfigV2) {
+    handleUpdatePlanField({ gates: nextGates });
+  }
+
+  function handleConnectedMeta(
+    meta: ConnectMetaV2,
+    updatedTasks?: TasksDoc | null,
+    updatedHealth?: HealthReport | null
+  ) {
+    const patch: Partial<ActivePlanRecord> = { connectMeta: meta };
+    if (updatedTasks) patch.tasks = updatedTasks;
+    if (updatedHealth) patch.health = updatedHealth;
+    handleUpdatePlanField(patch);
+  }
+
+  const { ledgerSync, applyLedgerSnapshot, syncPlanTasksFromDisk } = useLiveLedgerSync({
+    plan,
+    planRef,
+    nav,
+    studioTab,
+    setPlan,
+    savePlanToDb,
+    showToast
+  });
+
+  function handleUseStarterTemplate(starter: StarterBlueprint) {
+    if (runningStage) {
+      showToast("Tunggu proses selesai sebelum membuat sesi baru dari template.");
+      return;
+    }
+    const fresh: ActivePlanRecord = {
+      ...makeBlankPlan(""),
+      starterId: starter.id,
+      domainPack: starter.recommendedDomains[0] || "auto"
+    };
+    setPendingDiscovery(null);
+    setRunError(null);
+    setChatMessages([]);
+    setRevisions([]);
+    setPlan(fresh);
+    setNav("home");
+    showToast(`Starter "${starter.name}" terkunci untuk sesi baru`);
+  }
+
+  async function handleLogout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setUser(null);
+    setByok((prev) => ({ ...prev, savedKeyHints: {} }));
+    setPlan(makeBlankPlan(""));
+    setChatMessages([]);
+    setRevisions([]);
+    setNav("home");
+    await refreshSessions();
+    showToast("Keluar dari akun — kembali ke Workspace Lokal");
+  }
+
+  const activeStageForTab: StageKey =
+    studioTab === "brief"
+      ? "clarify"
+      : studioTab === "health"
+        ? "audit"
+        : studioTab === "chat"
+          ? "prd"
+          : studioTab;
+  const activeTabModelId =
+    byok.provider === "demo" ? "DEMO OFFLINE" : formatModelName(byok.stageModels[activeStageForTab] || "");
+
+  const cmdkItems = useMemo(() => {
+    const base = [
+      { label: "+ New Plan (Buat Sesi Proyek Baru)", tag: "Sesi", run: () => void handleNewPlan() },
+      { label: "Plan Studio · Brief", tag: "Studio", run: () => { setNav("studio"); setStudioTab("brief"); } },
+      { label: "Plan Studio · PRD & API Contracts", tag: "Studio", run: () => { setNav("studio"); setStudioTab("prd"); } },
+      { label: "Plan Studio · Roadmap", tag: "Studio", run: () => { setNav("studio"); setStudioTab("roadmap"); } },
+      { label: "Plan Studio · Tasks", tag: "Studio", run: () => { setNav("studio"); setStudioTab("tasks"); } },
+      { label: "Plan Studio · Health v2", tag: "Studio", run: () => { setNav("studio"); setStudioTab("health"); } },
+      { label: "Plan Studio · Chat & Revisi (Auto-Sync)", tag: "Studio", run: () => { setNav("studio"); setStudioTab("chat"); } },
+      { label: "Connect Hub (1-Klik MCP & Ekspor ZIP)", tag: "Hub", run: () => setNav("connect") },
+      { label: "Execution Monitor Live", tag: "Hub", run: () => setNav("monitor") },
+      { label: "Gates & Prompts (Watchlist + Hard Gates)", tag: "Hub", run: () => setNav("gates") },
+      { label: "Starter Templates Catalog (5 Blueprint)", tag: "Hub", run: () => setNav("templates") },
+      { label: "Buka BYOK & Model Studio (Anti-CORS)", tag: "Modal", run: () => setByokOpen(true) },
+      {
+        label: "Mode Web Chat Gratis (1-Shot Claude / DeepSeek / Kimi / Qwen)",
+        tag: "Gratis",
+        run: () => {
+          setWebChatMode(true);
+          if (!plan.idea.trim()) {
+            setNav("home");
+            showToast("Tulis ide proyekmu di kolom Home dulu lalu tekan Enter.");
+          } else {
+            setWebChatOpen(true);
+          }
+        }
+      },
+      { label: user ? "Keluar Akun" : "Masuk / Daftar Akun", tag: "Akun", run: () => (user ? void handleLogout() : setAuthOpen(true)) }
+    ];
+    for (const s of sessions) {
+      base.push({
+        label: `Sesi: ${s.title}${s.id === plan.id ? " (aktif)" : ""}`,
+        tag: "Sesi",
+        run: () => void handleSelectSession(s.id)
+      });
+    }
+    const q = cmdkQuery.trim().toLowerCase();
+    return base.filter((it) => !q || it.label.toLowerCase().includes(q) || it.tag.toLowerCase().includes(q));
+  }, [sessions, plan.id, user, cmdkQuery]);
+
+  const atmoMode = nav === "home" ? "home" : runningStage ? "generating" : "workspace";
+  const activeTaskCount = plan.tasks?.tasks.length || 0;
+  const activeDoneTaskCount = (plan.tasks?.tasks || []).filter((t) => t.status === "selesai").length;
+  const composerMode: ComposerMode = webChatMode
+    ? "webchat"
+    : byok.provider === "demo"
+      ? "demo"
+      : "byok";
+
+  return (
+    <div className="relative flex h-[100dvh] w-full overflow-hidden">
+      <AtmoCanvas
+        mode={atmoMode}
+        paused={byokOpen || webChatOpen || authOpen || cmdkOpen || guideOpen}
+      />
+
+      <Sidebar
+        collapsed={sideCollapsed}
+        mobileOpen={mobileSideOpen}
+        nav={nav}
+        user={user}
+        sessions={sessions}
+        activePlanId={plan.id || null}
+        activeTaskCount={activeTaskCount}
+        activeDoneTaskCount={activeDoneTaskCount}
+        byok={byok}
+        running={Boolean(runningStage)}
+        onCollapse={() => setSideCollapsed(true)}
+        onCloseMobile={() => setMobileSideOpen(false)}
+        onOpenCmdk={() => {
+          setCmdkQuery("");
+          setCmdkOpen(true);
+        }}
+        onNewPlan={() => void handleNewPlan()}
+        onNavigate={(dest) => setNav(dest)}
+        onSelectSession={(id) => void handleSelectSession(id)}
+        onDeleteSession={(id) => void handleDeleteSession(id)}
+        onOpenByok={() => setByokOpen(true)}
+        onOpenAuth={() => setAuthOpen(true)}
+        onLogout={() => void handleLogout()}
+        onOpenGuide={() => setGuideOpen(true)}
+      />
+
+      {/* Main Content Stage */}
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden">
+        <FloatingTopControls
+          sideCollapsed={sideCollapsed}
+          onOpenSidebar={() => {
+            if (window.innerWidth < 1024) setMobileSideOpen(true);
+            else setSideCollapsed(false);
+          }}
+          onOpenGuide={() => setGuideOpen(true)}
+        />
+
+        <main className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+          {nav === "home" ? (
+            <HomeComposer
+              plan={plan}
+              byok={byok}
+              composerMode={composerMode}
+              running={Boolean(runningStage)}
+              onUpdatePlanField={handleUpdatePlanField}
+              onSelectMode={(mode) => {
+                if (mode === "webchat") {
+                  setWebChatMode(true);
+                  return;
+                }
+                setWebChatMode(false);
+                const nextProv: ProviderId =
+                  mode === "demo"
+                    ? "demo"
+                    : lastLiveProviderRef.current === "demo"
+                      ? "openrouter"
+                      : lastLiveProviderRef.current;
+                setByok((prev) => ({
+                  ...prev,
+                  provider: nextProv,
+                  baseUrl: PROVIDERS[nextProv].baseUrl,
+                  verified: nextProv === "demo" || !PROVIDERS[nextProv].needsKey
+                }));
+              }}
+              onToggleInteractiveClarify={(val) =>
+                setByok((prev) => ({ ...prev, interactiveClarify: val }))
+              }
+              onOpenByok={() => setByokOpen(true)}
+              onGenerate={() => {
+                if (webChatMode) {
+                  if (!plan.idea.trim()) {
+                    showToast("Tulis ide proyek terlebih dahulu.");
+                    return;
+                  }
+                  setWebChatOpen(true);
+                  return;
+                }
+                void runPipelineFrom("clarify", plan, byok, false);
+              }}
+              onQuickDemo={(domain) => {
+                setWebChatMode(false);
+                void handleQuickDemo(domain);
+              }}
+            />
+          ) : (
+            <div
+              className={`mx-auto w-full px-3.5 pb-16 pt-14 sm:px-5 ${
+                nav === "studio" ? "max-w-[1380px]" : "max-w-5xl"
+              }`}
+            >
+              <WorkspaceHeader
+                nav={nav}
+                plan={plan}
+                byok={byok}
+                runningStage={runningStage}
+                pendingDiscovery={pendingDiscovery}
+                onStop={() => abortRef.current?.abort()}
+                onOpenConnect={() => setNav("connect")}
+                onOpenDiscovery={(brief) => {
+                  setStudioTab("brief");
+                  setPendingDiscovery(brief);
+                }}
+                onRunNextStage={(nextStage) =>
+                  void runPipelineFrom(nextStage, plan, byok, nextStage !== "clarify")
+                }
+              />
+
+              {runningStage && (
+                <PipelineProgressCard
+                  runningStage={runningStage}
+                  runProgressMsg={runProgressMsg}
+                  runElapsedSec={runElapsedSec}
+                  byok={byok}
+                  plan={plan}
+                />
+              )}
+
+              {/* Plan Studio Unified Single Tab Bar + Per-Stage Model & Regen Controls */}
+              {nav === "studio" && (
+                <>
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                    <div
+                      role="tablist"
+                      className="glass-panel inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl p-1"
+                    >
+                      {(
+                        [
+                          { id: "brief", label: "Brief", done: Boolean(plan.brief), stage: "clarify" },
+                          { id: "prd", label: "PRD", done: Boolean(plan.prd), stage: "prd" },
+                          { id: "roadmap", label: "Roadmap", done: Boolean(plan.roadmap), stage: "roadmap" },
+                          { id: "tasks", label: "Tasks", done: Boolean(plan.tasks?.tasks.length), stage: "tasks" },
+                          {
+                            id: "health",
+                            label: "Health",
+                            done: Boolean(plan.health?.ready),
+                            warn: Boolean(plan.health && !plan.health.ready),
+                            stage: "audit"
+                          },
+                          {
+                            id: "chat",
+                            label: revisions.length > 0 ? `Chat & Revisi (${revisions.length})` : "Chat & Revisi",
+                            done: chatMessages.length > 0,
+                            stage: "prd"
+                          }
+                        ] as Array<{ id: StudioTab; label: string; done: boolean; warn?: boolean; stage: StageKey }>
+                      ).map((t) => {
+                        const active = studioTab === t.id;
+                        const isSpin = runningStage === t.stage;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setStudioTab(t.id)}
+                            className={`inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 text-xs transition ${
+                              active ? "bg-white/14 font-medium text-white" : "text-[#a5a8b8] hover:text-white"
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                isSpin
+                                  ? "animate-ping bg-[var(--accent)]"
+                                  : t.warn
+                                    ? "bg-amber-400"
+                                    : t.done
+                                      ? "bg-emerald-400"
+                                      : "bg-white/20"
+                              }`}
+                            />
+                            <span>{t.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Per-Stage Quick Controls: Switch Model + Regenerate */}
+                    <div className="glass-panel inline-flex items-center gap-1 rounded-xl p-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setByokStage(activeStageForTab);
+                          setByokOpen(true);
+                        }}
+                        title="Ganti model AI untuk tahap ini"
+                        className="inline-flex h-7 max-w-[200px] items-center gap-1.5 rounded-lg bg-white/[0.04] px-2.5 font-mono text-[11px] text-[#a5a8b8] transition hover:bg-white/10 hover:text-white"
+                      >
+                        <KeyRound className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                        <span className="truncate">{activeTabModelId || "Pilih model"}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={Boolean(runningStage) || refining}
+                        onClick={() => {
+                          if (studioTab === "health") {
+                            void handleAutoRepair();
+                          } else if (studioTab === "chat") {
+                            void handleManualSnapshot();
+                          } else {
+                            void runPipelineFrom(
+                              activeStageForTab as PlanStageKey,
+                              plan,
+                              byok,
+                              studioTab !== "brief"
+                            );
+                          }
+                        }}
+                        className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-[#a5a8b8] transition hover:bg-white/10 hover:text-white disabled:opacity-45"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>
+                          {studioTab === "health"
+                            ? "Auto-Repair"
+                            : studioTab === "chat"
+                              ? "Simpan Snapshot"
+                              : "Buat ulang"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Non-blocking Error Recovery Banner (NEVER hides completed Brief/PRD/Roadmap tabs!) */}
+                  {runError && (
+                    <div className="glass-panel mb-4 rounded-2xl border-red-400/30 bg-red-950/25 p-5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-red-400/35 bg-red-500/15 px-2.5 py-0.5 font-mono text-[11px] uppercase text-red-300">
+                              <AlertTriangle className="h-3 w-3" />
+                              Tahap {runError.stage} berhenti
+                            </span>
+                            {(plan.brief || plan.prd || plan.roadmap) && (
+                              <span className="rounded-full border border-emerald-400/30 bg-emerald-500/12 px-2.5 py-0.5 font-mono text-[10.5px] text-emerald-300">
+                                Sudah jadi &amp; tersimpan:{" "}
+                                {[
+                                  plan.brief ? "Brief" : "",
+                                  plan.prd ? "PRD" : "",
+                                  plan.roadmap ? "Roadmap" : "",
+                                  plan.tasks?.tasks.length ? `Tasks (${plan.tasks.tasks.length})` : ""
+                                ]
+                                  .filter(Boolean)
+                                  .join(", ")}
+                              </span>
+                            )}
+                          </div>
+                          <h2 className="mt-2 text-base font-semibold text-white">
+                            Generate terhenti di tahap {runError.stage}
+                          </h2>
+                          <p className="mt-1 text-xs text-[#a5a8b8]">
+                            Dokumen tahap sebelumnya tetap tampil utuh di bawah dan aman di database. Ganti model atau
+                            lanjutkan langsung dari tahap <strong>{runError.stage}</strong>.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setRunError(null)}
+                          title="Tutup pesan error"
+                          className="rounded-lg p-1.5 text-[#a5a8b8] hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <pre className="mt-3 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-red-400/25 bg-red-950/40 p-3 font-mono text-xs text-red-200">
+                        {runError.message}
+                      </pre>
+                      <div className="mt-3.5 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            runError.stage === "audit"
+                              ? void handleAutoRepair()
+                              : void runPipelineFrom(runError.stage as PlanStageKey, plan, byok, true)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-[#0e0f15] hover:bg-[#e3e6f2]"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>Coba lagi tahap {runError.stage}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setByokStage(runError.stage);
+                            setByokOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.07] px-4 py-2 text-xs font-medium text-white hover:bg-white/12"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          <span>Ganti model tahap {runError.stage}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Main Studio Body: Discovery Wizard / Live Preview Content */}
+                  {pendingDiscovery ? (
+                    <DiscoveryWizard
+                      brief={pendingDiscovery}
+                      onSubmit={(ans) => void handleDiscoveryComplete(ans)}
+                      onSkipAll={() => void handleDiscoveryComplete([])}
+                    />
+                  ) : (
+                    <div>
+                      {studioTab === "brief" &&
+                        (plan.brief ? (
+                          <BriefStudioView
+                            brief={plan.brief}
+                            onReopenDiscovery={() => setPendingDiscovery(plan.brief)}
+                          />
+                        ) : (
+                          <div className="glass-panel rounded-2xl p-6">
+                            <EmptyStageView
+                              label="Brief belum dibuat"
+                              desc="Mulai generate dari ide proyekmu untuk menyusun brief, first win, dan 5 pertanyaan discovery."
+                              onRun={() => void runPipelineFrom("clarify", plan, byok, false)}
+                              onPickModel={() => {
+                                setByokStage("clarify");
+                                setByokOpen(true);
+                              }}
+                            />
+                          </div>
+                        ))}
+
+                      {studioTab === "prd" &&
+                        (plan.prd ? (
+                          <PrdStudioView
+                            prd={plan.prd}
+                            onJumpToRoadmap={(featName) => {
+                              setFocusFeature(featName || null);
+                              setStudioTab("roadmap");
+                            }}
+                            onToast={showToast}
+                          />
+                        ) : (
+                          <div className="glass-panel rounded-2xl p-6">
+                            <EmptyStageView
+                              label="PRD belum dibuat"
+                              desc="Dokumen spesifikasi produk lengkap dengan Sticky Daftar Isi, diagram Mermaid Sequence/ERD, API contracts, dan folder tree akan tampil di sini."
+                              onRun={() => {
+                                const st = getNextMissingStage(plan);
+                                void runPipelineFrom(st, plan, byok, st !== "clarify");
+                              }}
+                              onPickModel={() => {
+                                setByokStage("prd");
+                                setByokOpen(true);
+                              }}
+                            />
+                          </div>
+                        ))}
+
+                      {studioTab === "roadmap" &&
+                        (plan.roadmap ? (
+                          <RoadmapFlowView
+                            prd={plan.prd}
+                            roadmap={plan.roadmap}
+                            tasksDoc={plan.tasks}
+                            initialFocusFeature={focusFeature}
+                            onOpenTask={(taskId) => {
+                              setFocusTaskId(taskId);
+                              setStudioTab("tasks");
+                            }}
+                          />
+                        ) : (
+                          <div className="glass-panel rounded-2xl p-6">
+                            <EmptyStageView
+                              label="Roadmap belum dibuat"
+                              desc="Interactive Node Graph (React Flow) dari akar proyek ke Milestone (M-xxx) dan Fitur beserta Feature Spec Drawer akan tampil di sini."
+                              onRun={() => {
+                                const st = getNextMissingStage(plan);
+                                void runPipelineFrom(st, plan, byok, st !== "clarify");
+                              }}
+                              onPickModel={() => {
+                                setByokStage("roadmap");
+                                setByokOpen(true);
+                              }}
+                            />
+                          </div>
+                        ))}
+
+                      {studioTab === "tasks" &&
+                        (plan.tasks?.tasks.length ? (
+                          <TasksBoardView
+                            tasksDoc={plan.tasks}
+                            prd={plan.prd}
+                            targetAgent={plan.targetAgent}
+                            initialFocusTaskId={focusTaskId}
+                            ledgerSync={plan.connectMeta?.projectDir ? ledgerSync : null}
+                            onSyncFromDisk={
+                              plan.connectMeta?.projectDir
+                                ? () => void syncPlanTasksFromDisk(plan, { notify: true })
+                                : undefined
+                            }
+                            onUpdateTaskStatus={handleUpdateTaskStatus}
+                            onToast={showToast}
+                          />
+                        ) : (
+                          <div className="glass-panel rounded-2xl p-6">
+                            <EmptyStageView
+                              label="Daftar task belum dibuat"
+                              desc="Papan Kanban & List View (T-001 dst) lengkap dengan status persisten, perintah verifikasi, dan Copyable Prompt agen akan tampil di sini."
+                              onRun={() => {
+                                const st = getNextMissingStage(plan);
+                                void runPipelineFrom(st, plan, byok, st !== "clarify");
+                              }}
+                              onPickModel={() => {
+                                setByokStage("tasks");
+                                setByokOpen(true);
+                              }}
+                            />
+                          </div>
+                        ))}
+
+                      {studioTab === "health" &&
+                        (plan.health ? (
+                          <HealthStudioView
+                            health={plan.health}
+                            running={Boolean(runningStage)}
+                            onAutoRepair={() => void handleAutoRepair()}
+                            onReevaluate={() => void handleReevaluateHealth()}
+                            onPickAuditModel={() => {
+                              setByokStage("audit");
+                              setByokOpen(true);
+                            }}
+                            onJumpIssue={handleJumpHealthIssue}
+                          />
+                        ) : (
+                          <div className="glass-panel rounded-2xl p-6">
+                            <EmptyStageView
+                              label="Belum ada laporan Health"
+                              desc="Smart Health v2 akan otomatis mengevaluasi kelengkapan & sinkronisasi setelah rencana dibuat."
+                              onRun={() => {
+                                const st = getNextMissingStage(plan);
+                                void runPipelineFrom(st, plan, byok, st !== "clarify");
+                              }}
+                              onPickModel={() => {
+                                setByokStage("audit");
+                                setByokOpen(true);
+                              }}
+                            />
+                          </div>
+                        ))}
+
+                      {studioTab === "chat" &&
+                        (plan.prd ? (
+                          <ChatRefineView
+                            prd={plan.prd}
+                            modelLabel={activeTabModelId || "Pilih model"}
+                            messages={chatMessages}
+                            revisions={revisions}
+                            sending={refining}
+                            restoringId={restoringRevId}
+                            onSendMessage={(msg) => void handleSendRefine(msg)}
+                            onRestoreRevision={(revId) => void handleRestoreRevision(revId)}
+                            onSaveManualSnapshot={() => void handleManualSnapshot()}
+                            onOpenByok={() => {
+                              setByokStage("prd");
+                              setByokOpen(true);
+                            }}
+                            onJumpTab={(t) => setStudioTab(t)}
+                          />
+                        ) : (
+                          <div className="glass-panel rounded-2xl p-6">
+                            <EmptyStageView
+                              label="Bangun PRD dulu sebelum revisi chat"
+                              desc="Setelah PRD dan rencana awal tersedia, kamu bisa merevisi fitur, tech stack, atau storage mode lewat Chat dengan Auto-Sync Cascade & Riwayat Revisi."
+                              onRun={() => {
+                                const st = getNextMissingStage(plan);
+                                void runPipelineFrom(st, plan, byok, st !== "clarify");
+                              }}
+                              onPickModel={() => {
+                                setByokStage("prd");
+                                setByokOpen(true);
+                              }}
+                            />
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {nav === "connect" && (
+                <ConnectHubView
+                  plan={plan}
+                  onConnected={handleConnectedMeta}
+                  onJumpToHealth={() => {
+                    setNav("studio");
+                    setStudioTab("health");
+                  }}
+                  onJumpToMonitor={() => setNav("monitor")}
+                  onJumpToStudio={() => setNav("studio")}
+                  onToast={showToast}
+                />
+              )}
+
+              {nav === "monitor" && (
+                <MonitorHubView
+                  plan={plan}
+                  onOpenConnect={() => setNav("connect")}
+                  onOpenTask={(taskId) => {
+                    setFocusTaskId(taskId);
+                    setNav("studio");
+                    setStudioTab("tasks");
+                  }}
+                  onLedgerSync={(snap) => applyLedgerSnapshot(snap)}
+                  onToast={showToast}
+                />
+              )}
+
+              {nav === "gates" && (
+                <GatesHubView
+                  key={plan.id || "draft-gates"}
+                  gates={plan.gates || defaultGatesConfig("agy")}
+                  taskCount={activeTaskCount}
+                  onSaveGates={handleSaveGates}
+                  onToast={showToast}
+                />
+              )}
+
+              {nav === "templates" && (
+                <TemplatesHubView
+                  activeStarterId={plan.starterId}
+                  onUseStarter={handleUseStarterTemplate}
+                  onToast={showToast}
+                />
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Modals & Drawers */}
+      <ByokModal
+        open={byokOpen}
+        initialStage={byokStage}
+        user={user}
+        config={byok}
+        onChange={setByok}
+        onClose={() => setByokOpen(false)}
+        onToast={showToast}
+      />
+
+      <WebChatModal
+        open={webChatOpen}
+        plan={plan}
+        includeDiscoveryDefault={byok.interactiveClarify}
+        onClose={() => setWebChatOpen(false)}
+        onImported={(res) => void handleWebChatImported(res)}
+        onToast={showToast}
+      />
+
+      <AuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        onAuthenticated={(u) => {
+          setUser(u);
+          void refreshSessions();
+          void refreshSavedKeyHints();
+          showToast(`Selamat datang, ${u.name}!`);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteSession)}
+        title="Hapus sesi proyek?"
+        description={`Sesi "${pendingDeleteSession?.title || "Sesi proyek"}" beserta seluruh dokumen Brief, PRD, Roadmap, Tasks, dan riwayat chat-nya akan dihapus permanen.`}
+        confirmLabel="Hapus Sesi"
+        cancelLabel="Batal"
+        danger
+        busy={deletingSession}
+        onConfirm={() => void confirmDeleteSession()}
+        onCancel={() => {
+          if (!deletingSession) setPendingDeleteSession(null);
+        }}
+      />
+
+      <CommandPaletteModal
+        open={cmdkOpen}
+        query={cmdkQuery}
+        items={cmdkItems}
+        onQueryChange={setCmdkQuery}
+        onClose={() => setCmdkOpen(false)}
+      />
+
+      <GuideDrawer open={guideOpen} onClose={() => setGuideOpen(false)} />
+
+      {/* Floating Toast */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="glass-strong fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-xs text-white"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

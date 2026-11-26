@@ -1,0 +1,290 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { eq } from "drizzle-orm";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getCurrentUser, getGuestId } from "@/lib/auth";
+import { getDb, schema } from "@/lib/db";
+import { verifyOwnedPlan } from "@/lib/plan-history";
+import { isLocalFsBridgeAllowed, validateSafeProjectPath } from "@/lib/security";
+import {
+  buildKickoffPromptV2,
+  buildMcpSnippetV2,
+  buildPlanforgeBundleFiles,
+  CONNECT_AGENTS,
+  defaultGatesConfig,
+  ensureWorkerReadyPlan,
+  mcpServerNameV2,
+  planFingerprintV2,
+  type GatesConfigV2
+} from "@/lib/plan-engine/connect-bundle";
+import { evaluatePlanHealthV2 } from "@/lib/plan-engine/health";
+import { runWorkerDiagnostics } from "@/lib/plan-engine/worker-diagnostics";
+import {
+  parseBriefDoc,
+  parsePrdDoc,
+  parseRoadmapDoc,
+  parseTasksDoc
+} from "@/lib/plan-engine/normalize";
+import type { PlanBundle } from "@/lib/plan-engine/schema";
+
+export const runtime = "nodejs";
+
+const execFileAsync = promisify(execFile);
+
+const ConnectLocalSchema = z.object({
+  planId: z.string().optional().default(""),
+  projectDir: z.string().trim().min(3, "Masukkan path absolut folder proyek."),
+  agentKey: z.string().trim().default("agy"),
+  includeStarter: z.boolean().optional().default(false),
+  starterId: z.string().optional().default(""),
+  domainPack: z.string().optional().default("auto"),
+  gates: z.unknown().optional(),
+  docs: z.object({
+    brief: z.unknown().optional(),
+    prd: z.unknown().optional(),
+    roadmap: z.unknown().optional(),
+    tasks: z.unknown().optional()
+  })
+});
+
+function findRootWorkerFile(): string | null {
+  const candidates = [
+    path.resolve(process.cwd(), "../../worker.mjs"),
+    path.resolve(process.cwd(), "../worker.mjs"),
+    path.resolve(process.cwd(), "worker.mjs")
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+function findRootStarterDir(): string | null {
+  const candidates = [
+    path.resolve(process.cwd(), "../../starter"),
+    path.resolve(process.cwd(), "../starter")
+  ];
+  return candidates.find((p) => fs.existsSync(p) && fs.statSync(p).isDirectory()) || null;
+}
+
+function copyStarterSafe(srcDir: string, dstDir: string): number {
+  let count = 0;
+  const skipNames = new Set(["node_modules", ".next", ".git", ".planforge"]);
+  const walk = (src: string, dst: string) => {
+    fs.mkdirSync(dst, { recursive: true });
+    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+      if (skipNames.has(entry.name)) continue;
+      const from = path.join(src, entry.name);
+      const to = path.join(dst, entry.name);
+      if (entry.isDirectory()) {
+        walk(from, to);
+      } else if (!fs.existsSync(to)) {
+        fs.copyFileSync(from, to);
+        count++;
+      }
+    }
+  };
+  walk(srcDir, dstDir);
+  return count;
+}
+
+export async function POST(req: Request) {
+  try {
+    if (!isLocalFsBridgeAllowed(req)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "Bridge folder lokal dinonaktifkan pada server publik demi keamanan. Gunakan tombol Unduh Bundel .planforge/ (.zip)."
+        },
+        { status: 403 }
+      );
+    }
+
+    const raw = await req.json();
+    const parsed = ConnectLocalSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { ok: false, error: "Payload Connect tidak valid.", details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const input = parsed.data;
+    const pathCheck = validateSafeProjectPath(input.projectDir);
+    if (!pathCheck.ok) {
+      return NextResponse.json({ ok: false, error: pathCheck.reason }, { status: 400 });
+    }
+    const projectDir = pathCheck.normalized;
+
+    const agentKey = CONNECT_AGENTS[input.agentKey] ? input.agentKey : "generic";
+    const bundle: PlanBundle = {
+      brief: input.docs.brief ? parseBriefDoc(input.docs.brief) : undefined,
+      prd: input.docs.prd ? parsePrdDoc(input.docs.prd) : undefined,
+      roadmap: input.docs.roadmap ? parseRoadmapDoc(input.docs.roadmap) : undefined,
+      tasks: input.docs.tasks ? parseTasksDoc(input.docs.tasks) : undefined
+    };
+
+    if (!bundle.tasks?.tasks.length) {
+      return NextResponse.json(
+        { ok: false, error: "Daftar task masih kosong. Bangun rencana sampai tahap Tasks sebelum Connect." },
+        { status: 400 }
+      );
+    }
+
+    const gates: GatesConfigV2 =
+      input.gates && typeof input.gates === "object"
+        ? { ...defaultGatesConfig(agentKey), ...(input.gates as Partial<GatesConfigV2>) }
+        : defaultGatesConfig(agentKey);
+
+    fs.mkdirSync(projectDir, { recursive: true });
+
+    const filesWritten: string[] = [];
+
+    // Optional: copy official starter/ into target folder without overwriting existing user files
+    let starterCopied = 0;
+    if (input.includeStarter) {
+      const starterSrc = findRootStarterDir();
+      if (starterSrc) {
+        starterCopied = copyStarterSafe(starterSrc, projectDir);
+        if (starterCopied > 0) filesWritten.push(`starter/* (${starterCopied} file fondasi)`);
+      }
+    }
+
+    const baseProjectFiles = [
+      "index.html",
+      "package.json",
+      "src",
+      "app.js",
+      "main.py",
+      "pyproject.toml",
+      "Cargo.toml",
+      "go.mod"
+    ];
+    const hasExistingProject = baseProjectFiles.some((f) => fs.existsSync(path.join(projectDir, f)));
+    let packageScripts: Record<string, string> | null = null;
+    const pkgJsonPath = path.join(projectDir, "package.json");
+    if (fs.existsSync(pkgJsonPath)) {
+      try {
+        const parsedPkg = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8")) as {
+          scripts?: Record<string, string>;
+        };
+        if (parsedPkg && parsedPkg.scripts && typeof parsedPkg.scripts === "object") {
+          packageScripts = parsedPkg.scripts;
+        }
+      } catch {
+        // ignore malformed package.json on disk
+      }
+    }
+
+    const effectiveStarterId = input.includeStarter ? input.starterId || "nextjs-fullstack" : input.starterId;
+    const prepared = ensureWorkerReadyPlan(bundle, {
+      starterId: effectiveStarterId,
+      hasExistingProject,
+      packageScripts
+    });
+    const readyBundle = prepared.bundle;
+    const updatedHealth = evaluatePlanHealthV2(readyBundle, effectiveStarterId);
+
+    // Write .planforge/* bundle files
+    const bundleFiles = buildPlanforgeBundleFiles({
+      bundle: readyBundle,
+      gates,
+      starterId: effectiveStarterId,
+      domainPack: input.domainPack,
+      projectDir,
+      agentKey,
+      hasExistingProject,
+      packageScripts
+    });
+
+    for (const file of bundleFiles) {
+      const absTarget = path.join(projectDir, file.path);
+      fs.mkdirSync(path.dirname(absTarget), { recursive: true });
+      fs.writeFileSync(absTarget, file.content, "utf8");
+      filesWritten.push(file.path);
+    }
+
+    // Copy real worker.mjs from repo root and run `node worker.mjs connect <agentKey> --dir <projectDir>`
+    const rootWorker = findRootWorkerFile();
+    let cliOutput = "";
+    if (rootWorker) {
+      const targetWorker = path.join(projectDir, "worker.mjs");
+      fs.copyFileSync(rootWorker, targetWorker);
+      filesWritten.push("worker.mjs");
+
+      try {
+        const { stdout, stderr } = await execFileAsync(
+          process.execPath,
+          [targetWorker, "connect", agentKey, "--dir", projectDir],
+          { cwd: projectDir, timeout: 15000 }
+        );
+        cliOutput = [stdout, stderr].filter(Boolean).join("\n").trim();
+      } catch (err) {
+        cliOutput = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    // Run real pre-flight `worker.mjs audit` + `doctor` + safe auto-refresh of any stale connector for THIS folder
+    const diagnostics = await runWorkerDiagnostics(projectDir, {
+      autoRefreshStale: true
+    });
+
+    const fingerprint = planFingerprintV2(readyBundle);
+    const serverName = mcpServerNameV2(projectDir);
+    const agent = CONNECT_AGENTS[agentKey];
+    const mcpSnippet = buildMcpSnippetV2(projectDir, agentKey);
+    const kickoffPrompt = buildKickoffPromptV2(projectDir, agentKey);
+
+    const connectMeta = {
+      projectDir,
+      agentKey,
+      serverName,
+      fingerprint,
+      connectedAt: new Date().toISOString()
+    };
+
+    // Persist connectMeta (and any worker-contract auto-patched tasks/health) to plan DB if owned
+    if (input.planId) {
+      const user = await getCurrentUser();
+      const guestId = user ? null : await getGuestId();
+      const owned = await verifyOwnedPlan(input.planId, user?.id || null, guestId);
+      if (owned) {
+        const db = await getDb();
+        await db
+          .update(schema.plans)
+          .set({
+            connectMetaJson: JSON.stringify(connectMeta),
+            gatesJson: JSON.stringify(gates),
+            ...(prepared.autoFixes.length > 0 && readyBundle.tasks
+              ? {
+                  tasksJson: JSON.stringify(readyBundle.tasks),
+                  healthJson: JSON.stringify(updatedHealth)
+                }
+              : {}),
+            updatedAt: new Date()
+          })
+          .where(eq(schema.plans.id, owned.id));
+      }
+    }
+
+    return NextResponse.json({
+      ok: true,
+      connectMeta,
+      filesWritten,
+      starterCopied,
+      autoFixes: prepared.autoFixes,
+      updatedTasks: prepared.autoFixes.length > 0 ? readyBundle.tasks : null,
+      updatedHealth: prepared.autoFixes.length > 0 ? updatedHealth : null,
+      diagnostics,
+      mcpSnippet,
+      kickoffPrompt,
+      globalPath: agent.globalPath || null,
+      hint: agent.hint.replace("<nama-server>", serverName),
+      cliOutput
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  }
+}

@@ -1,0 +1,481 @@
+import { buildErdMermaid, buildSequenceMermaid } from "./mermaid.ts";
+import type { PrdDoc, RoadmapDoc, TaskItem, TasksDoc } from "./schema.ts";
+
+export interface FolderTreeNode {
+  name: string;
+  fullPath: string;
+  isDir: boolean;
+  purpose: string;
+  children: FolderTreeNode[];
+}
+
+export function buildFolderTreeNodes(
+  entries: Array<{ path: string; purpose?: string }>
+): FolderTreeNode[] {
+  const root: FolderTreeNode[] = [];
+
+  for (const raw of entries || []) {
+    const cleanPath = String(raw.path || "")
+      .trim()
+      .replace(/\\/g, "/")
+      .replace(/^\/+|\/+$/g, "");
+    if (!cleanPath) continue;
+
+    const parts = cleanPath.split("/").filter(Boolean);
+    let siblings = root;
+    let acc = "";
+
+    parts.forEach((part, idx) => {
+      acc = acc ? `${acc}/${part}` : part;
+      const isLast = idx === parts.length - 1;
+      const explicitDir = String(raw.path || "").trim().endsWith("/");
+      const isDir = !isLast || explicitDir || !part.includes(".");
+
+      let existing = siblings.find((n) => n.name === part);
+      if (!existing) {
+        existing = {
+          name: part,
+          fullPath: acc,
+          isDir,
+          purpose: isLast ? String(raw.purpose || "").trim() : "",
+          children: []
+        };
+        siblings.push(existing);
+      } else {
+        if (!isLast) existing.isDir = true;
+        if (isLast && raw.purpose) existing.purpose = String(raw.purpose).trim();
+      }
+      siblings = existing.children;
+    });
+  }
+
+  const sortNodes = (nodes: FolderTreeNode[]) => {
+    nodes.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    for (const node of nodes) {
+      if (node.children.length) sortNodes(node.children);
+    }
+  };
+  sortNodes(root);
+  return root;
+}
+
+export function formatFolderTreeText(nodes: FolderTreeNode[], prefix = ""): string {
+  const lines: string[] = [];
+  nodes.forEach((node, idx) => {
+    const isLast = idx === nodes.length - 1;
+    const branch = isLast ? "`-- " : "|-- ";
+    const label = `${node.name}${node.isDir ? "/" : ""}`;
+    const comment = node.purpose ? `  # ${node.purpose}` : "";
+    lines.push(`${prefix}${branch}${label}${comment}`);
+    if (node.children.length) {
+      const nextPrefix = `${prefix}${isLast ? "    " : "|   "}`;
+      lines.push(formatFolderTreeText(node.children, nextPrefix));
+    }
+  });
+  return lines.join("\n");
+}
+
+export interface RoadmapGraphNodeData extends Record<string, unknown> {
+  kind: "root" | "milestone" | "feature";
+  id: string;
+  code: string;
+  title: string;
+  subtitle: string;
+  phase?: string;
+  effort?: string;
+  priority?: string;
+  doneTasks: number;
+  totalTasks: number;
+  milestoneId?: string;
+  featureName?: string;
+}
+
+export interface RoadmapGraphSpec {
+  nodes: Array<{
+    id: string;
+    type: "planNode";
+    position: { x: number; y: number };
+    data: RoadmapGraphNodeData;
+  }>;
+  edges: Array<{
+    id: string;
+    source: string;
+    target: string;
+    animated?: boolean;
+  }>;
+}
+
+function normKey(value: string): string {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+export function matchTaskToFeature(
+  task: TaskItem,
+  feature: { id?: string; name: string }
+): boolean {
+  const tf = normKey(task.feature);
+  if (!tf) return false;
+  const fn = normKey(feature.name);
+  const fid = normKey(feature.id || "");
+  return tf === fn || (Boolean(fid) && tf === fid) || fn.includes(tf) || tf.includes(fn);
+}
+
+export function buildRoadmapGraphData(
+  prd?: PrdDoc | null,
+  roadmap?: RoadmapDoc | null,
+  tasksDoc?: TasksDoc | null
+): RoadmapGraphSpec {
+  const tasks = tasksDoc?.tasks || [];
+  const milestones = [...(roadmap?.milestones || [])].sort((a, b) => a.order - b.order);
+  const features = prd?.features || [];
+
+  const totalDone = tasks.filter((t) => t.status === "selesai").length;
+  const nodes: RoadmapGraphSpec["nodes"] = [];
+  const edges: RoadmapGraphSpec["edges"] = [];
+
+  // Map each feature to its parent milestone
+  const assignedFeatureIndices = new Set<number>();
+  const milestoneFeatureMap = new Map<string, number[]>();
+
+  for (const m of milestones) {
+    const refs = (m.feature_refs || []).map(normKey);
+    const matchedIndices: number[] = [];
+    features.forEach((f, idx) => {
+      if (assignedFeatureIndices.has(idx)) return;
+      const fn = normKey(f.name);
+      const fid = normKey(f.id || "");
+      if (refs.some((r) => r === fn || (fid && r === fid) || fn.includes(r) || r.includes(fn))) {
+        matchedIndices.push(idx);
+        assignedFeatureIndices.add(idx);
+      }
+    });
+    milestoneFeatureMap.set(m.id, matchedIndices);
+  }
+
+  // Attach any unassigned features to the first milestone (or directly to root if no milestones)
+  features.forEach((_f, idx) => {
+    if (assignedFeatureIndices.has(idx)) return;
+    if (milestones.length > 0) {
+      const targetM = milestones[Math.min(milestones.length - 1, idx % milestones.length)];
+      const list = milestoneFeatureMap.get(targetM.id) || [];
+      list.push(idx);
+      milestoneFeatureMap.set(targetM.id, list);
+      assignedFeatureIndices.add(idx);
+    }
+  });
+
+  const FEATURE_ROW_H = 112;
+  const MILESTONE_GAP = 36;
+  let currentY = 20;
+
+  const milestoneYCenters: number[] = [];
+
+  if (milestones.length > 0) {
+    for (const m of milestones) {
+      const fIndices = milestoneFeatureMap.get(m.id) || [];
+      const rowCount = Math.max(1, fIndices.length);
+      const blockHeight = rowCount * FEATURE_ROW_H;
+      const mY = currentY + (blockHeight - 96) / 2;
+      milestoneYCenters.push(mY);
+
+      const mTasks = tasks.filter(
+        (t) =>
+          normKey(t.milestone_ref) === normKey(m.id) ||
+          fIndices.some((fi) => matchTaskToFeature(t, features[fi]))
+      );
+      const mDone = mTasks.filter((t) => t.status === "selesai").length;
+
+      const mNodeId = `ms-${m.id}`;
+      nodes.push({
+        id: mNodeId,
+        type: "planNode",
+        position: { x: 320, y: Math.round(mY) },
+        data: {
+          kind: "milestone",
+          id: m.id,
+          code: m.id,
+          title: m.title,
+          subtitle: m.outcome || `${fIndices.length} fitur terkait`,
+          effort: m.effort,
+          doneTasks: mDone,
+          totalTasks: mTasks.length,
+          milestoneId: m.id
+        }
+      });
+
+      edges.push({
+        id: `e-root-${mNodeId}`,
+        source: "root-project",
+        target: mNodeId,
+        animated: mDone > 0 && mDone < mTasks.length
+      });
+
+      fIndices.forEach((fi, localIdx) => {
+        const feat = features[fi];
+        const fNodeId = `feat-${feat.id || fi}`;
+        const fTasks = tasks.filter((t) => matchTaskToFeature(t, feat));
+        const fDone = fTasks.filter((t) => t.status === "selesai").length;
+        const fY = currentY + localIdx * FEATURE_ROW_H;
+
+        nodes.push({
+          id: fNodeId,
+          type: "planNode",
+          position: { x: 670, y: Math.round(fY) },
+          data: {
+            kind: "feature",
+            id: feat.id || `F-${String(fi + 1).padStart(3, "0")}`,
+            code: feat.id || `F-${String(fi + 1).padStart(3, "0")}`,
+            title: feat.name,
+            subtitle: feat.summary || feat.goal || "Fitur inti produk",
+            phase: feat.phase,
+            priority: feat.priority,
+            doneTasks: fDone,
+            totalTasks: fTasks.length,
+            milestoneId: m.id,
+            featureName: feat.name
+          }
+        });
+
+        edges.push({
+          id: `e-${mNodeId}-${fNodeId}`,
+          source: mNodeId,
+          target: fNodeId,
+          animated: fDone > 0 && fDone < fTasks.length
+        });
+      });
+
+      currentY += blockHeight + MILESTONE_GAP;
+    }
+  } else {
+    // Fallback if roadmap has no milestones yet but features exist
+    features.forEach((feat, fi) => {
+      const fNodeId = `feat-${feat.id || fi}`;
+      const fTasks = tasks.filter((t) => matchTaskToFeature(t, feat));
+      const fDone = fTasks.filter((t) => t.status === "selesai").length;
+      const fY = currentY + fi * FEATURE_ROW_H;
+      milestoneYCenters.push(fY);
+
+      nodes.push({
+        id: fNodeId,
+        type: "planNode",
+        position: { x: 360, y: Math.round(fY) },
+        data: {
+          kind: "feature",
+          id: feat.id || `F-${String(fi + 1).padStart(3, "0")}`,
+          code: feat.id || `F-${String(fi + 1).padStart(3, "0")}`,
+          title: feat.name,
+          subtitle: feat.summary || feat.goal || "Fitur inti produk",
+          phase: feat.phase,
+          priority: feat.priority,
+          doneTasks: fDone,
+          totalTasks: fTasks.length,
+          featureName: feat.name
+        }
+      });
+
+      edges.push({
+        id: `e-root-${fNodeId}`,
+        source: "root-project",
+        target: fNodeId
+      });
+    });
+  }
+
+  const rootY =
+    milestoneYCenters.length > 0
+      ? Math.round((milestoneYCenters[0] + milestoneYCenters[milestoneYCenters.length - 1]) / 2)
+      : 40;
+
+  nodes.unshift({
+    id: "root-project",
+    type: "planNode",
+    position: { x: 16, y: rootY },
+    data: {
+      kind: "root",
+      id: "root-project",
+      code: "PROYEK",
+      title: prd?.project_name || "Rencana Proyek",
+      subtitle: `${milestones.length} milestone · ${features.length} fitur`,
+      doneTasks: totalDone,
+      totalTasks: tasks.length
+    }
+  });
+
+  return { nodes, edges };
+}
+
+export function buildCopyableTaskPrompt(
+  task: TaskItem,
+  prd?: PrdDoc | null,
+  targetAgent = "Antigravity"
+): string {
+  const lines: string[] = [];
+  lines.push(`# Tugas ${task.id}: ${task.title}`);
+  if (prd?.project_name) {
+    lines.push(`Proyek: ${prd.project_name}`);
+  }
+  lines.push(
+    `Fitur: ${task.feature} | Milestone: ${task.milestone_ref} | Layer: ${task.layer} | Prioritas: ${task.priority} | Target Agen: ${targetAgent}`
+  );
+  if (prd?.starter_note && prd.starter_note.toLowerCase() !== "tidak ada") {
+    lines.push(`Starter Stack Lock: ${prd.starter_note}`);
+  }
+  lines.push("");
+
+  if (task.agent_prompt && task.agent_prompt.trim().length > 20) {
+    lines.push("## Instruksi Eksekusi");
+    lines.push(task.agent_prompt.trim());
+    lines.push("");
+  } else if (task.description) {
+    lines.push("## Deskripsi Tugas");
+    lines.push(task.description.trim());
+    lines.push("");
+  }
+
+  if (task.files_or_areas.length > 0) {
+    lines.push("## File / Area Kerja");
+    for (const file of task.files_or_areas) {
+      lines.push(`- \`${file}\``);
+    }
+    lines.push("");
+  }
+
+  if (task.depends_on.length > 0) {
+    lines.push(`## Dependensi`);
+    lines.push(`Pastikan task berikut sudah beres: ${task.depends_on.join(", ")}`);
+    lines.push("");
+  }
+
+  if (task.acceptance_criteria.length > 0) {
+    lines.push("## Kriteria Selesai (Acceptance Criteria)");
+    for (const ac of task.acceptance_criteria) {
+      lines.push(`- [ ] ${ac}`);
+    }
+    lines.push("");
+  }
+
+  if (task.verification) {
+    lines.push("## Verifikasi Wajib Sebelum Selesai");
+    lines.push("```bash");
+    lines.push(task.verification);
+    lines.push("```");
+  }
+
+  if (task.agent_hint) {
+    lines.push("");
+    lines.push(`Catatan jebakan & edge case: ${task.agent_hint}`);
+  }
+
+  lines.push("");
+  lines.push(
+    "Prinsip Eksekusi PlanForge: Kontrak publik (data/API/storage_mode), Acceptance Criteria, dan Verifikasi di atas WAJIB terpenuhi 100%. Untuk cara implementasi internal atau kualitas UI/UX, kamu bebas memilih pendekatan Y yang lebih bersih, aman, atau lebih unggul daripada saran awal X selama tidak menambah fitur di luar scope dan seluruh verifikasi tetap hijau."
+  );
+
+  return lines.join("\n").trim();
+}
+
+export function exportPrdToMarkdown(prd: PrdDoc): string {
+  const lines: string[] = [];
+  lines.push(`# PRD — ${prd.project_name}`);
+  if (prd.one_liner) lines.push(`> ${prd.one_liner}`);
+  lines.push("");
+  lines.push(`- **Versi:** ${prd.version}`);
+  lines.push(`- **Mode Storage:** \`${prd.storage_mode}\``);
+  if (prd.starter_note && prd.starter_note !== "tidak ada") {
+    lines.push(`- **Starter Stack:** ${prd.starter_note}`);
+  }
+  lines.push("");
+
+  if (prd.summary) {
+    lines.push("## 1. Ringkasan Produk");
+    lines.push(prd.summary);
+    lines.push("");
+  }
+  if (prd.first_win) {
+    lines.push(`**First Win:** ${prd.first_win}`);
+    lines.push("");
+  }
+
+  if (prd.features.length > 0) {
+    lines.push("## 2. Fitur Inti");
+    for (const f of prd.features) {
+      lines.push(`### ${f.id ? `${f.id} — ` : ""}${f.name} (${f.phase})`);
+      if (f.summary) lines.push(f.summary);
+      if (f.goal) lines.push(`- **Tujuan:** ${f.goal}`);
+      for (const dw of f.done_when || []) lines.push(`- [ ] ${dw}`);
+      lines.push("");
+    }
+  }
+
+  if (prd.requirements.length > 0) {
+    lines.push("## 3. Requirements");
+    for (const r of prd.requirements) {
+      lines.push(`- **${r.id} [${r.scope.toUpperCase()} / ${r.priority}] ${r.title}**: ${r.description}`);
+    }
+    lines.push("");
+  }
+
+  const seq = buildSequenceMermaid(prd);
+  if (seq) {
+    lines.push("## 4. Diagram Sequence Alur Pengguna");
+    lines.push("```mermaid");
+    lines.push(seq);
+    lines.push("```");
+    lines.push("");
+  }
+
+  if (prd.tech_stack.length > 0) {
+    lines.push("## 5. Tech Stack");
+    lines.push("| Layer | Keputusan | Alasan |");
+    lines.push("| :--- | :--- | :--- |");
+    for (const ts of prd.tech_stack) {
+      lines.push(`| ${ts.layer} | ${ts.decision} | ${ts.rationale} |`);
+    }
+    lines.push("");
+  }
+
+  const erd = buildErdMermaid(prd);
+  if (erd) {
+    lines.push("## 6. Diagram ERD & Skema Data");
+    lines.push("```mermaid");
+    lines.push(erd);
+    lines.push("```");
+    lines.push("");
+  }
+
+  if (prd.local_storage_schema.length > 0) {
+    lines.push("### Local Storage Schema");
+    for (const ls of prd.local_storage_schema) {
+      lines.push(`- **\`${ls.key}\`**: ${ls.description}`);
+      lines.push("```json");
+      lines.push(ls.sample_json);
+      lines.push("```");
+    }
+    lines.push("");
+  }
+
+  if (prd.api_contracts.length > 0) {
+    lines.push("## 7. Kontrak API");
+    lines.push("| Method | Path | Auth | Ringkasan |");
+    lines.push("| :--- | :--- | :--- | :--- |");
+    for (const api of prd.api_contracts) {
+      lines.push(`| \`${api.method}\` | \`${api.path}\` | ${api.auth} | ${api.summary} |`);
+    }
+    lines.push("");
+  }
+
+  if (prd.folder_tree.length > 0) {
+    lines.push("## 8. Struktur Folder");
+    lines.push("```text");
+    lines.push(formatFolderTreeText(buildFolderTreeNodes(prd.folder_tree)));
+    lines.push("```");
+  }
+
+  return lines.join("\n").trim();
+}

@@ -1,0 +1,84 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getCurrentUser, getGuestId } from "@/lib/auth";
+import {
+  listPlanRevisions,
+  restorePlanRevision,
+  snapshotPlanRevision,
+  verifyOwnedPlan,
+  type RevisionSnapshot
+} from "@/lib/plan-history";
+import type { BriefDoc, HealthReport, PrdDoc, RoadmapDoc, TasksDoc } from "@/lib/plan-engine/schema";
+
+export const runtime = "nodejs";
+
+const RevisionActionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("restore"),
+    revisionId: z.string().min(1)
+  }),
+  z.object({
+    action: z.literal("snapshot"),
+    note: z.string().trim().max(160).optional().default("Snapshot manual")
+  })
+]);
+
+function safeParse<T>(raw: string | null): T | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await context.params;
+    const user = await getCurrentUser();
+    const guestId = user ? null : await getGuestId();
+    const raw = await req.json();
+    const parsed = RevisionActionSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { ok: false, error: "Payload aksi revisi tidak valid." },
+        { status: 400 }
+      );
+    }
+
+    if (parsed.data.action === "snapshot") {
+      const row = await verifyOwnedPlan(id, user?.id || null, guestId);
+      if (!row) {
+        return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
+      }
+      const snap: RevisionSnapshot = {
+        title: row.title,
+        domainPack: row.domainPack,
+        starterId: row.starterId,
+        brief: safeParse<BriefDoc>(row.briefJson),
+        prd: safeParse<PrdDoc>(row.prdJson),
+        roadmap: safeParse<RoadmapDoc>(row.roadmapJson),
+        tasks: safeParse<TasksDoc>(row.tasksJson),
+        health: safeParse<HealthReport>(row.healthJson)
+      };
+      const revisionId = await snapshotPlanRevision(id, parsed.data.note || "Snapshot manual", snap);
+      const revisions = await listPlanRevisions(id);
+      return NextResponse.json({ ok: true, revisionId, revisions });
+    }
+
+    const restored = await restorePlanRevision(id, parsed.data.revisionId, user?.id || null, guestId);
+    if (!restored) {
+      return NextResponse.json({ ok: false, error: "Revisi tidak ditemukan." }, { status: 404 });
+    }
+
+    return NextResponse.json({
+      ok: true,
+      snapshot: restored.snapshot,
+      revisions: restored.revisions,
+      messages: restored.messages
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  }
+}

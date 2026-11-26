@@ -112,6 +112,24 @@ export function applyPatches(docs, patch, options = null){
 
 export function applyImprovingPatches(docs, patch, starter){
   const options = starter && typeof starter === "object" ? starter : {starter:!!starter};
+  const criteriaArtifacts = task=>{
+    const text = [task && task.title, ...(Array.isArray(task && task.acceptance_criteria) ? task.acceptance_criteria : [])].join(" ");
+    const found = new Set();
+    let match;
+    for(const pattern of [
+      /\b([A-Za-z_$][\w$]*)\s*\(/g,
+      /(?:^|\/)(?:api|export)(?:\/[A-Za-z0-9._-]+)*/gi,
+      /\b(?:csv|json|pdf|xlsx|xml|zip)\b/gi,
+      /\b(?:cli|command|perintah)\s+(?:subcommand\s+)?[`'"]([a-z][a-z0-9-]*)[`'"]/gi,
+      /\b(?:cli|command|perintah)\s+(?:subcommand\s+)?([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\b/gi
+    ]){
+      while((match = pattern.exec(text))) found.add(String(match[1] || match[0]).toLowerCase());
+    }
+    return [...found];
+  };
+  const mentionsArtifact = (verification, artifact)=>artifact.startsWith("/")
+    ? String(verification || "").toLowerCase().includes(artifact)
+    : new RegExp("\\b" + artifact.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i").test(String(verification || ""));
   const measurePlan = (plan, isStarter, sanitize)=>{
     const normalized = normalizePlan(plan.prd, plan.roadmap, plan.tasks);
     const candidate = Object.assign({}, plan, normalized);
@@ -130,6 +148,15 @@ export function applyImprovingPatches(docs, patch, starter){
     const oldTask = taskList.find(task=>task && task.id === item.target_id);
     if(!oldTask) return true;
     const updated = Object.assign({}, oldTask, item.object || {});
+    if(item.object && Object.prototype.hasOwnProperty.call(item.object, "verification")
+      && String(updated.verification || "") !== String(oldTask.verification || "")){
+      const artifacts = criteriaArtifacts(oldTask);
+      if(artifacts.length && !artifacts.some(artifact=>mentionsArtifact(updated.verification, artifact))){
+        rejected.push("patch task " + String(item.target_id || "?")
+          + " ditolak: verification menghilangkan artefak kriteria (" + artifacts.join(", ") + ", verification-criteria-mismatch)");
+        return false;
+      }
+    }
     const words = task=>new Set((String(task.title || "") + " " + String(task.description || ""))
       .toLowerCase().match(/[a-z0-9]{3,}/g) || []);
     const oldWords = words(oldTask), nextWords = words(updated);

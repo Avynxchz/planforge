@@ -22,7 +22,7 @@ export function loadGates(){
   return defaultGates("agy");
 }
 
-export function saveGates(){ try{ localStorage.setItem(GATES_NAME, JSON.stringify(gates())); }catch(e){} }
+export function saveGates(){ try{ localStorage.setItem(GATES_NAME, JSON.stringify(gates())); }catch(e){} if(state._ui && state._ui.syncCurrentSession) state._ui.syncCurrentSession(); }
 
 export function gates(){ if(!state.gates) state.gates = loadGates(); return state.gates; }
 
@@ -31,7 +31,7 @@ export function resetGates(){ state.gates = defaultGates(gates().agent && gates(
 /* folder proyek (opsional) — isi kalau IDE-mu memanggil worker dari cwd yang nggak ketebak */
 export function pkgDir(){ if(state.pkg == null){ let v = ""; try{ v = localStorage.getItem(PKG_NAME) || ""; }catch(e){} state.pkg = v; } return state.pkg; }
 
-export function savePkgDir(v){ state.pkg = v; try{ v ? localStorage.setItem(PKG_NAME, v) : localStorage.removeItem(PKG_NAME); }catch(e){} }
+export function savePkgDir(v){ state.pkg = v; try{ v ? localStorage.setItem(PKG_NAME, v) : localStorage.removeItem(PKG_NAME); }catch(e){} if(state._ui && state._ui.syncCurrentSession) state._ui.syncCurrentSession(); }
 
 /* {workerPath, projectDir} untuk semua generasi paket/perintah; kosong = path relatif, worker pakai foldernya sendiri */
 export function pkgOpts(){

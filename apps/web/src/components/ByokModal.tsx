@@ -1,0 +1,1335 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Loader2,
+  Lock,
+  Radar,
+  ScanSearch,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  X,
+  XCircle,
+  Zap
+} from "lucide-react";
+import {
+  chunkArray,
+  selectAllChatModels,
+  selectProbeCandidates,
+  sortCatalogByProbe
+} from "@/lib/ai/probe-helpers";
+import {
+  CURATED_MODELS,
+  detectProviderFromKey,
+  formatModelName,
+  PROVIDERS,
+  sanitizeApiKey,
+  type ModelCatalogItem,
+  type ProviderId
+} from "@/lib/ai/providers";
+import type { AuthUser, ByokConfig, ReasoningEffort, StageKey } from "./types";
+
+interface ByokModalProps {
+  open: boolean;
+  initialStage?: StageKey;
+  user: AuthUser | null;
+  config: ByokConfig;
+  onChange: (next: ByokConfig) => void;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}
+
+interface ProbeEntry {
+  state: "pending" | "ok" | "err";
+  latencyMs?: number;
+  reason?: string;
+}
+
+const STAGES: Array<{ key: StageKey; label: string }> = [
+  { key: "clarify", label: "Clarify" },
+  { key: "prd", label: "PRD" },
+  { key: "roadmap", label: "Roadmap" },
+  { key: "tasks", label: "Tasks" },
+  { key: "audit", label: "Repair" }
+];
+
+function supportsExtendedReasoning(modelId: string): boolean {
+  return /(^|\/)(o1|o3|o4|gpt-5|codex)|claude-(3[.-]7|4)|sonnet-4|opus-4|deepseek-(r1|v4|reasoner)|gemini-(2\.5|3)|nemotron|qwq|qwen3/i.test(
+    modelId
+  );
+}
+
+export function ByokModal({
+  open,
+  initialStage = "clarify",
+  user,
+  config,
+  onChange,
+  onClose,
+  onToast
+}: ByokModalProps) {
+  const [activeStage, setActiveStage] = useState<StageKey>(initialStage);
+  const [showKey, setShowKey] = useState(false);
+
+  // Local input drafts so typing NEVER triggers full WorkspaceShell re-renders on every keystroke!
+  const [keyDraft, setKeyDraft] = useState(config.apiKey);
+  const [baseUrlDraft, setBaseUrlDraft] = useState(config.baseUrl);
+  const [catalog, setCatalog] = useState<ModelCatalogItem[]>(CURATED_MODELS[config.provider] || []);
+  const [search, setSearch] = useState("");
+  const [freeOnly, setFreeOnly] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "failed">("all");
+  const [visibleLimit, setVisibleLimit] = useState(50);
+  const [manualModel, setManualModel] = useState("");
+
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelState, setModelState] = useState<"idle" | "ok" | "err">("idle");
+  const [modelStatus, setModelStatus] = useState("Siap muat katalog via Server Proxy (0 CORS)");
+  const [testingModel, setTestingModel] = useState(false);
+  const [testState, setTestState] = useState<"idle" | "testing" | "ok" | "err">("idle");
+  const [testText, setTestText] = useState("Belum dites");
+  const [savingVault, setSavingVault] = useState(false);
+
+  // Batched live scanner state (throttled updates for silky 60 FPS UI)
+  const [probes, setProbes] = useState<Record<string, ProbeEntry>>({});
+  const [scanning, setScanning] = useState(false);
+  const [scanModeLabel, setScanModeLabel] = useState("Scan Prioritas");
+  const [scanProgress, setScanProgress] = useState({ done: 0, total: 0, batch: 1, totalBatches: 1 });
+  const [currentlyTesting, setCurrentlyTesting] = useState<string[]>([]);
+  const [scanNotice, setScanNotice] = useState("");
+
+  const probeAbortRef = useRef<AbortController | null>(null);
+  const probeBufferRef = useRef<Record<string, ProbeEntry>>({});
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const configRef = useRef(config);
+  configRef.current = config;
+
+  useEffect(() => {
+    if (open) {
+      setActiveStage(initialStage);
+      setKeyDraft(config.apiKey);
+      setBaseUrlDraft(config.baseUrl);
+      setCatalog((prev) => (prev.length ? prev : CURATED_MODELS[config.provider] || []));
+    } else {
+      probeAbortRef.current?.abort();
+    }
+  }, [open, initialStage, config.provider]);
+
+  useEffect(() => {
+    return () => {
+      probeAbortRef.current?.abort();
+      if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    };
+  }, []);
+
+  // Reset pagination when filters change
+  useEffect(() => {
+    setVisibleLimit(50);
+  }, [search, freeOnly, statusFilter, config.provider]);
+
+  function scheduleFlushProbes() {
+    if (flushTimerRef.current) return;
+    flushTimerRef.current = setTimeout(() => {
+      flushTimerRef.current = null;
+      const batch = probeBufferRef.current;
+      probeBufferRef.current = {};
+      if (Object.keys(batch).length > 0) {
+        setProbes((prev) => ({ ...prev, ...batch }));
+      }
+    }, 140);
+  }
+
+  function flushProbesNow() {
+    if (flushTimerRef.current) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    const batch = probeBufferRef.current;
+    probeBufferRef.current = {};
+    if (Object.keys(batch).length > 0) {
+      setProbes((prev) => ({ ...prev, ...batch }));
+    }
+  }
+
+  function syncDraftToParent(nextKey: string, nextUrl: string, markUnverified = false) {
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = setTimeout(() => {
+      const cur = configRef.current;
+      onChange({
+        ...cur,
+        apiKey: nextKey,
+        baseUrl: nextUrl,
+        verified: markUnverified ? false : cur.verified
+      });
+    }, 260);
+  }
+
+  const allChatCount = useMemo(
+    () => selectAllChatModels({ provider: config.provider, catalog }).length,
+    [config.provider, catalog]
+  );
+
+  const probeStats = useMemo(() => {
+    let ok = 0;
+    let err = 0;
+    let fastestModel = "";
+    let fastestMs = Infinity;
+    for (const [id, entry] of Object.entries(probes)) {
+      if (entry.state === "ok") {
+        ok++;
+        if ((entry.latencyMs ?? Infinity) < fastestMs) {
+          fastestMs = entry.latencyMs ?? Infinity;
+          fastestModel = id;
+        }
+      } else if (entry.state === "err") {
+        err++;
+      }
+    }
+    return { ok, err, fastestModel, fastestMs: Number.isFinite(fastestMs) ? fastestMs : 0 };
+  }, [probes]);
+
+  const activeModel = config.stageModels[activeStage] || "";
+  const hasExtended = supportsExtendedReasoning(activeModel);
+  const efforts: ReasoningEffort[] = hasExtended
+    ? ["low", "balance", "high", "xhigh", "max"]
+    : ["low", "balance", "high"];
+
+  const matchedModels = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const matched = catalog.filter((m) => {
+      if (freeOnly && !m.free) return false;
+      if (q && !m.id.toLowerCase().includes(q) && !m.name.toLowerCase().includes(q)) return false;
+      if (statusFilter === "active") return probes[m.id]?.state === "ok";
+      if (statusFilter === "failed") return probes[m.id]?.state === "err";
+      return true;
+    });
+    return sortCatalogByProbe(matched, probes);
+  }, [catalog, search, freeOnly, statusFilter, probes]);
+
+  const displayedModels = useMemo(
+    () => matchedModels.slice(0, visibleLimit),
+    [matchedModels, visibleLimit]
+  );
+
+  if (!open) return null;
+
+  const profile = PROVIDERS[config.provider];
+  const savedHint = config.savedKeyHints[config.provider] || "";
+  const detectedKeyProvider = detectProviderFromKey(keyDraft);
+  const hasProviderMismatch =
+    Boolean(detectedKeyProvider) &&
+    detectedKeyProvider !== config.provider &&
+    config.provider !== "custom";
+
+  function stopScan() {
+    probeAbortRef.current?.abort();
+    probeAbortRef.current = null;
+    flushProbesNow();
+    setScanning(false);
+    setCurrentlyTesting([]);
+    setProbes((prev) => {
+      const next = { ...prev };
+      for (const [k, v] of Object.entries(next)) {
+        if (v.state === "pending") delete next[k];
+      }
+      return next;
+    });
+  }
+
+  function updateProvider(nextProvider: ProviderId, keepKey = false) {
+    stopScan();
+    const curated = CURATED_MODELS[nextProvider] || [];
+    const defaultModel = curated[0]?.id || "";
+    const existingDetected = detectProviderFromKey(keyDraft);
+    const shouldClearKey =
+      !keepKey && Boolean(existingDetected) && existingDetected !== nextProvider;
+    const nextKey = shouldClearKey ? "" : keyDraft;
+    const nextBase = PROVIDERS[nextProvider].baseUrl;
+
+    setKeyDraft(nextKey);
+    setBaseUrlDraft(nextBase);
+    setCatalog(curated);
+    setProbes({});
+    setStatusFilter("all");
+    setScanNotice("");
+    setScanProgress({ done: 0, total: 0, batch: 1, totalBatches: 1 });
+    setTestState("idle");
+    setTestText("Belum dites");
+    setModelState("idle");
+    setModelStatus(
+      nextProvider === "demo"
+        ? "Mode demo offline aktif (tanpa API key)"
+        : `Siap muat katalog ${PROVIDERS[nextProvider].label} tanpa CORS`
+    );
+
+    onChange({
+      ...configRef.current,
+      provider: nextProvider,
+      baseUrl: nextBase,
+      apiKey: nextKey,
+      verified: nextProvider === "demo" || !PROVIDERS[nextProvider].needsKey,
+      stageModels: defaultModel
+        ? {
+            clarify: defaultModel,
+            prd: defaultModel,
+            roadmap: defaultModel,
+            tasks: curated[1]?.id || defaultModel,
+            audit: defaultModel
+          }
+        : configRef.current.stageModels
+    });
+  }
+
+  function assignModel(modelId: string, applyAll = false) {
+    const clean = modelId.trim();
+    if (!clean) return;
+    const cur = configRef.current;
+    const nextModels = applyAll
+      ? { clarify: clean, prd: clean, roadmap: clean, tasks: clean, audit: clean }
+      : { ...cur.stageModels, [activeStage]: clean };
+    onChange({ ...cur, apiKey: keyDraft, baseUrl: baseUrlDraft, stageModels: nextModels });
+    setManualModel(clean);
+  }
+
+  async function runMultiBatchProbe(
+    targetModels: string[],
+    modeLabel: string,
+    overrideConfig?: Pick<ByokConfig, "provider" | "baseUrl" | "apiKey" | "stageModels">
+  ) {
+    const cfg = overrideConfig || {
+      ...configRef.current,
+      apiKey: keyDraft,
+      baseUrl: baseUrlDraft
+    };
+    if (cfg.provider === "demo" || targetModels.length === 0) return;
+
+    stopScan();
+    const uniqueAll = Array.from(new Set(targetModels));
+    const batches = chunkArray(uniqueAll, 20);
+    const ctrl = new AbortController();
+    probeAbortRef.current = ctrl;
+
+    setScanning(true);
+    setScanModeLabel(modeLabel);
+    setScanNotice("");
+    setCurrentlyTesting([]);
+    setScanProgress({ done: 0, total: uniqueAll.length, batch: 1, totalBatches: batches.length });
+
+    let completed = 0;
+    let activeFound = 0;
+    let fastestId = "";
+    let fastestMs = Infinity;
+    let fatalMsg = "";
+    const failedSet = new Set<string>();
+    const activeSet = new Set<string>();
+    const inflight = new Set<string>();
+
+    try {
+      for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+        if (ctrl.signal.aborted || fatalMsg) break;
+        const batch = batches[bIdx];
+        setScanProgress({
+          done: completed,
+          total: uniqueAll.length,
+          batch: bIdx + 1,
+          totalBatches: batches.length
+        });
+
+        for (const m of batch) {
+          probeBufferRef.current[m] = { state: "pending" };
+        }
+        scheduleFlushProbes();
+
+        const res = await fetch("/api/ai/probe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            provider: cfg.provider,
+            baseUrl: cfg.baseUrl,
+            apiKey: sanitizeApiKey(cfg.apiKey),
+            models: batch,
+            timeoutMs: 14000
+          })
+        });
+
+        if (!res.ok || !res.body) {
+          const errData = await res.json().catch(() => ({}));
+          fatalMsg = errData.error || `Scan gagal (HTTP ${res.status})`;
+          setScanNotice(fatalMsg);
+          break;
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            try {
+              const ev = JSON.parse(trimmed) as {
+                type: string;
+                model?: string;
+                ok?: boolean;
+                latencyMs?: number;
+                reason?: string;
+              };
+
+              if (ev.type === "testing" && ev.model) {
+                inflight.add(ev.model);
+                setCurrentlyTesting(Array.from(inflight).slice(0, 4));
+              } else if (ev.type === "result" && ev.model) {
+                inflight.delete(ev.model);
+                setCurrentlyTesting(Array.from(inflight).slice(0, 4));
+                completed++;
+                setScanProgress({
+                  done: completed,
+                  total: uniqueAll.length,
+                  batch: bIdx + 1,
+                  totalBatches: batches.length
+                });
+
+                if (ev.ok) {
+                  activeFound++;
+                  activeSet.add(ev.model);
+                  if ((ev.latencyMs ?? Infinity) < fastestMs) {
+                    fastestMs = ev.latencyMs ?? Infinity;
+                    fastestId = ev.model;
+                  }
+                } else {
+                  failedSet.add(ev.model);
+                }
+
+                probeBufferRef.current[ev.model] = {
+                  state: ev.ok ? "ok" : "err",
+                  latencyMs: ev.latencyMs,
+                  reason: ev.reason
+                };
+                scheduleFlushProbes();
+              } else if (ev.type === "fatal" && ev.reason) {
+                fatalMsg = ev.reason;
+                setScanNotice(ev.reason);
+                setModelState("err");
+                setModelStatus(ev.reason);
+              }
+            } catch {
+              // ignore malformed chunk
+            }
+          }
+        }
+
+        flushProbesNow();
+        // Gentle 250ms breather between batches so provider doesn't burst-429 during Scan Semua
+        if (bIdx < batches.length - 1 && !ctrl.signal.aborted && !fatalMsg) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+
+      flushProbesNow();
+      setProbes((prev) => {
+        const next = { ...prev };
+        for (const m of uniqueAll) {
+          if (next[m]?.state === "pending") delete next[m];
+        }
+        return next;
+      });
+
+      if (activeFound > 0 && fastestId) {
+        const latest = configRef.current;
+        const nextModels = { ...latest.stageModels };
+        let repaired = false;
+        for (const st of STAGES) {
+          const curM = nextModels[st.key];
+          if (!curM || (failedSet.has(curM) && !activeSet.has(curM))) {
+            nextModels[st.key] = fastestId;
+            repaired = true;
+          }
+        }
+        onChange({
+          ...latest,
+          apiKey: keyDraft,
+          baseUrl: baseUrlDraft,
+          verified: true,
+          stageModels: repaired ? nextModels : latest.stageModels
+        });
+        setTestState("ok");
+        setTestText(`Terverifikasi · ${activeFound} model aktif (tercepat ${fastestMs} ms)`);
+        if (repaired) {
+          onToast(`Model yang gagal otomatis diganti ke ${formatModelName(fastestId)} (aktif)`);
+        }
+      } else if (fatalMsg) {
+        onChange({ ...configRef.current, verified: false });
+      } else if (completed > 0) {
+        setScanNotice(
+          "Belum ada model aktif dari batch ini. Cek saldo/akses API key kamu atau coba provider lain."
+        );
+      }
+    } catch (err) {
+      if (!(err instanceof Error && err.name === "AbortError")) {
+        setScanNotice(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      flushProbesNow();
+      setCurrentlyTesting([]);
+      setScanning(false);
+      probeAbortRef.current = null;
+    }
+  }
+
+  async function handleLoadModels() {
+    stopScan();
+    setLoadingModels(true);
+    setModelState("idle");
+    setModelStatus("Menghubungi provider lewat server proxy...");
+    try {
+      const cleanKey = sanitizeApiKey(keyDraft);
+      const res = await fetch("/api/ai/models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: config.provider,
+          baseUrl: baseUrlDraft,
+          apiKey: cleanKey
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setModelState("err");
+        setModelStatus(data.error || `Gagal memuat model (HTTP ${res.status})`);
+        onChange({ ...configRef.current, apiKey: keyDraft, baseUrl: baseUrlDraft, verified: false });
+        return;
+      }
+      const list = Array.isArray(data.models) ? (data.models as ModelCatalogItem[]) : [];
+      setCatalog(list);
+      setProbes({});
+      setStatusFilter("all");
+      setModelState("ok");
+      setModelStatus(
+        `${list.length} model ditemukan (${data.source === "live" ? "live API" : "kurasi"}) — memindai 16 model unggulan...`
+      );
+
+      let nextStageModels = configRef.current.stageModels;
+      if (list.length > 0) {
+        const liveSet = new Set(list.map((m) => m.id));
+        const fallbackId = list[0].id;
+        const reconciled = { ...configRef.current.stageModels };
+        let changed = false;
+        for (const st of STAGES) {
+          const cur = reconciled[st.key];
+          if (!cur || (data.source === "live" && list.length >= 5 && !liveSet.has(cur))) {
+            reconciled[st.key] = fallbackId;
+            changed = true;
+          }
+        }
+        if (changed) nextStageModels = reconciled;
+      }
+
+      const updatedConfig: ByokConfig = {
+        ...configRef.current,
+        apiKey: cleanKey || keyDraft,
+        baseUrl: baseUrlDraft,
+        verified: data.keyVerified !== false,
+        stageModels: nextStageModels
+      };
+      setKeyDraft(updatedConfig.apiKey);
+      onChange(updatedConfig);
+
+      const candidates = selectProbeCandidates({
+        provider: config.provider,
+        catalog: list,
+        assignedModels: Object.values(nextStageModels),
+        limit: 16
+      });
+      if (candidates.length > 0) {
+        void runMultiBatchProbe(candidates, "Auto-Scan Prioritas", updatedConfig);
+      }
+    } catch (err) {
+      setModelState("err");
+      setModelStatus(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingModels(false);
+    }
+  }
+
+  async function handleTestModel(overrideModel?: string) {
+    const targetModel = (overrideModel || activeModel).trim();
+    if (!targetModel) {
+      setTestState("err");
+      setTestText("Pilih model dulu");
+      return;
+    }
+    setTestingModel(true);
+    setTestState("testing");
+    setTestText(`Menguji ${formatModelName(targetModel)}...`);
+    setProbes((prev) => ({ ...prev, [targetModel]: { state: "pending" } }));
+    try {
+      const res = await fetch("/api/ai/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: config.provider,
+          baseUrl: baseUrlDraft,
+          apiKey: sanitizeApiKey(keyDraft),
+          model: targetModel
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setTestState("err");
+        setTestText(data.error || `Gagal HTTP ${res.status}`);
+        setProbes((prev) => ({
+          ...prev,
+          [targetModel]: {
+            state: "err",
+            latencyMs: data.latencyMs,
+            reason: (data.error || `HTTP ${res.status}`).slice(0, 64)
+          }
+        }));
+        return;
+      }
+      setTestState("ok");
+      setTestText(`Aktif · ${formatModelName(targetModel)} (${data.latencyMs} ms)`);
+      setProbes((prev) => ({
+        ...prev,
+        [targetModel]: { state: "ok", latencyMs: data.latencyMs }
+      }));
+      onChange({ ...configRef.current, apiKey: keyDraft, baseUrl: baseUrlDraft, verified: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setTestState("err");
+      setTestText(msg);
+      setProbes((prev) => ({
+        ...prev,
+        [targetModel]: { state: "err", reason: msg.slice(0, 64) }
+      }));
+    } finally {
+      setTestingModel(false);
+    }
+  }
+
+  async function handleSaveVault() {
+    if (!user) {
+      onToast("Masuk akun dulu untuk menyimpan key terenkripsi di server.");
+      return;
+    }
+    if (!keyDraft.trim()) {
+      onToast("Isi API key terlebih dahulu sebelum menyimpan ke Vault.");
+      return;
+    }
+    setSavingVault(true);
+    try {
+      const res = await fetch("/api/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: config.provider,
+          baseUrl: baseUrlDraft,
+          apiKey: sanitizeApiKey(keyDraft)
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        onToast(data.error || "Gagal menyimpan key.");
+        return;
+      }
+      onChange({
+        ...configRef.current,
+        apiKey: keyDraft,
+        baseUrl: baseUrlDraft,
+        savedKeyHints: { ...configRef.current.savedKeyHints, [config.provider]: data.keyHint }
+      });
+      onToast(`API key ${profile.label} tersimpan terenkripsi (${data.keyHint})`);
+    } finally {
+      setSavingVault(false);
+    }
+  }
+
+  function handleScanVisible() {
+    const q = search.trim().toLowerCase();
+    const visiblePool = catalog.filter(
+      (m) =>
+        (!freeOnly || m.free) &&
+        (!q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
+    );
+    const candidates = selectProbeCandidates({
+      provider: config.provider,
+      catalog: visiblePool.length ? visiblePool : catalog,
+      assignedModels: q ? [] : Object.values(config.stageModels),
+      limit: 16
+    });
+    if (!candidates.length) {
+      onToast("Tidak ada model chat yang cocok untuk dipindai.");
+      return;
+    }
+    void runMultiBatchProbe(candidates, q ? `Scan "${search.trim()}"` : "Scan Prioritas (16)");
+  }
+
+  function handleScanAllModels() {
+    const pool = freeOnly ? catalog.filter((m) => m.free) : catalog;
+    const allTargets = selectAllChatModels({
+      provider: config.provider,
+      catalog: pool,
+      assignedModels: Object.values(config.stageModels)
+    });
+    if (!allTargets.length) {
+      onToast("Katalog masih kosong — klik Hubungkan & Scan Model terlebih dahulu.");
+      return;
+    }
+    void runMultiBatchProbe(
+      allTargets,
+      freeOnly ? `Scan Semua Gratis (${allTargets.length})` : `Scan Semua Model (${allTargets.length})`
+    );
+  }
+
+  const scanPct =
+    scanProgress.total > 0 ? Math.round((scanProgress.done / scanProgress.total) * 100) : 0;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      onClick={() => {
+        onChange({ ...configRef.current, apiKey: keyDraft, baseUrl: baseUrlDraft });
+        onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="BYOK dan Model Studio"
+        className="glass-strong flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-white/10 px-6 py-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold text-white">BYOK &amp; Model Studio</h2>
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                <ShieldCheck className="h-3 w-3" />
+                Anti-CORS Proxy + Radar Scanner
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-[#a5a8b8]">
+              Scan cepat 16 model unggulan atau klik <strong className="text-white">Scan Semua</strong> untuk memindai seluruh katalog chat secara bertahap.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onChange({ ...configRef.current, apiKey: keyDraft, baseUrl: baseUrlDraft });
+              onClose();
+            }}
+            aria-label="Tutup BYOK Studio"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#a5a8b8] hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+          {/* Provider & Key Panel */}
+          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="mb-1 block text-xs text-[#a5a8b8]">Provider AI</span>
+                <select
+                  value={config.provider}
+                  onChange={(e) => updateProvider(e.target.value as ProviderId)}
+                  className="w-full rounded-xl border border-white/12 bg-[#0a0b11]/90 px-3 py-2 text-sm text-white outline-none focus:border-white/30"
+                >
+                  {Object.values(PROVIDERS).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-xs text-[#a5a8b8]">Base URL</span>
+                <input
+                  type="text"
+                  value={baseUrlDraft}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setBaseUrlDraft(val);
+                    syncDraftToParent(keyDraft, val, false);
+                  }}
+                  disabled={config.provider === "demo"}
+                  className="w-full rounded-xl border border-white/12 bg-[#0a0b11]/90 px-3 py-2 font-mono text-xs text-white outline-none focus:border-white/30 disabled:opacity-50"
+                />
+              </label>
+            </div>
+
+            <div className="mt-3">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <span className="text-xs text-[#a5a8b8]">API Key</span>
+                {savedHint && (
+                  <span className="font-mono text-[11px] text-emerald-300">
+                    Tersimpan di Vault: {savedHint}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <div className="relative min-w-[220px] flex-1">
+                  <input
+                    type={showKey ? "text" : "password"}
+                    value={keyDraft}
+                    disabled={!profile.needsKey}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setKeyDraft(val);
+                      syncDraftToParent(val, baseUrlDraft, true);
+                    }}
+                    placeholder={savedHint ? `Tersimpan (${savedHint}) — isi hanya jika ingin ganti` : profile.placeholder}
+                    className="w-full rounded-xl border border-white/12 bg-[#0a0b11]/90 py-2 pl-3 pr-9 font-mono text-xs text-white outline-none focus:border-white/30 disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKey((s) => !s)}
+                    aria-label="Tampilkan API key"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#a5a8b8] hover:bg-white/10 hover:text-white"
+                  >
+                    {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleLoadModels()}
+                  disabled={loadingModels || config.provider === "demo"}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-semibold text-[#0e0f15] transition hover:bg-[#e3e6f2] disabled:opacity-50"
+                >
+                  {loadingModels ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                  <span>Hubungkan &amp; Scan</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleTestModel()}
+                  disabled={testingModel}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/14 bg-white/[0.07] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-white/14 disabled:opacity-50"
+                >
+                  {testingModel ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+                  <span>Test 1 Model</span>
+                </button>
+
+                {user && profile.needsKey && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveVault()}
+                    disabled={savingVault || !keyDraft.trim()}
+                    title="Simpan terenkripsi AES-256-GCM di server"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-2 text-xs font-medium text-[var(--accent)] transition hover:brightness-110 disabled:opacity-40"
+                  >
+                    {savingVault ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />}
+                    <span>Simpan Vault</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {hasProviderMismatch && detectedKeyProvider && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200">
+                <span>
+                  Key ini terdeteksi milik <strong className="text-white">{PROVIDERS[detectedKeyProvider].label}</strong>, sedangkan dropdown masih di{" "}
+                  <strong className="text-white">{profile.label}</strong>.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => updateProvider(detectedKeyProvider, true)}
+                  className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0e0f15] hover:bg-[#e3e6f2]"
+                >
+                  Pindah ke {PROVIDERS[detectedKeyProvider].label}
+                </button>
+              </div>
+            )}
+
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div
+                className={`flex items-start gap-2 rounded-xl border px-3 py-2 font-mono text-[11.5px] leading-relaxed ${
+                  modelState === "err"
+                    ? "border-red-400/35 bg-red-500/10 text-red-200"
+                    : modelState === "ok"
+                      ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
+                      : "border-white/10 bg-white/[0.03] text-[#a5a8b8]"
+                }`}
+              >
+                <span
+                  className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                    modelState === "err"
+                      ? "bg-red-400"
+                      : config.verified
+                        ? "bg-emerald-400"
+                        : "bg-amber-400"
+                  }`}
+                />
+                <span className="break-words">{modelStatus}</span>
+              </div>
+              <div
+                className={`flex items-start gap-2 rounded-xl border px-3 py-2 font-mono text-[11.5px] leading-relaxed ${
+                  testState === "ok"
+                    ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
+                    : testState === "err"
+                      ? "border-red-400/35 bg-red-400/10 text-red-200"
+                      : testState === "testing"
+                        ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                        : "border-white/10 bg-white/[0.03] text-[#a5a8b8]"
+                }`}
+              >
+                <span className="break-words">{testText}</span>
+              </div>
+            </div>
+          </section>
+
+          {/* Effort Bar + Split Stage Model Picker */}
+          <section>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Pemetaan model &amp; radar ketersediaan</h3>
+                <p className="text-xs text-[#6e7285]">
+                  Model yang <span className="text-emerald-300">Aktif</span> otomatis naik ke paling atas; yang <span className="text-rose-300">Tidak bisa</span> ditandai alasannya.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[10.5px] uppercase tracking-wider text-[#6e7285]">Effort</span>
+                <div className="inline-flex gap-0.5 rounded-full border border-white/10 bg-white/5 p-0.5">
+                  {efforts.map((ef) => (
+                    <button
+                      key={ef}
+                      type="button"
+                      onClick={() => onChange({ ...configRef.current, reasoningEffort: ef })}
+                      className={`rounded-full px-2.5 py-1 text-[11.5px] capitalize transition ${
+                        config.reasoningEffort === ef
+                          ? "border border-[var(--accent-border)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]"
+                          : "text-[#a5a8b8] hover:text-white"
+                      }`}
+                    >
+                      {ef === "xhigh" ? "XHigh" : ef}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-[256px_minmax(0,1fr)]">
+              {/* Left: 5 Stage Cards */}
+              <div className="space-y-1.5">
+                {STAGES.map((st) => {
+                  const sel = st.key === activeStage;
+                  const mid = config.stageModels[st.key] || "";
+                  const p = mid ? probes[mid] : undefined;
+                  return (
+                    <button
+                      key={st.key}
+                      type="button"
+                      onClick={() => setActiveStage(st.key)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition ${
+                        sel
+                          ? "border-[var(--accent-border)] bg-[var(--accent-soft)]"
+                          : "border-white/10 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.06]"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[10.5px] uppercase tracking-wider text-[#6e7285]">
+                            {st.label}
+                          </span>
+                          {p?.state === "ok" && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" title="Model aktif" />
+                          )}
+                          {p?.state === "err" && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-rose-400" title={p.reason || "Gagal"} />
+                          )}
+                          {p?.state === "pending" && (
+                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+                          )}
+                        </div>
+                        <span className="block truncate text-xs font-semibold text-white">
+                          {config.provider === "demo"
+                            ? "DEMO OFFLINE"
+                            : mid
+                              ? formatModelName(mid)
+                              : "Belum dipilih"}
+                        </span>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-medium ${
+                          sel ? "bg-[var(--accent)] text-[#0e0f15]" : "bg-white/8 text-[#a5a8b8]"
+                        }`}
+                      >
+                        Pilih
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Right: Sleek GPU Radar Scanner + Filter + Virtualized-lite Catalog */}
+              <div className="flex min-w-0 flex-col gap-2">
+                {config.provider !== "demo" && (
+                  <div
+                    className={`relative overflow-hidden rounded-2xl border p-3.5 transition ${
+                      scanning
+                        ? "border-[var(--accent-border)] bg-gradient-to-br from-[#161a30] via-[#111424] to-[#0d141c]"
+                        : "border-white/10 bg-white/[0.03]"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-3">
+                        {/* GPU-Composited Radar Pulse Emblem */}
+                        <div className="relative grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-white/12 bg-[#0b0d17]">
+                          {scanning && (
+                            <>
+                              <span className="pf-pulse-ring pointer-events-none absolute inset-1 rounded-full border border-[var(--accent)]" />
+                              <span
+                                className="pf-radar-sweep pointer-events-none absolute inset-0 rounded-xl"
+                                style={{
+                                  background:
+                                    "conic-gradient(from 0deg, transparent 60%, rgba(94,234,212,0.5) 100%)"
+                                }}
+                              />
+                            </>
+                          )}
+                          <Radar
+                            className={`relative z-10 h-4 w-4 ${
+                              scanning ? "text-[var(--teal)]" : "text-[var(--accent)]"
+                            }`}
+                          />
+                        </div>
+
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <strong className="text-white">
+                              {scanning ? scanModeLabel : "Radar Ketersediaan Model"}
+                            </strong>
+                            {scanning && (
+                              <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent)]">
+                                {scanProgress.done}/{scanProgress.total} ({scanPct}%)
+                                {scanProgress.totalBatches > 1
+                                  ? ` · Batch ${scanProgress.batch}/${scanProgress.totalBatches}`
+                                  : ""}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+                            <span className="rounded-full border border-emerald-400/25 bg-emerald-500/12 px-2 py-0.5 text-emerald-300">
+                              ✓ {probeStats.ok} Aktif
+                            </span>
+                            <span className="rounded-full border border-rose-400/25 bg-rose-500/10 px-2 py-0.5 text-rose-300">
+                              ✕ {probeStats.err} Gagal
+                            </span>
+                            {probeStats.fastestModel && (
+                              <span className="text-[#8d92a6]">
+                                Tercepat: <strong className="text-white">{probeStats.fastestMs} ms</strong>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {probeStats.fastestModel && !scanning && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              assignModel(probeStats.fastestModel, true);
+                              onToast(
+                                `Semua tahap dipasang ke ${formatModelName(probeStats.fastestModel)} (${probeStats.fastestMs} ms)`
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/25"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            <span>Pakai Tercepat</span>
+                          </button>
+                        )}
+
+                        {scanning ? (
+                          <button
+                            type="button"
+                            onClick={stopScan}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-400/35 bg-rose-500/20 px-3 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/30"
+                          >
+                            <Square className="h-3 w-3 fill-current" />
+                            <span>Stop Scan</span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={handleScanVisible}
+                              className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.06] px-2.5 py-1.5 text-[11px] text-[#cfd4e6] transition hover:bg-white/14 hover:text-white"
+                            >
+                              <Radar className="h-3 w-3 text-[var(--accent)]" />
+                              <span>Scan Tampil</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleScanAllModels}
+                              title="Pindai seluruh model chat di katalog secara bertahap (aman dari rate-limit)"
+                              className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#0e0f15] transition hover:bg-[#e3e6f2]"
+                            >
+                              <ScanSearch className="h-3 w-3" />
+                              <span>Scan Semua ({allChatCount})</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Live Progress Bar + Currently Pinging Ticker Chips */}
+                    {scanning && (
+                      <div className="mt-3 space-y-2">
+                        <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-emerald-400 transition-[width] duration-300"
+                            style={{ width: `${Math.max(4, scanPct)}%` }}
+                          />
+                          <div className="pf-shimmer-bar pointer-events-none absolute inset-y-0 left-0 w-1/3" />
+                        </div>
+
+                        {currentlyTesting.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[10px] uppercase tracking-wider text-[#8d92a6]">
+                              Sedang ping:
+                            </span>
+                            {currentlyTesting.map((m) => (
+                              <span
+                                key={m}
+                                className="inline-flex items-center gap-1 rounded-md border border-[var(--accent-border)] bg-black/40 px-2 py-0.5 font-mono text-[10px] text-[#e1e5f5]"
+                              >
+                                <span className="h-1.5 w-1.5 rounded-full bg-[var(--teal)]" />
+                                <span className="max-w-[140px] truncate">{formatModelName(m)}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {scanNotice && (
+                      <p className="mt-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                        {scanNotice}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Search + Status Filter Tabs + Free Checkbox */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative min-w-[180px] flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#6e7285]" />
+                    <input
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder={`Cari model untuk ${activeStage} (deepseek, qwen, claude, nemotron)...`}
+                      className="w-full rounded-xl border border-white/12 bg-[#0a0b11]/90 py-2 pl-8 pr-3 text-xs text-white outline-none focus:border-white/30"
+                    />
+                  </div>
+
+                  <div className="inline-flex rounded-xl border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
+                    {(
+                      [
+                        { id: "all", label: "Semua" },
+                        { id: "active", label: `Aktif (${probeStats.ok})` },
+                        { id: "failed", label: `Gagal (${probeStats.err})` }
+                      ] as const
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setStatusFilter(t.id)}
+                        className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                          statusFilter === t.id
+                            ? t.id === "active"
+                              ? "bg-emerald-500/20 text-emerald-200"
+                              : t.id === "failed"
+                                ? "bg-rose-500/20 text-rose-200"
+                                : "bg-white/14 text-white"
+                            : "text-[#8d92a6] hover:text-white"
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-[#a5a8b8]">
+                    <input
+                      type="checkbox"
+                      checked={freeOnly}
+                      onChange={(e) => setFreeOnly(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>Gratis</span>
+                  </label>
+                </div>
+
+                {/* Lightweight Model List (capped DOM for zero lag) */}
+                <div
+                  className="max-h-64 overflow-y-auto rounded-xl border border-white/10 bg-[#0a0b11]/85 p-1.5"
+                  style={{ contain: "content" }}
+                >
+                  {displayedModels.length === 0 ? (
+                    <p className="p-4 text-center font-mono text-xs text-[#6e7285]">
+                      {statusFilter === "active"
+                        ? 'Belum ada model berstatus Aktif di filter ini. Klik "Hubungkan & Scan" atau "Scan Semua".'
+                        : statusFilter === "failed"
+                          ? "Tidak ada model gagal di filter ini."
+                          : 'Tidak ada model cocok. Klik "Hubungkan & Scan" atau tempel ID manual di bawah.'}
+                    </p>
+                  ) : (
+                    <>
+                      {displayedModels.map((m) => {
+                        const isCur = activeModel === m.id;
+                        const probe = probes[m.id];
+                        const isFailed = probe?.state === "err";
+                        return (
+                          <div
+                            key={m.id}
+                            onClick={(e) => assignModel(m.id, e.ctrlKey || e.metaKey)}
+                            className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                              isCur
+                                ? "bg-[var(--accent-soft)] ring-1 ring-inset ring-[var(--accent-border)]"
+                                : isFailed
+                                  ? "opacity-70 hover:bg-white/[0.04] hover:opacity-100"
+                                  : "hover:bg-white/[0.07]"
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-white">
+                                <span className="truncate">{m.name}</span>
+                                {m.free && (
+                                  <span className="rounded bg-emerald-400/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                                    FREE
+                                  </span>
+                                )}
+                                {m.contextLength && (
+                                  <span className="font-mono text-[10px] font-normal text-[#6e7285]">
+                                    {Math.round(m.contextLength / 1000)}K
+                                  </span>
+                                )}
+                              </div>
+                              <span className="block truncate font-mono text-[10.5px] text-[#6e7285]">{m.id}</span>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {probe?.state === "ok" ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  <span>Aktif · {probe.latencyMs} ms</span>
+                                </span>
+                              ) : probe?.state === "err" ? (
+                                <span
+                                  title={probe.reason}
+                                  className="inline-flex max-w-[190px] items-center gap-1 rounded-full border border-rose-400/30 bg-rose-500/12 px-2 py-0.5 font-mono text-[10px] text-rose-300"
+                                >
+                                  <XCircle className="h-3 w-3 shrink-0" />
+                                  <span className="truncate">{probe.reason || "Tidak bisa"}</span>
+                                </span>
+                              ) : probe?.state === "pending" ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]">
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                  <span>Cek...</span>
+                                </span>
+                              ) : (
+                                <span className="font-mono text-[10px] text-[#6e7285]">Belum dicek</span>
+                              )}
+
+                              {config.provider !== "demo" && (
+                                <button
+                                  type="button"
+                                  title={`Tes cepat ${m.name}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleTestModel(m.id);
+                                  }}
+                                  className="rounded-lg p-1 text-[#6e7285] opacity-70 transition hover:bg-white/10 hover:text-white group-hover:opacity-100"
+                                >
+                                  <Zap className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {matchedModels.length > displayedModels.length && (
+                        <button
+                          type="button"
+                          onClick={() => setVisibleLimit((v) => v + 60)}
+                          className="mt-1.5 w-full rounded-lg border border-white/10 bg-white/[0.04] py-1.5 text-center font-mono text-[11px] text-[#a5a8b8] hover:bg-white/10 hover:text-white"
+                        >
+                          Tampilkan lebih banyak ({matchedModels.length - displayedModels.length} tersisa)
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  <input
+                    type="text"
+                    value={manualModel}
+                    onChange={(e) => setManualModel(e.target.value)}
+                    placeholder="Atau tempel ID model manual, mis. nvidia/llama-3.3-nemotron-super-49b-v1"
+                    className="min-w-[200px] flex-1 rounded-xl border border-white/12 bg-[#0a0b11]/90 px-3 py-1.5 font-mono text-xs text-white outline-none focus:border-white/30"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => assignModel(manualModel, false)}
+                    className="rounded-xl border border-white/12 bg-white/8 px-3 py-1.5 text-xs text-white hover:bg-white/14"
+                  >
+                    Pasang
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => assignModel(manualModel || activeModel, true)}
+                    className="rounded-xl border border-white/12 bg-white/8 px-3 py-1.5 text-xs text-white hover:bg-white/14"
+                  >
+                    Semua tahap
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-white/[0.02] px-6 py-3">
+          <span className="font-mono text-xs text-[#a5a8b8]">
+            {profile.label} · effort {config.reasoningEffort.toUpperCase()}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              onChange({ ...configRef.current, apiKey: keyDraft, baseUrl: baseUrlDraft });
+              onClose();
+            }}
+            className="rounded-xl bg-white px-4 py-1.5 text-xs font-semibold text-[#0e0f15] hover:bg-[#e3e6f2]"
+          >
+            Selesai
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -3,6 +3,7 @@ import { el, esc, escA } from "./dom.mjs";
 import { MAIN_STAGES, PROFILES, hasStage, ideaFp, persist, pushHistory, readCfg, saveDocs, seedFor, staleReasons, state, tidyPlan } from "./state.mjs";
 import { draw, drawActions, hentiJam, mulaiJam, setStage, showView } from "./views.mjs";
 import { DEMO } from "../core/demo.mjs";
+import { normalisasiAliasBehavior } from "../core/behavior-alias.mjs";
 import { extractJson } from "../core/plan-normalize.mjs";
 import { applyImprovingPatches, mergeTaskChunk, taskChunks, terapkanJawabanClarify } from "../core/plan-ops.mjs";
 import { collectPlanIssues } from "../core/plan-readiness.mjs";
@@ -40,18 +41,51 @@ export async function tambalNow(btn){
 
 export async function tambalKonvergen(cfg){
   const starter = starterAktif(cfg);
+  normalisasiAliasBehavior(state.docs);
+  tidyPlan();
   const initial = applyImprovingPatches(state.docs, {patches:[]}, {starter, extraIssues:lintPlanVerifications});
   const total = {beforeProblems:initial.beforeProblems, afterProblems:initial.beforeProblems, applied:0, rounds:0, skipped:[]};
-  while(total.afterProblems > 0){
+  const MAX_ROUNDS = 5;
+  while(total.afterProblems > 0 && total.rounds < MAX_ROUNDS){
+    state.issues = collectPlanIssues(state.docs, starter);
+    state.docs.issues = state.issues;
+    setStage("audit", "run", "menambal ronde " + (total.rounds + 1) + "/" + MAX_ROUNDS + " · sisa " + total.afterProblems + " celah");
     const patch = await runStage("audit", cfg);
     const result = applyImprovingPatches(state.docs, patch, {starter, extraIssues:lintPlanVerifications});
+    if(result.accepted){
+      total.skipped.push(...result.skipped);
+      state.docs.prd = result.prd; state.docs.roadmap = result.roadmap; state.docs.tasks = result.tasks;
+      state.issues = result.issues; state.docs.issues = state.issues;
+      total.applied += result.applied; total.rounds++;
+      total.afterProblems = result.afterProblems;
+      saveDocs();
+      continue;
+    }
+    /* Batch rollback rescue: jika 1 patch bermasalah membuat seluruh batch ditolak,
+       terapkan patch yang valid satu per satu agar perbaikan yang sudah benar tidak dibuang. */
+    const rawList = (patch && Array.isArray(patch.patches)) ? patch.patches : [];
+    let cherryApplied = 0;
+    if(rawList.length > 1){
+      for(const single of rawList){
+        const one = applyImprovingPatches(state.docs, {patches:[single]}, {starter, extraIssues:lintPlanVerifications});
+        if(one.accepted){
+          state.docs.prd = one.prd; state.docs.roadmap = one.roadmap; state.docs.tasks = one.tasks;
+          state.issues = one.issues; state.docs.issues = state.issues;
+          total.applied += one.applied;
+          total.afterProblems = one.afterProblems;
+          cherryApplied += one.applied;
+        } else if(one.skipped.length){
+          total.skipped.push(one.skipped[0]);
+        }
+      }
+    }
+    if(cherryApplied > 0){
+      total.rounds++;
+      saveDocs();
+      continue;
+    }
     total.skipped.push(...result.skipped);
-    if(!result.accepted) break;
-    state.docs.prd = result.prd; state.docs.roadmap = result.roadmap; state.docs.tasks = result.tasks;
-    state.issues = result.issues; state.docs.issues = state.issues;
-    total.applied += result.applied; total.rounds++;
-    total.afterProblems = result.afterProblems;
-    saveDocs();
+    break;
   }
   const checkFixes = sanitizePlanChecks(state.docs);
   if(checkFixes.length) state.autoFixes = (state.autoFixes || []).concat(checkFixes);
@@ -70,59 +104,149 @@ export async function callModel(messages, stage, cfg, controller){
   const model = (cfg.stageModels[stage] || "").trim();
   if(!model) throw new Error("stage " + stage + ": model belum dipilih");
   const url = cfg.baseUrl.replace(/\/$/,"") + "/chat/completions";
-  const body = {model, messages};
-  if(cfg.temperature != null) body.temperature = cfg.temperature;
-  if(cfg.maxTokens) body.max_tokens = Math.round(cfg.maxTokens);
-  if(cfg.seedMode) body.seed = seedFor(cfg);
-  if(cfg.jsonMode) body.response_format = {type:"json_object"};
+  const effortVal = String(cfg.reasoningEffort || "").toLowerCase();
+  const mappedEffort = effortVal === "low" ? "low"
+    : effortVal === "high" ? "high"
+    : effortVal === "xhigh" ? "xhigh"
+    : effortVal === "max" ? "high"
+    : effortVal === "balance" ? "medium" : "";
+  const makeBody = (useStream, includeEffort)=>{
+    const body = {model, messages};
+    if(useStream) body.stream = true;
+    if(includeEffort && mappedEffort){
+      if(cfg.provider === "openrouter"){
+        body.reasoning = { effort: effortVal === "max" ? "high" : mappedEffort };
+      } else {
+        body.reasoning_effort = mappedEffort === "xhigh" ? "high" : mappedEffort;
+      }
+    }
+    if(cfg.temperature != null) body.temperature = cfg.temperature;
+    if(cfg.maxTokens) body.max_tokens = Math.round(cfg.maxTokens);
+    if(cfg.seedMode) body.seed = seedFor(cfg);
+    if(cfg.jsonMode) body.response_format = {type:"json_object"};
+    return body;
+  };
+  const wantStream = cfg.stream !== false;
+  const wantEffort = !!mappedEffort && effortVal !== "balance";
   const headers = {"Content-Type":"application/json"};
-  if(cfg.apiKey) headers.Authorization = "Bearer " + cfg.apiKey;
+  if(cfg.apiKey){
+    if(cfg.provider === "anthropic"){
+      headers["x-api-key"] = cfg.apiKey;
+      headers["anthropic-version"] = "2023-06-01";
+      headers["anthropic-dangerous-direct-browser-access"] = "true";
+    } else {
+      headers.Authorization = "Bearer " + cfg.apiKey;
+    }
+  }
   if(cfg.provider === "openrouter"){ headers["HTTP-Referer"] = location.href || "http://localhost"; headers["X-Title"] = "PlanForge"; }
-  /* Satu panggilan yang nggak balik jangan bikin pengguna nunggu selamanya tanpa tahu
-     apakah modelnya mikir, koneksinya putus, atau kreditnya habis. */
   const BATAS_PANGGILAN_MS = 240000;
   const ctrl = new AbortController();
   let timeout = false;
   const pewaktu = setTimeout(()=>{ timeout = true; ctrl.abort(); }, BATAS_PANGGILAN_MS);
   const henti = ()=>ctrl.abort();
   if(signal) signal.addEventListener("abort", henti, { once:true });
+  const throwHttpError = (status, txt)=>{
+    let msg = ""; try{ msg = String(JSON.parse(txt).error.message || ""); }catch(e){ msg = txt.slice(0,200); }
+    const hint = status === 401 ? " (key salah/kedaluwarsa — cek atau tempel ulang)"
+      : status === 402 ? (cfg.provider === "openrouter"
+        ? " (kredit habis / batas kredit key tercapai / anggaran in-flight penuh — cek menu Credits DAN batas di menu Keys OpenRouter, lalu isi kredit atau pakai model :free)"
+        : " (provider aktif menolak request: periksa saldo, batas penggunaan, dan konfigurasi akun provider tersebut)")
+      : status === 403 ? " (provider menolak request karena batas akun, workspace, atau key — cek pengaturan provider)"
+      : status === 429 ? (cfg.provider === "openrouter"
+        ? " (kena rate limit OpenRouter; tunggu sebentar lalu coba lagi, terutama model :free)"
+        : " (kena rate limit provider aktif; tunggu sebentar lalu coba lagi)")
+      : status === 404 ? " (ID model tidak ada di katalog provider)" : "";
+    throw new Error("HTTP " + status + hint + ": " + msg.slice(0, 260));
+  };
+  const throwLengthError = ()=>{
+    const err = new Error("keluaran terpotong di tahap " + stage + " — " + (cfg.maxTokens
+      ? "batas maks output " + cfg.maxTokens + " token kehabisan. Kosongkan kolom \"Maks output / tahap\" supaya model berhenti sendiri setelah selesai."
+      : "tidak ada batas dari kita, jadi modelnya sendiri yang berhenti. Pakai model dengan konteks lebih besar atau pendekkan ide/batasanmu."));
+    err.terpotong = true; err.stage = stage;
+    throw err;
+  };
   let res;
   try{
-    res = await fetch(url, {method:"POST", headers, body:JSON.stringify(body), signal:ctrl.signal});
+    let curStream = wantStream, curEffort = wantEffort;
+    res = await fetch(url, {method:"POST", headers, body:JSON.stringify(makeBody(curStream, curEffort)), signal:ctrl.signal});
+    if(!res.ok && (res.status === 400 || res.status === 422) && (curStream || curEffort)){
+      const errTxt = await res.text();
+      const badEffort = curEffort && /reasoning|effort|unknown|unrecognized|extra_forbidden/i.test(errTxt);
+      const badStream = curStream && /stream/i.test(errTxt);
+      if(badEffort || badStream){
+        if(badEffort) curEffort = false;
+        if(badStream) curStream = false;
+        res = await fetch(url, {method:"POST", headers, body:JSON.stringify(makeBody(curStream, curEffort)), signal:ctrl.signal});
+      } else {
+        throwHttpError(res.status, errTxt);
+      }
+    }
+    if(!res.ok){
+      throwHttpError(res.status, await res.text());
+    }
+    const ctype = String((res.headers && typeof res.headers.get === "function" && res.headers.get("content-type")) || "").toLowerCase();
+    if(ctype.includes("text/event-stream") && res.body && typeof res.body.getReader === "function"){
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "", text = "", finishReason = null, usage = {}, lastUiAt = 0;
+      state._streamNote = "menghubungkan...";
+      const flushLine = (rawLine)=>{
+        const line = rawLine.trim();
+        if(!line || line.startsWith(":") || !line.startsWith("data:")) return;
+        const payload = line.slice(5).trim();
+        if(!payload || payload === "[DONE]") return;
+        let chunk;
+        try{ chunk = JSON.parse(payload); }catch(e){ return; }
+        if(chunk.error) throw new Error(String(chunk.error.message || JSON.stringify(chunk.error)).slice(0, 320));
+        if(chunk.usage) usage = chunk.usage;
+        const ch = chunk.choices && chunk.choices[0];
+        if(!ch) return;
+        const delta = ch.delta && typeof ch.delta.content === "string"
+          ? ch.delta.content
+          : (ch.message && typeof ch.message.content === "string" ? ch.message.content : "");
+        if(delta){
+          text += delta;
+          const now = Date.now();
+          if(now - lastUiAt >= 280){
+            lastUiAt = now;
+            const sz = text.length >= 1000 ? (text.length / 1000).toFixed(1) + "k" : String(text.length);
+            state._streamNote = "menulis... " + sz + " kar";
+            setStage(stage, "run", state._streamNote);
+          }
+        }
+        if(ch.finish_reason) finishReason = ch.finish_reason;
+      };
+      while(true){
+        const part = await reader.read();
+        if(part.value){
+          buf += dec.decode(part.value, { stream: !part.done });
+          const lines = buf.split(/\r?\n/);
+          buf = lines.pop() || "";
+          for(const l of lines) flushLine(l);
+        }
+        if(part.done) break;
+      }
+      if(buf.trim()) flushLine(buf);
+      if(finishReason === "length") throwLengthError();
+      if(!text) throw new Error("respons tidak punya message.content" + (finishReason ? " (finish: " + finishReason + ", kemungkinan terpotong)" : ""));
+      return {text, usage};
+    }
+    const txt = await res.text();
+    let j; try{ j = JSON.parse(txt); }catch(e){ throw new Error("respons bukan JSON: " + txt.slice(0,200)); }
+    if(j.error) throw new Error(String(j.error.message || JSON.stringify(j.error)).slice(0,320));
+    const choice = (j.choices && j.choices[0]) || null;
+    if(choice && choice.finish_reason === "length") throwLengthError();
+    const text = choice && choice.message ? choice.message.content : null;
+    if(!text) throw new Error("respons tidak punya message.content" + (choice && choice.finish_reason ? " (finish: " + choice.finish_reason + ", kemungkinan terpotong)" : ""));
+    return {text, usage:j.usage || {}};
   }catch(e){
     if(timeout) throw new Error("model tidak menjawab dalam 240 detik — bisa karena antrean provider, model sedang sibuk, atau jaringan. Coba lagi, ganti model, atau klik Stop. Ini BUKAN tanda kredit habis (itu muncul sebagai HTTP 402).");
     throw e;
   }finally{
     clearTimeout(pewaktu);
+    state._streamNote = "";
     if(signal) signal.removeEventListener("abort", henti);
   }
-  const txt = await res.text();
-  if(!res.ok){
-    let msg = ""; try{ msg = String(JSON.parse(txt).error.message || ""); }catch(e){ msg = txt.slice(0,200); }
-    const hint = res.status === 401 ? " (key salah/kedaluwarsa — cek atau tempel ulang)"
-      : res.status === 402 ? (cfg.provider === "openrouter"
-        ? " (kredit habis / batas kredit key tercapai / anggaran in-flight penuh — cek menu Credits DAN batas di menu Keys OpenRouter, lalu isi kredit atau pakai model :free)"
-        : " (provider aktif menolak request: periksa saldo, batas penggunaan, dan konfigurasi akun provider tersebut)")
-      : res.status === 403 ? " (provider menolak request karena batas akun, workspace, atau key — cek pengaturan provider)"
-      : res.status === 429 ? (cfg.provider === "openrouter"
-        ? " (kena rate limit OpenRouter; tunggu sebentar lalu coba lagi, terutama model :free)"
-        : " (kena rate limit provider aktif; tunggu sebentar lalu coba lagi)")
-      : res.status === 404 ? " (ID model tidak ada di katalog provider)" : "";
-    throw new Error("HTTP " + res.status + hint + ": " + msg.slice(0, 260));
-  }
-  let j; try{ j = JSON.parse(txt); }catch(e){ throw new Error("respons bukan JSON: " + txt.slice(0,200)); }
-  if(j.error) throw new Error(String(j.error.message || JSON.stringify(j.error)).slice(0,320));
-  const choice = (j.choices && j.choices[0]) || null;
-  if(choice && choice.finish_reason === "length"){
-    const err = new Error("keluaran terpotong di tahap " + stage + " — " + (cfg.maxTokens
-      ? "batas maks output " + cfg.maxTokens + " token kehabisan. Kosongkan kolom “Maks output / tahap” supaya model berhenti sendiri setelah selesai."
-      : "tidak ada batas dari kita, jadi modelnya sendiri yang berhenti. Pakai model dengan konteks lebih besar atau pendekkan ide/batasanmu."));
-    err.terpotong = true; err.stage = stage;
-    throw err;
-  }
-  const text = choice && choice.message ? choice.message.content : null;
-  if(!text) throw new Error("respons tidak punya message.content" + (choice && choice.finish_reason ? " (finish: " + choice.finish_reason + ", kemungkinan terpotong)" : ""));
-  return {text, usage:j.usage || {}};
 }
 
 export function recordUsage(stage, model, usage){
@@ -187,13 +311,14 @@ export const ERROR_HINTS = [
   ["404", "ID model tidak ada di provider itu. Jangan ketik manual — klik “Muat katalog model” lalu pilih dari daftar."],
   ["429", "kena rate limit. Tunggu 15–30 detik, jalankan lagi, atau pindah ke model lain untuk tahap yang berat."],
   ["502", "server provider sedang bermasalah. Coba model lain atau ulangi sebentar."],
-  ["Failed to fetch", "browser tidak bisa mencapai API: periksa jaringan dan base URL, pastikan provider mengizinkan request dari browser, atau pastikan server lokal sudah berjalan."],
+  ["Failed to fetch", "browser tidak bisa mencapai API (sering karena CORS pada endpoint custom, jaringan terputus, atau base URL salah). OpenRouter dan Ollama lokal mendukung akses langsung dari browser; untuk endpoint custom yang memblokir CORS, jalankan lewat proxy lokal atau pakai OpenRouter."],
   ["AbortError", "run dibatalkan"],
   ["bukan JSON", "provider mengembalikan halaman HTML (sering berarti login/routing di jaringanmu memotong). Cek base URL."],
   ["terpotong", "model berhenti di batas token. Defaultnya sudah tanpa batas — kalau kamu mengisi “Maks output / tahap”, kosongkan lagi. Tahap yang sudah jadi tetap tersimpan, jadi jalankan ulang hanya melanjutkan yang belum."]
 ];
 
 export function showError(e){
+  if(state._ui) state._ui.enterDashboard(true);
   const msg = String((e && e.message) || e || "kesalahan tidak dikenal");
   const cfg = readCfg();
   const kreditHint = cfg.provider === "openrouter"
@@ -207,21 +332,37 @@ export function showError(e){
     .map(h=>"<li>" + escA(h[0] === "402" ? kreditHint : h[1]) + "</li>");
   const arahanProvider = cfg.provider === "openrouter"
     ? "<li>Untuk OpenRouter: base URL harus <code>https://openrouter.ai/api/v1</code> dan ID model memakai format <code>publisher/nama-model</code>.</li>"
-      + "<li>Model gratis di OpenRouter berakhiran <code>:free</code> — centang “hanya model gratis” kalau kreditmu kosong.</li>"
+      + "<li>Model gratis di OpenRouter berakhiran <code>:free</code>. Centang hanya model gratis di modal BYOK jika kreditmu kosong.</li>"
     : "<li>Periksa base URL, autentikasi, saldo, dan kuota di pengaturan provider yang sedang dipilih.</li>";
-  el("out").innerHTML = "<h1>Run berhenti" + (at === "?" ? "" : " di tahap <code>" + escA(at) + "</code>") + "</h1>"
+  const stageKey = ["clarify","prd","roadmap","tasks","audit"].includes(at) ? at : "clarify";
+  const stageNames = { clarify:"Brief & Clarify", prd:"PRD", roadmap:"Roadmap", tasks:"Task List", audit:"Cek Rencana" };
+  const stageLabel = stageNames[stageKey] || at;
+  const icRef = '<svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>';
+  const icKey = '<svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>';
+  el("out").innerHTML = "<div class='err-recovery-card'>"
+    + "<div class='err-recovery-head'>"
+    + "<span class='err-stage-badge'>Tahap " + escA(at === "?" ? "pipeline" : stageLabel) + " berhenti</span>"
+    + "<h1>Run berhenti" + (at === "?" ? "" : " di tahap <code>" + escA(at) + "</code>") + "</h1>"
+    + "<p class='hint' style='margin:4px 0 0'>Tahap yang sudah selesai sebelumnya tetap aman tersimpan. Kamu bisa langsung ganti model tahap ini lalu coba lagi.</p>"
+    + "</div>"
     + "<pre class='bad'>" + escA(msg.slice(0, 700)) + "</pre>"
-    + (hints.length ? "<h2>Kemungkinan penyebab &amp; solusinya</h2><ul>" + hints.join("") + "</ul>" : "")
+    + "<div class='err-recovery-actions'>"
+    + "<button type='button' class='go' data-act='retryStage' data-stage='" + escA(stageKey) + "'>" + icRef + "<span>Coba lagi tahap " + escA(stageLabel) + "</span></button>"
+    + "<button type='button' data-act='pickStageModel' data-stage='" + escA(stageKey) + "'>" + icKey + "<span>Ganti model tahap " + escA(stageLabel) + "</span></button>"
+    + "</div>"
+    + (hints.length ? "<h2>Kemungkinan penyebab &amp; solusi</h2><ul>" + hints.join("") + "</ul>" : "")
     + "<h2>Cek cepat</h2><ul>"
-    + "<li>Klik <b>Muat katalog model</b>. Kalau daftar model saja gagal, masalahnya ada di key atau base URL, bukan di pipeline.</li>"
-    + "<li>Ganti provider ke <b>Demo offline</b> lalu jalankan — hasil contoh muncul = aplikasi sehat, jadi sisa masalahnya murni koneksi API.</li>"
-    + arahanProvider + "</ul>";
+    + "<li>Klik <b>Ganti model tahap " + escA(stageLabel) + "</b> untuk mencoba model lain yang lebih stabil atau tes koneksi API key.</li>"
+    + "<li>Coba ganti provider ke <b>Demo offline</b> untuk memastikan alur aplikasi berjalan normal.</li>"
+    + arahanProvider + "</ul></div>";
+  if(state._ui) state._ui.syncDashboard();
 }
 
 /* Kuesioner discovery 5-slot: jeda runAll sampai user menjawab atau melewati.
    Resolve dengan [{question_id, answer}] (answer kosong = dilewati); reject AbortError
    kalau tombol Stop ditekan. Wording & opsi datang dari model (tidak tepercaya) -> di-esc. */
 export function tanyaUser(clarify){
+  if(state._ui) state._ui.enterDashboard(true);
   const slot = Array.isArray(clarify && clarify.questions) ? clarify.questions : [];
   const ekstra = Array.isArray(clarify && clarify.ai_questions) ? clarify.ai_questions : [];
   const qs = slot.concat(ekstra);
@@ -233,36 +374,48 @@ export function tanyaUser(clarify){
       const id = idOf(q,i);
       const tipe = q.type === "multi" ? "multi" : q.type === "single" ? "single" : "text";
       const opts = (Array.isArray(q.options) ? q.options : []).map(o=>String(o==null?"":o).trim()).filter(Boolean);
+      const numLabel = String(i + 1).padStart(2, "0");
+      const modeHint = tipe === "multi" ? "Pilih beberapa" : (tipe === "single" ? "Pilih satu" : "Jawaban singkat");
       let isi;
       if(tipe === "text" || !opts.length){
-        isi = "<input type='text' data-role='text' data-qid='"+esc(id)+"' placeholder='tulis jawabanmu…'>";
+        isi = "<input type='text' class='q-text-input' data-role='text' data-qid='"+esc(id)+"' placeholder='Tulis jawaban singkatmu di sini...'>";
       } else {
         const nama = "q-" + i;
+        const kotak = tipe === "single" ? "radio" : "checkbox";
+        const nm = tipe === "single" ? " name='"+nama+"'" : "";
         const pilih = opts.map(o=>{
           const v = esc(o);
-          const kotak = tipe === "single" ? "radio" : "checkbox";
-          const nm = tipe === "single" ? " name='"+nama+"'" : "";
-          return "<label class='opt'><input type='"+kotak+"'"+nm+" data-role='opt' data-qid='"+esc(id)+"' value=\""+v+"\"> "+v+"</label>";
+          return "<label class='opt'><input type='"+kotak+"'"+nm+" data-role='opt' data-qid='"+esc(id)+"' value=\""+v+"\"><span class='opt-label'>"+v+"</span></label>";
         }).join("");
-        const other = "<div class='other'><label><input type='"+(tipe==="single"?"radio":"checkbox")+"'"+(tipe==="single"?" name='"+nama+"'":"")+" data-role='opt' data-qid='"+esc(id)+"' value='__other__'> Lainnya:</label>"
-          + "<input type='text' data-role='other' data-qid='"+esc(id)+"' placeholder='jawaban lain…'></div>";
-        isi = pilih + other;
+        const other = "<div class='other'><label class='opt opt-other-toggle'><input type='"+kotak+"'"+nm+" data-role='opt' data-qid='"+esc(id)+"' value='__other__'><span class='opt-label'>Lainnya</span></label>"
+          + "<input type='text' class='q-other-input' data-role='other' data-qid='"+esc(id)+"' placeholder='Tulis opsi sendiri...'></div>";
+        isi = "<div class='q-opts-grid'>" + pilih + "</div>" + other;
       }
       return "<div class='q' data-q='"+i+"' data-qid='"+esc(id)+"' data-type='"+tipe+"'>"
-        + "<p><span class='pill'>"+esc(i < slot.length ? (q.slot || ("Q-"+(i+1))) : "AI bingung")+"</span> <b>"+esc(q.question||"")+"</b></p>"
-        + (i >= slot.length && q.why ? "<p class='hint'>Kenapa ditanya: "+esc(q.why)+"</p>" : "")
-        + isi
-        + "<label class='skip'><input type='checkbox' data-role='skip' data-qid='"+esc(id)+"'> Lewati pertanyaan ini</label>"
+        + "<div class='q-head'>"
+        + "<div class='q-head-left'><span class='q-num'>"+numLabel+"</span><span class='pill'>"+esc(i < slot.length ? (q.slot || ("Q-"+(i+1))) : "AI bingung")+"</span><span class='q-mode-tag'>"+modeHint+"</span></div>"
+        + "<label class='skip'><input type='checkbox' data-role='skip' data-qid='"+esc(id)+"'><span>Lewati</span></label>"
+        + "</div>"
+        + "<p class='q-title'><b>"+esc(q.question||"")+"</b></p>"
+        + (i >= slot.length && q.why ? "<p class='hint q-why'>Alasan ditanya: "+esc(q.why)+"</p>" : "")
+        + "<div class='q-body'>" + isi + "</div>"
         + "</div>";
     }).join("");
-    out.innerHTML = "<h1>Sebelum PRD: " + qs.length + " pertanyaan cepat</h1>"
-      + "<p class='hint'>Tentang <b>"+esc(clarify.project_name||"proyekmu")+"</b>"+(clarify.one_liner?" — "+esc(clarify.one_liner):"")+". Jawabanmu jadi sumber utama PRD. Tidak wajib semua — boleh lewati, model pakai tebakannya.</p>"
-      + "<p class='hint' id='qCounter'>0/"+qs.length+" terjawab</p>"
+    out.innerHTML = "<div class='q-wizard'>"
+      + "<div class='q-wizard-head'>"
+      + "<div class='q-wizard-copy'>"
+      + "<span class='q-kicker'>Discovery Brief</span>"
+      + "<h1>" + qs.length + " pertanyaan cepat sebelum PRD</h1>"
+      + "<p class='hint' style='margin:4px 0 0'>Untuk <b>"+esc(clarify.project_name||"proyekmu")+"</b>"+(clarify.one_liner?" — "+esc(clarify.one_liner):"")+". Jawabanmu menjadi dasar utama PRD; pertanyaan yang dilewati otomatis memakai asumsi terbaik AI.</p>"
+      + "</div>"
+      + "<div class='q-counter-box'><span class='q-counter-pill' id='qCounter'>0/"+qs.length+" terjawab</span></div>"
+      + "</div>"
+      + "<div class='meter-track q-meter' aria-hidden='true'><div class='meter-fill' id='qProgressFill' style='width:0%'></div></div>"
       + "<div id='qForm'>"+blok+"</div>"
-      + "<div class='row' style='margin-top:12px'>"
-      + "<button class='go' id='qKirim' type='button'>Kirim jawaban &amp; lanjut PRD</button>"
-      + "<button id='qLewati' type='button'>Lewati semua — pakai tebakan model</button>"
-      + "</div>";
+      + "<div class='q-wizard-foot'>"
+      + "<button id='qLewati' type='button' class='btn-ghost-foot'>Lewati semua — pakai tebakan model</button>"
+      + "<button class='go' id='qKirim' type='button'>Kirim jawaban &amp; lanjut PRD &rarr;</button>"
+      + "</div></div>";
     const baca = ()=>{
       const jawab = [];
       out.querySelectorAll(".q").forEach(b=>{
@@ -288,6 +441,8 @@ export function tanyaUser(clarify){
     const counter = ()=>{
       const n = baca().filter(a=>a.answer).length;
       const c = out.querySelector("#qCounter"); if(c) c.textContent = n + "/" + qs.length + " terjawab";
+      const fill = out.querySelector("#qProgressFill");
+      if(fill) fill.style.width = (qs.length ? Math.round((n / qs.length) * 100) : 0) + "%";
     };
     const bersih = ()=>{
       out.removeEventListener("input", onInput);
@@ -296,7 +451,15 @@ export function tanyaUser(clarify){
     };
     const kirim = (jawab)=>{ if(selesai) return; selesai = true; bersih(); resolve(jawab); };
     const onAbort = ()=>{ if(selesai) return; selesai = true; bersih(); const e = new Error("run dibatalkan"); e.name = "AbortError"; reject(e); };
-    const onInput = ()=>counter();
+    const onInput = (e)=>{
+      const t = e && e.target;
+      if(t && t.dataset && t.dataset.role === "other" && t.value.trim()){
+        const b = t.closest(".q");
+        const otherOpt = b && b.querySelector("[data-role='opt'][value='__other__']");
+        if(otherOpt && !otherOpt.checked) otherOpt.checked = true;
+      }
+      counter();
+    };
     const onChange = (e)=>{
       const t = e.target;
       if(t && t.dataset && t.dataset.role === "skip"){
@@ -319,11 +482,21 @@ export function tanyaUser(clarify){
 
 export async function runAll(force){
   const cfg = readCfg();
-  if(!cfg.idea.trim()){ el("idea").focus(); alert("Tulis idenya dulu, meski singkat."); return; }
-  if(cfg.provider !== "demo" && (PROFILES[cfg.provider] || {}).needsKey && !cfg.apiKey){
-    el("apiKey").focus(); alert("API key belum diisi. Pilih provider 'Demo offline' untuk mencoba tanpa key."); return;
+  if(!cfg.idea.trim()){
+    if(state._ui) state._ui.showIdeaError("Tulis deskripsi ide proyek terlebih dahulu sebelum menjalankan generate.");
+    else { el("idea").focus(); alert("Tulis idenya dulu, meski singkat."); }
+    return;
   }
-  if(cfg.provider !== "demo" && !/^https?:\/\/|^http:\/\/localhost/.test(cfg.baseUrl)){ alert("Base URL tidak valid."); return; }
+  if(state._ui) state._ui.clearIdeaError();
+  const missingModels = ["clarify","prd","roadmap","tasks","audit"].filter(s=>!(cfg.stageModels && cfg.stageModels[s]));
+  const needsKey = cfg.provider !== "demo" && !!(PROFILES[cfg.provider] || {}).needsKey;
+  const badUrl = cfg.provider !== "demo" && !/^https?:\/\/|^http:\/\/localhost/.test(cfg.baseUrl);
+  if((needsKey && !cfg.apiKey) || (needsKey && state.keyStatus === "invalid") || badUrl || (cfg.provider !== "demo" && missingModels.length)){
+    if(state._ui) state._ui.openValidation({ needsKey, hasKey:!!cfg.apiKey, keyStatus:state.keyStatus, badUrl, missingModels, requireTest:false });
+    else { el("apiKey").focus(); alert("API key atau konfigurasi model belum lengkap."); }
+    return;
+  }
+  if(state._ui) state._ui.enterDashboard();
   persist();
   let reuse = !!cfg.reuse && !force;
   const stale = staleReasons();
@@ -340,6 +513,7 @@ export async function runAll(force){
   state.abort = new AbortController();
   state.cost = []; el("costStat").textContent = "";
   el("runAll").disabled = true; el("rerunAll").disabled = true; el("stop").disabled = false;
+  if(state._ui) state._ui.syncStatus();
   let ran = 0, reused = 0;
   try{
     for(const s of MAIN_STAGES){
@@ -420,5 +594,6 @@ export async function runAll(force){
   }finally{
     hentiJam();
     el("runAll").disabled = false; el("rerunAll").disabled = false; el("stop").disabled = true; state.abort = null;
+    if(state._ui) state._ui.syncDashboard();
   }
 }

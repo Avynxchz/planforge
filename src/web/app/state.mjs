@@ -9,10 +9,17 @@ import { starterAktif } from "../core/starter.mjs";
 
 /* ===================== UI + TRANSPORT ===================== */
 export const PROFILES = {
-  openrouter:{baseUrl:"https://openrouter.ai/api/v1", needsKey:true, listable:true},
-  custom:{baseUrl:"https://api.openai.com/v1", needsKey:true, listable:true},
-  ollama:{baseUrl:"http://localhost:11434/v1", needsKey:false, listable:true},
-  demo:{baseUrl:"demo", needsKey:false, listable:false}
+  openrouter:{label:"OpenRouter", baseUrl:"https://openrouter.ai/api/v1", needsKey:true, listable:true, placeholder:"sk-or-..."},
+  nvidia:{label:"NVIDIA NIM", baseUrl:"https://integrate.api.nvidia.com/v1", needsKey:true, listable:true, placeholder:"nvapi-..."},
+  openai:{label:"OpenAI", baseUrl:"https://api.openai.com/v1", needsKey:true, listable:true, placeholder:"sk-..."},
+  gemini:{label:"Google Gemini", baseUrl:"https://generativelanguage.googleapis.com/v1beta/openai", needsKey:true, listable:true, placeholder:"AIza..."},
+  anthropic:{label:"Anthropic", baseUrl:"https://api.anthropic.com/v1", needsKey:true, listable:true, placeholder:"sk-ant-..."},
+  groq:{label:"Groq", baseUrl:"https://api.groq.com/openai/v1", needsKey:true, listable:true, placeholder:"gsk_..."},
+  deepseek:{label:"DeepSeek", baseUrl:"https://api.deepseek.com/v1", needsKey:true, listable:true, placeholder:"sk-..."},
+  together:{label:"Together AI", baseUrl:"https://api.together.xyz/v1", needsKey:true, listable:true, placeholder:"..."},
+  ollama:{label:"Ollama Lokal", baseUrl:"http://localhost:11434/v1", needsKey:false, listable:true, placeholder:"Tidak perlu key"},
+  custom:{label:"Custom OpenAI", baseUrl:"https://api.openai.com/v1", needsKey:true, listable:true, placeholder:"sk-..."},
+  demo:{label:"Demo Offline", baseUrl:"demo", needsKey:false, listable:false, placeholder:"Mode demo offline"}
 };
 
 export const STAGE_MODEL_DEFAULT = {
@@ -24,8 +31,8 @@ export const KEY_NAME = "planforge.apiKey", CFG_NAME = "planforge.config", STATE
 
 export let state = {docs:{}, issues:[], status:{}, cost:[], abort:null,
   autoFixes:[], auditNote:null, gates:null, workerSource:null, workerChecked:false, runnerNote:null,
-  modelCatalog:[], price:{}, varPrice:{}, catalog:{}, pickerStage:null, stageModels:{}, pkg:null, pkgConn:null, connect:null,
-  githubRepo:"", githubBranch:"main", progres:null, progresError:null, progresAt:null};
+  modelCatalog:[], price:{}, varPrice:{}, catalog:{}, pickerStage:"clarify", stageModels:{}, pkg:null, pkgConn:null, connect:null,
+  githubRepo:"", githubBranch:"main", progres:null, progresError:null, progresAt:null, autoProgres:false, keyStatus:"idle", keyError:"", reasoningEffort:"balance", sessionId:null, _streamNote:"", _lastView:null, _runnerFocus:"all", _runnerCliTab:"watchlist", _ui:null};
 
 export function num(v){ const n = parseFloat(String(v==null?"":v).replace(",",".")); return Number.isFinite(n) ? n : null; }
 
@@ -34,6 +41,7 @@ export function readCfg(){
     provider: el("provider").value, baseUrl: el("baseUrl").value.trim(),
     apiKey: el("apiKey").value.trim(), saveKey: el("saveKey").checked,
     stageModels: readStageModels(),
+    reasoningEffort: state.reasoningEffort || "balance",
     temperature: num(el("temperature").value),
     maxTokens: num(el("maxTokens").value),
     jsonMode: el("jsonMode").checked, seedMode: el("seedMode").checked, reuse: el("reuse").checked,
@@ -75,6 +83,7 @@ export function persist(){
   if(cfg.saveKey && k) localStorage.setItem(KEY_NAME, JSON.stringify({ provider: cfg.provider, baseUrl: cfg.baseUrl, key: k }));
   else if(!cfg.saveKey) localStorage.removeItem(KEY_NAME);
   else if(!k && rec && !rec.legacy && rec.provider === cfg.provider && rec.baseUrl === cfg.baseUrl) localStorage.removeItem(KEY_NAME);
+  if(state._ui && state._ui.syncCurrentSession) state._ui.syncCurrentSession();
 }
 
 export function restore(){
@@ -97,6 +106,7 @@ export function restore(){
       if(cfg.targetAgent) el("targetAgent").value = cfg.targetAgent;
       if(cfg.starter) el("starterPilih").value = cfg.starter;
       state.stageModels = cfg.stageModels || {};
+      state.reasoningEffort = cfg.reasoningEffort || "balance";
     }
     const k = keyFor({ provider: el("provider").value, baseUrl: el("baseUrl").value });
     el("apiKey").value = k; el("saveKey").checked = !!readKeyRecord();
@@ -128,6 +138,7 @@ export function saveDocs(){
     {issues:state.issues, savedAt:state.savedAt, done:doneStages(), ideaFp:state.ideaFp, genBy:state.genBy||null,
      autoFixes:state.autoFixes||[], auditNote:state.auditNote||null})));
   updateSavedLabel();
+  if(state._ui && state._ui.syncCurrentSession) state._ui.syncCurrentSession();
 }
 
 export function ideaFp(){
@@ -146,11 +157,12 @@ export function staleReasons(){
 export function updateSavedLabel(){
   const n = el("savedAt"); if(!n) return;
   const done = doneStages();
-  if(!done.length){ n.textContent = "belum ada hasil tersimpan"; el("restorePrev").disabled = !readHistory().length; return; }
+  if(!done.length){ n.textContent = "Belum ada hasil tersimpan"; el("restorePrev").disabled = !readHistory().length; if(state._ui) state._ui.syncStatus(); return; }
   const t = state.savedAt ? new Date(state.savedAt).toLocaleTimeString("id-ID") : "?";
   const stale = staleReasons();
-  n.textContent = "tersimpan otomatis: " + done.join(", ") + " (" + t + ")" + (stale.length ? " — " + stale[0] : "");
+  n.textContent = "Tersimpan otomatis: " + done.join(", ") + " (" + t + ")" + (stale.length ? " · " + stale[0] : "");
   el("restorePrev").disabled = !readHistory().length;
+  if(state._ui) state._ui.syncStatus();
 }
 
 export function readHistory(){ try{ return JSON.parse(localStorage.getItem(HIST_NAME) || "[]") || []; }catch(e){ return []; } }

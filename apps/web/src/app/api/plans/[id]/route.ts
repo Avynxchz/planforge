@@ -1,0 +1,153 @@
+import { NextResponse } from "next/server";
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
+import { getCurrentUser, getGuestId } from "@/lib/auth";
+import { getDb, schema } from "@/lib/db";
+import { buildPlanOwnerFilter } from "@/lib/plan-history";
+
+export const runtime = "nodejs";
+
+const UpdatePlanSchema = z.object({
+  title: z.string().max(120).optional(),
+  idea: z.string().optional(),
+  domainPack: z.string().optional(),
+  starterId: z.string().optional(),
+  language: z.string().optional(),
+  targetAgent: z.string().optional(),
+  audience: z.string().optional(),
+  constraints: z.string().optional(),
+  status: z.string().optional(),
+  brief: z.unknown().nullable().optional(),
+  prd: z.unknown().nullable().optional(),
+  roadmap: z.unknown().nullable().optional(),
+  tasks: z.unknown().nullable().optional(),
+  health: z.unknown().nullable().optional(),
+  gates: z.unknown().nullable().optional(),
+  connectMeta: z.unknown().nullable().optional()
+});
+
+function safeParse<T = unknown>(raw: string | null): T | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await context.params;
+    const user = await getCurrentUser();
+    const guestId = user ? null : await getGuestId();
+    const ownerFilter = buildPlanOwnerFilter(user?.id || null, guestId);
+    if (!ownerFilter) {
+      return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
+    }
+    const db = await getDb();
+    const rows = await db
+      .select()
+      .from(schema.plans)
+      .where(and(eq(schema.plans.id, id), ownerFilter))
+      .limit(1);
+    const row = rows[0];
+    if (!row) return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
+
+    return NextResponse.json({
+      ok: true,
+      plan: {
+        id: row.id,
+        title: row.title,
+        idea: row.idea,
+        domainPack: row.domainPack,
+        starterId: row.starterId,
+        language: row.language,
+        targetAgent: row.targetAgent,
+        audience: row.audience,
+        constraints: row.constraints,
+        status: row.status,
+        brief: safeParse(row.briefJson),
+        prd: safeParse(row.prdJson),
+        roadmap: safeParse(row.roadmapJson),
+        tasks: safeParse(row.tasksJson),
+        health: safeParse(row.healthJson),
+        gates: safeParse(row.gatesJson),
+        connectMeta: safeParse(row.connectMetaJson),
+        createdAt: row.createdAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString()
+      }
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  }
+}
+
+export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await context.params;
+    const user = await getCurrentUser();
+    const guestId = user ? null : await getGuestId();
+    const ownerFilter = buildPlanOwnerFilter(user?.id || null, guestId);
+    if (!ownerFilter) {
+      return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
+    }
+    const raw = await req.json();
+    const parsed = UpdatePlanSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json({ ok: false, error: "Payload update sesi tidak valid." }, { status: 400 });
+    }
+    const db = await getDb();
+    const existing = await db
+      .select({ id: schema.plans.id })
+      .from(schema.plans)
+      .where(and(eq(schema.plans.id, id), ownerFilter))
+      .limit(1);
+    if (!existing[0]) {
+      return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
+    }
+
+    const d = parsed.data;
+    const patch: Record<string, unknown> = { updatedAt: new Date() };
+    if (d.title !== undefined) patch.title = d.title;
+    if (d.idea !== undefined) patch.idea = d.idea;
+    if (d.domainPack !== undefined) patch.domainPack = d.domainPack;
+    if (d.starterId !== undefined) patch.starterId = d.starterId;
+    if (d.language !== undefined) patch.language = d.language;
+    if (d.targetAgent !== undefined) patch.targetAgent = d.targetAgent;
+    if (d.audience !== undefined) patch.audience = d.audience;
+    if (d.constraints !== undefined) patch.constraints = d.constraints;
+    if (d.status !== undefined) patch.status = d.status;
+    if (d.brief !== undefined) patch.briefJson = d.brief ? JSON.stringify(d.brief) : null;
+    if (d.prd !== undefined) patch.prdJson = d.prd ? JSON.stringify(d.prd) : null;
+    if (d.roadmap !== undefined) patch.roadmapJson = d.roadmap ? JSON.stringify(d.roadmap) : null;
+    if (d.tasks !== undefined) patch.tasksJson = d.tasks ? JSON.stringify(d.tasks) : null;
+    if (d.health !== undefined) patch.healthJson = d.health ? JSON.stringify(d.health) : null;
+    if (d.gates !== undefined) patch.gatesJson = d.gates ? JSON.stringify(d.gates) : null;
+    if (d.connectMeta !== undefined) patch.connectMetaJson = d.connectMeta ? JSON.stringify(d.connectMeta) : null;
+
+    await db.update(schema.plans).set(patch).where(eq(schema.plans.id, id));
+    return NextResponse.json({ ok: true, id });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await context.params;
+    const user = await getCurrentUser();
+    const guestId = user ? null : await getGuestId();
+    const ownerFilter = buildPlanOwnerFilter(user?.id || null, guestId);
+    if (!ownerFilter) {
+      return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
+    }
+    const db = await getDb();
+    await db.delete(schema.plans).where(and(eq(schema.plans.id, id), ownerFilter));
+    return NextResponse.json({ ok: true, id });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  }
+}

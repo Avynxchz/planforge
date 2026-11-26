@@ -52,6 +52,7 @@ export async function connectSinkron(){
   }catch(e){ state.runnerNote = "Sinkron berhenti di tengah: " + (e && e.message || e) + ". Yang sudah tertulis tetap ada."; draw("runner"); return; }
   state.lastConnect = Object.assign({}, last, { fingerprint: planFingerprint(state.docs), at:new Date().toISOString() });
   try{ await simpanKoneksi(state.lastConnect); }catch(e){}
+  if(state._ui && state._ui.syncSessionConnect) state._ui.syncSessionConnect();
   state.runnerNote = "Sinkron 1 klik berhasil ke " + last.path + ": " + (hasil.join(", ") || "tidak ada yang perlu ditulis")
     + ". Gerbang & server lain dibiarkan; ledger lama dicadangkan. Tidak perlu daftar ulang atau restart aplikasi — suruh agen panggil audit_plan lagi.";
   if(state.connect) state.connect.tahap = "selesai";
@@ -136,6 +137,7 @@ export async function connectTulis(){
   /* ingat folder ini supaya rencana yang berubah nanti cukup 1 klik Sinkron */
   state.lastConnect = { handle:c.handle, path:c.path, conn:connectConn(), fingerprint:planFingerprint(state.docs), at:new Date().toISOString() };
   simpanKoneksi(state.lastConnect).catch(()=>{});
+  if(state._ui && state._ui.syncSessionConnect) state._ui.syncSessionConnect();
   draw("runner");
 }
 
@@ -165,5 +167,6 @@ export async function bacaProgres(){
   state.progres = progresDariState(sj, docs);
   state.progresError = null;
   state.progresAt = new Date().toISOString();
+  if(state._ui && state._ui.syncCurrentSession) state._ui.syncCurrentSession();
   draw("runner");
 }

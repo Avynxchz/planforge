@@ -83,8 +83,8 @@ try{
   const skorRunner = await nilai(`(()=>{
     const sd=state.docs, si=state.issues;
     try{
-      state.docs={tasks:{tasks:[{id:"T-001",title:"Buat scaffold CLI untuk data tombol",files_or_areas:["src/utils.js"],
-        verification:"buka halaman lalu lihat",acceptance_criteria:["API mengembalikan status tombol"]}]}};
+      state.docs={tasks:{tasks:[{id:"T-001",title:"Buat scaffold CLI untuk data tombol",files_or_areas:["src/utils.js","package.json",".gitignore"],
+        verification:"buka halaman lalu lihat",acceptance_criteria:["API mengembalikan status tombol","node_modules/, exports/, exports-test/, dan dist/ diabaikan"]}]}};
       state.issues=["prd: requirements kosong"];
       const r=rubrikRencana(state.docs,state.issues,starterAktif(readCfg()));
       const txt=renderRunner();

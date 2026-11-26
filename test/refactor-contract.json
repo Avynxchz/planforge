@@ -16,7 +16,7 @@
     }
   },
   "additionalAssertions": {
-    "core": 59
+    "core": 66
   },
   "normalization": "Only declared top-level generated dates/timestamps are replaced after checking their format. All other JSON values, keys, array ordering, and error text are retained.",
   "worker": {

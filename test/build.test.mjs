@@ -216,7 +216,7 @@ export async function buildTests(t, ta) {
       .replace(/<!-- PF-WORKER-BEGIN -->[\s\S]*?<!-- PF-WORKER-END -->/, "<!-- PF-WORKER-BEGIN -->{{PF_WORKER}}<!-- PF-WORKER-END -->");
     assert.equal(template, read("src/web/page.html"));
     assert.equal(sha(template), fixture.markupSha256);
-    assert.equal((html.match(/<svg/g) || []).length, 2);
+    assert.equal((parts.core.match(/<svg/g) || []).length, 2);
   });
   t("build: worker declarations and decomposed main preserve baseline AST; no handwritten starter data", () => {
     workerPreservation();

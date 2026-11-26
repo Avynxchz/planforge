@@ -1,6 +1,6 @@
 {
-  "waktu": "2026-11-21T13:47:11.545Z",
-  "index": "D:\\PROJECTS\\planforge\\index.html",
+  "waktu": "2026-11-26T08:48:15.520Z",
+  "index": "D:\\PROJECTS\\tes-snap\\planforge-copy\\index.html",
   "lulus": 81,
   "gagal": 0,
   "errors": [],
@@ -12,7 +12,7 @@
     {
       "nama": "kontrol planning utama ada (idea/provider/apiKey/runAll)",
       "lulus": true,
-      "detail": "{\"idea\":true,\"provider\":true,\"apiKey\":true,\"baseUrl\":true,\"runAll\":true,\"out\":true,\"connect\":false,\"cekKredit\":true,\"autoTambal\":true,\"panduan\":true,\"profiles\":[\"openrouter\",\"custom\",\"ollama\",\"demo\"],\"demoTasks\":9}"
+      "detail": "{\"idea\":true,\"provider\":true,\"apiKey\":true,\"baseUrl\":true,\"runAll\":true,\"out\":true,\"connect\":false,\"cekKredit\":true,\"autoTambal\":true,\"panduan\":true,\"profiles\":[\"openrouter\",\"nvidia\",\"openai\",\"gemini\",\"anthropic\",\"groq\",\"deepseek\",\"together\",\"ollama\",\"custom\",\"demo\"],\"demoTasks\":9}"
     },
     {
       "nama": "DEMO memuat task lewat planTaskList",
@@ -57,7 +57,7 @@
     {
       "nama": "gerbang kualitas menolak rencana tanpa T-001 scaffold",
       "lulus": true,
-      "detail": "{\"siap\":false,\"skor\":60,\"pertama\":\"task pertama ber-ID T-002, bukan T-001 — task scaffold biasanya hilang\"}"
+      "detail": "{\"siap\":false,\"skor\":40,\"scaffold\":true}"
     },
     {
       "nama": "lampu 'perlu sinkron' nyala hanya saat sidik jari rencana berubah",
@@ -86,7 +86,7 @@
     {
       "nama": "planBundleJson menanam sidik jari == freshStateJson == planFingerprint",
       "lulus": true,
-      "detail": "339e9d89"
+      "detail": "5eaf92ad"
     },
     {
       "nama": "sidik jari berbentuk 8 hex dan rev mulai 0",
@@ -320,7 +320,7 @@
     {
       "nama": "diagram responsif: viewBox + width:100%, lebar terukur > 0 (bukan SVG mati)",
       "lulus": true,
-      "detail": "{\"vb\":\"0 0 824 162\",\"lebar\":\"100%\",\"erBox\":653,\"seqBox\":564}"
+      "detail": "{\"vb\":\"0 0 824 162\",\"lebar\":\"100%\",\"erBox\":658,\"seqBox\":564}"
     },
     {
       "nama": "string model jahat di-escape: tidak ada img/script hidup, __pwn tetap 0",

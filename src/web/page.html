@@ -1,152 +1,690 @@
 <!doctype html>
-<html lang="id">
+<html lang="id" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PlanForge — ide jadi PRD, roadmap &amp; task</title>
+<title>PlanForge: Ide ke PRD, Roadmap, dan Daftar Task</title>
 <style>{{PF_STYLES}}</style>
 </head>
-<body>
-<header>
-  <h1>PlanForge</h1>
-  <div class="tag">ide kasar → brief → PRD → roadmap → task list yang bisa dieksekusi agen coding</div>
-</header>
-<main>
-  <aside>
-    <div class="card">
-      <h2>Koneksi model</h2>
-      <label>Provider</label>
-      <select id="provider">
-        <option value="openrouter">OpenRouter (BYOK)</option>
-        <option value="custom">Endpoint OpenAI-compatible lain</option>
-        <option value="ollama">Ollama lokal (tanpa biaya API)</option>
-        <option value="demo">Demo offline (tanpa key, hasil contoh)</option>
-      </select>
-      <label>Base URL</label>
-      <input type="text" id="baseUrl">
-      <label>API key</label>
-      <input type="password" id="apiKey" placeholder="sk-or-..." autocomplete="off">
-      <div class="check">
-        <input type="checkbox" id="saveKey"><label for="saveKey" style="margin:0">simpan key di browser ini (localStorage)</label>
+<body data-stage="landing" data-scene="night">
+<a class="skip-link" href="#mainContent">Lewati ke konten utama</a>
+
+<div class="shell" id="shell">
+  <!-- ==================== PERSISTENT COLLAPSIBLE SIDEBAR ==================== -->
+  <aside class="sidebar" id="sidebar" aria-label="Navigasi utama">
+    <div class="side-top">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h10v6H4z"/><path d="M14 11h6v8H4v-8"/><circle cx="17" cy="7" r="2" fill="currentColor" stroke="none"/></svg>
+        </span>
+        <span class="brand-name">PlanForge</span>
       </div>
-      <div class="row tight" style="margin-top:10px">
-        <button class="sm" id="loadModels">Muat katalog model</button>
-        <span class="cost" id="modelStat">katalog belum dimuat</span>
-      </div>
-      <div class="row tight" style="margin-top:6px">
-        <button class="sm" id="cekKredit">Cek sisa kredit</button>
-        <span class="cost" id="kreditStat">gratis, tidak memanggil AI</span>
-      </div>
-      <label>Model per tahap</label>
-      <div class="seg" id="presets">
-        <button class="sm" data-preset="hemat">Hemat</button>
-        <button class="sm" data-preset="seimbang">Seimbang</button>
-        <button class="sm" data-preset="kualitas">Kualitas</button>
-      </div>
-      <div id="stageModels"></div>
-      <div class="picker" id="picker" hidden>
-        <div class="row tight">
-          <input type="text" id="modelSearch" placeholder="cari: deepseek, flash, coder, vision…">
-          <select id="modelSort" style="flex:0 0 116px">
-            <option value="price">termurah</option>
-            <option value="ctx">context terbesar</option>
-            <option value="name">nama</option>
-          </select>
-        </div>
-        <div class="check" style="margin-top:7px">
-          <input type="checkbox" id="freeOnly"><label for="freeOnly" style="margin:0"> hanya model gratis</label>
-        </div>
-        <div class="mlist" id="modelList"></div>
-        <div class="mstat" id="pickerStat"></div>
-        <div class="row tight" style="margin-top:8px">
-          <input type="text" id="manualModel" placeholder="atau tempel ID manual, mis. google/gemini-2.5-flash-lite">
-          <button class="sm" id="applyOne" style="flex:0 0 auto">pasang</button>
-          <button class="sm" id="applyAll" style="flex:0 0 auto">pakai di semua tahap</button>
-        </div>
-      </div>
-      <div class="row">
-        <div style="flex:0 0 46%">
-          <label>Temperature</label>
-          <input type="text" id="temperature" placeholder="kosong = default provider">
-        </div>
-        <div>
-          <label>Maks output / tahap</label>
-          <input type="text" id="maxTokens" placeholder="kosong = tanpa batas">
-        </div>
-      </div>
-      <div class="hint" id="costGuess"></div>
-      <div class="check">
-        <input type="checkbox" id="jsonMode"><label for="jsonMode" style="margin:0">paksa response_format json_object (butuh model yang mendukung)</label>
-      </div>
-      <div class="check">
-        <input type="checkbox" id="seedMode" checked><label for="seedMode" style="margin:0">kirim seed tetap supaya hasil tidak acak-acakan antar run (dihormati sebagian provider)</label>
-      </div>
+      <button type="button" class="icon-btn" id="btnCollapseSide" title="Sembunyikan sidebar" aria-label="Sembunyikan sidebar">
+        <svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+      </button>
     </div>
 
-    <div class="card">
-      <h2>Ide kamu</h2>
-      <label>Nama proyek (kosongkan = model yang bikin)</label>
-      <input type="text" id="projectName" placeholder="Aplikasi kasir warung">
-      <label>Deskripsi mentah — pakai bahasa santai, tidak perlu rapi</label>
-      <textarea id="idea" placeholder="gua mau web buat nyatet pesanan warung, kasir tinggal klik-klik, otomatis rekap harian, bisa dibuka di HP."></textarea>
-      <div class="row">
-        <div>
-          <label>Bahasa hasil</label>
-          <select id="language"><option value="Bahasa Indonesia">Indonesia</option><option value="English">English</option></select>
-        </div>
-        <div>
-          <label>Agen eksekutor</label>
-          <select id="targetAgent">
-            <option>Claude Code</option><option>Cursor</option><option>Qoder</option><option>Codex</option><option>umum</option>
-          </select>
-        </div>
-      </div>
-      <label>Batasan &amp; preferensi teknologi (opsional)</label>
-      <textarea id="constraints" style="min-height:60px" placeholder="tanpa backend, cukup localStorage; hosting GitHub Pages; jangan pakai library berbayar"></textarea>
-      <label>Penonton / pengguna utama (opsional)</label>
-      <input type="text" id="audience" placeholder="pemilik warung 1 orang, 1 kasir">
-      <label>Fondasi awal / starter (opsional)</label>
-      <select id="starterPilih">
-        <option value="">Tidak ada — model mengusulkan stack sendiri</option>
-        <option value="nextjs-fullstack">Next.js full-stack siap jalan (Next 15 + React 19 + PostgreSQL + auth sesi + Docker)</option>
-      </select>
-      <div class="hint">Kalau starter dipilih, stack DIKUNCI ke starter dan task hanya menambah fitur di atas kode fondasi yang disediakan; dependency dan DB target masih perlu disiapkan — bukan membangun ulang auth/DB/kerangka/docker/test.</div>
-      <div class="check" style="margin-top:11px">
-        <input type="checkbox" id="reuse" checked><label for="reuse" style="margin:0">pakai lagi hasil tahap yang sudah jadi — hanya jalankan yang belum</label>
-      </div>
-      <div class="check" style="margin-top:6px">
-        <input type="checkbox" id="autoTambal"><label for="autoTambal" style="margin:0">tambal otomatis lewat AI di tahap 5 (matikan = lebih cepat &amp; hemat; tombol tambal tetap tersedia)</label>
-      </div>
-      <div class="check" style="margin-top:6px">
-        <input type="checkbox" id="clarifyInteraktif" checked><label for="clarifyInteraktif" style="margin:0">tanya saya dulu: 5 pertanyaan discovery sebelum PRD (matikan = langsung pakai tebakan model, lebih cepat)</label>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <button class="go" id="runAll">Jalankan pipeline</button>
-        <button id="stop" disabled>Stop</button>
-      </div>
-      <div class="row tight" style="margin-top:6px">
-        <button class="sm" id="rerunAll">ulang dari nol</button>
-        <button class="sm" id="restorePrev" disabled>pulihkan versi sebelumnya</button>
-        <button class="sm" id="clearDocs">hapus hasil</button>
-      </div>
-      <div class="hint" id="savedAt"></div>
-      <div class="hint">Default baru: tanpa batas token &amp; tanpa temperature paksa — model berhenti sendiri saat selesai. Hasil tiap tahap langsung tersimpan di browser, jadi “Jalankan pipeline” tinggal melanjutkan tahap yang belum. Satu run penuh ≈ 8–20 ribu token output.</div>
+    <div class="side-search-wrap">
+      <button type="button" class="side-search" id="btnOpenCmdk" aria-haspopup="dialog" aria-controls="cmdkModal">
+        <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <span>Cari sesi atau task</span>
+        <kbd>Ctrl K</kbd>
+      </button>
     </div>
 
-    <div class="card">
-      <h2>Pipeline</h2>
-      <div class="rail" id="rail"></div>
+    <nav class="side-nav" aria-label="Ruang kerja">
+      <button type="button" class="nav-item nav-new active" id="btnNewPlan" data-nav="home">
+        <svg class="nav-ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+        <span>New Plan</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="studio">
+        <svg class="nav-ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+        <span>Plan Studio</span>
+        <span class="nav-pill" id="navTaskBadge">0 task</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="connect">
+        <svg class="nav-ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+        <span>Connect</span>
+        <span class="nav-pill" id="navConnBadge">IDE</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="monitor">
+        <svg class="nav-ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+        <span>Monitor</span>
+        <span class="nav-pill" id="navMonBadge">-</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="runner">
+        <svg class="nav-ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+        <span>Gates &amp; Prompts</span>
+      </button>
+    </nav>
+
+    <!-- Isolated Project Sessions History -->
+    <div class="side-group side-sessions">
+      <div class="side-group-head">
+        <span>Sesi Proyek</span>
+        <span id="sideSessionCount">1</span>
+      </div>
+      <div class="session-list" id="sessionList" role="list" aria-label="Daftar sesi proyek"></div>
+    </div>
+
+    <!-- Bottom Pinned User Account Card -->
+    <div class="side-foot">
+      <div class="pop-anchor account-anchor">
+        <button type="button" class="account-btn" id="btnAccountCard" aria-haspopup="menu" aria-expanded="false" aria-controls="popAccount">
+          <span class="account-avatar" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span class="account-online-dot" aria-hidden="true"></span>
+          </span>
+          <span class="account-meta">
+            <span class="account-name" id="accountName">Workspace Lokal</span>
+            <span class="account-sub" id="accountSub">Mode Lokal · Siap Login</span>
+          </span>
+          <svg class="ic account-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+        </button>
+
+        <div class="popover pop-account" id="popAccount" role="menu" hidden>
+          <div class="pop-acc-head">
+            <div class="pop-acc-head-copy">
+              <strong class="pop-acc-title">Workspace Lokal</strong>
+              <span class="pop-acc-desc">Sesi tersimpan lokal di browser ini</span>
+            </div>
+            <span class="pop-acc-pill">Lokal</span>
+          </div>
+          <div class="pop-acc-sep"></div>
+          <button type="button" class="pop-opt" id="btnByokSide" role="menuitem">
+            <span class="pop-opt-main">
+              <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>
+              <span>BYOK &amp; Model</span>
+            </span>
+            <span class="pop-byok-pill">
+              <span class="status-dot" id="byokSideDot" data-state="missing" aria-hidden="true"></span>
+              <span id="byokSideTitle">Atur</span>
+            </span>
+          </button>
+          <button type="button" class="pop-opt" id="btnAccDetails" role="menuitem">
+            <span class="pop-opt-main">
+              <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              <span>Detail Brief &amp; Riwayat</span>
+            </span>
+          </button>
+          <button type="button" class="pop-opt" id="btnAccGuide" role="menuitem">
+            <span class="pop-opt-main">
+              <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <span>Panduan &amp; Kode Error</span>
+            </span>
+          </button>
+          <div class="pop-acc-sep"></div>
+          <button type="button" class="pop-opt pop-opt-soon" id="btnAccAuth" role="menuitem">
+            <span class="pop-opt-main">
+              <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" x2="3" y1="12" y2="12"/></svg>
+              <span>Masuk / Cloud Sync</span>
+            </span>
+            <span class="pop-soon-tag">Segera</span>
+          </button>
+        </div>
+      </div>
     </div>
   </aside>
 
-  <section>
-    <div class="bar">
-      <div class="tabs" id="tabs"></div>
-      <span class="cost" id="costStat"></span>
+  <div class="side-backdrop" id="sideBackdrop" hidden></div>
+
+  <!-- ==================== MAIN STAGE ==================== -->
+  <div class="stage" id="stage" data-view-mode="home">
+    <!-- Real-Time WIB 2D Canvas Backdrop (Night / Sunset) -->
+    <div class="atmo-layer" aria-hidden="true">
+      <canvas id="atmoCanvas"></canvas>
     </div>
-    <div class="out" id="out"></div>
-  </section>
-</main>
+
+    <!-- Floating Top Controls (Clean: Reopen left + Icon-only Guide right) -->
+    <header class="floating-top">
+      <button type="button" class="reopen-btn" id="btnExpandSide" aria-label="Buka sidebar">
+        <svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+        <span>Menu</span>
+      </button>
+
+      <div class="top-right-group">
+        <button type="button" class="guide-pill" id="btnLandingGuide" title="Panduan" aria-label="Panduan">
+          <svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="view-host" id="viewHost">
+      <!-- ==================== STAGE 1: FOCUSED IDEA PROMPT VIEW ==================== -->
+      <main id="mainContent" class="stage-view stage-landing" data-stage-view="landing">
+        <div id="stageLanding" class="home-view">
+          <div class="home-scrim" aria-hidden="true"></div>
+          <div class="home-center">
+            <h1 class="home-title" id="homeHeadline">Mau bangun <em>produk apa</em> hari ini?</h1>
+
+            <section class="composer" aria-label="Input ide proyek">
+              <label for="idea" class="sr-only">Deskripsi ide proyek</label>
+              <textarea id="idea" rows="3" placeholder="Contoh: Aplikasi kasir warung di HP, kasir tinggal ketuk item, otomatis rekap harian, tetap jalan saat offline..."></textarea>
+              <p class="field-error" id="ideaError" role="alert" hidden></p>
+
+              <div class="composer-bar">
+                <!-- Left cluster: + Brief options, Key-icon BYOK, Starter pill, Mode toggle -->
+                <button type="button" class="pill-btn icon-only" id="btnToggleBriefOpts" title="Detail brief &amp; perilaku pipeline" aria-label="Detail brief &amp; perilaku pipeline" aria-expanded="false" aria-controls="landingOptionsPanel">
+                  <svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                </button>
+
+                <!-- Compact Key-Icon BYOK button on left cluster -->
+                <button type="button" class="pill-btn icon-only btn-byok-key" id="btnByokLanding" title="Atur BYOK &amp; Model" aria-label="Atur BYOK &amp; Model" aria-haspopup="dialog" aria-controls="byokModal">
+                  <svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>
+                  <span class="status-dot key-dot" id="byokLandingDot" data-state="missing" aria-hidden="true"></span>
+                </button>
+
+                <div class="pop-anchor">
+                  <button type="button" class="pill-btn" id="btnStarterPill" aria-expanded="false" aria-controls="popStarter">
+                    <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+                    <span id="landingStarterLabel">Auto stack</span>
+                    <svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                  </button>
+                  <div class="popover" id="popStarter" hidden>
+                    <button type="button" class="pop-opt selected" data-starter-opt="">
+                      <span>Auto stack <span class="pill-muted">usulan AI</span></span>
+                      <svg class="check-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    </button>
+                    <button type="button" class="pop-opt" data-starter-opt="nextjs-fullstack">
+                      <span>Next.js Full-Stack <span class="pill-muted">Postgres</span></span>
+                      <svg class="check-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="seg-pill" id="modeSegPill" role="group" aria-label="Mode provider">
+                  <button type="button" class="active" data-mode-toggle="byok">BYOK</button>
+                  <button type="button" data-mode-toggle="demo">Demo</button>
+                </div>
+
+                <div class="composer-spacer"></div>
+
+                <!-- Right cluster: Circular Send / Generate button only -->
+                <button type="button" class="send-btn go" id="runAll" title="Generate rencana (Ctrl+Enter)" aria-label="Generate rencana">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                </button>
+              </div>
+            </section>
+
+            <div class="quick-chips">
+              <button type="button" class="chip-cmd" data-idea-sample="Aplikasi pencatat pesanan warung di HP, kasir tinggal ketuk item, otomatis rekap harian, tetap jalan saat offline.">/kasir-warung</button>
+              <button type="button" class="chip-cmd" data-idea-sample="Platform booking lapangan olahraga dengan kalender slot real-time, pembayaran DP, dan notifikasi pengingat otomatis.">/booking-lapangan</button>
+              <button type="button" class="chip-cmd" id="btnQuickDemo">/coba-demo</button>
+              <button type="button" class="chip-cmd resume" id="btnResumeDash" hidden>
+                <span id="landingResumeTitle">Lanjutkan rencana tersimpan</span>
+                <span class="resume-meta" id="landingResumeMeta"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== STAGE 2: WORKSPACE VIEWS (Studio / Connect / Monitor / Runner) ==================== -->
+        <div id="stageDashboard" class="ws-view" hidden>
+          <div class="ws-page">
+            <header class="ws-header" id="dashHeader">
+              <div class="ws-header-main">
+                <div class="ws-kicker" id="wsKicker">Plan Studio</div>
+                <h1 class="ws-title" id="dashProjectTitle">Proyek baru</h1>
+                <p class="ws-sub" id="dashIdeaSummary">Belum ada ide aktif</p>
+              </div>
+
+              <div class="ws-actions">
+                <button type="button" class="btn btn-primary btn-sm" id="dashRunBtn">
+                  <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                  <span id="dashRunBtnLabel">Jalankan</span>
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" id="btnStudioToConnect" hidden>
+                  <span>Connect ke IDE</span>
+                  <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                </button>
+                <button type="button" class="btn btn-danger btn-sm" id="stop" disabled hidden>
+                  <svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+                  <span>Stop</span>
+                </button>
+                <div class="pop-anchor">
+                  <button type="button" class="btn btn-ghost btn-sm icon-only-btn" id="btnStudioMore" aria-label="Aksi lainnya" aria-expanded="false" aria-controls="popStudioMore">
+                    <svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+                  </button>
+                  <div class="popover pop-down-right" id="popStudioMore" hidden>
+                    <button type="button" class="pop-opt" id="btnOpenDetailsModal">Edit brief &amp; konteks</button>
+                    <button type="button" class="pop-opt" id="btnByokDash">Atur BYOK &amp; Model</button>
+                    <button type="button" class="pop-opt" id="btnMenuRerun">Generate ulang dari nol</button>
+                    <button type="button" class="pop-opt" id="btnMenuRestore">Pulihkan versi sebelumnya</button>
+                    <button type="button" class="pop-opt" id="btnMenuRaw">Lihat JSON mentah</button>
+                    <button type="button" class="pop-opt" id="btnBackLanding">Edit ide di halaman awal</button>
+                    <div class="pop-acc-sep"></div>
+                    <button type="button" class="pop-opt text-err" id="btnMenuDeleteSession">Hapus sesi ini</button>
+                  </div>
+                </div>
+              </div>
+            </header>
+
+            <!-- Compact Live Build Strip (visible only while AI is generating; #rail stays sr-only for DOM hooks) -->
+            <section class="gen-banner" id="genBuildBanner" aria-live="polite" hidden>
+              <div class="gen-banner-head">
+                <div class="gen-banner-title">
+                  <span class="gen-pulse-orb" aria-hidden="true"></span>
+                  <strong id="genBannerTitle">Sedang membangun rencana proyek...</strong>
+                </div>
+                <span class="mono-meta gen-banner-meta" id="genBannerMeta">0/5 tahap</span>
+              </div>
+              <div class="gen-progress-track" aria-hidden="true">
+                <div class="gen-progress-fill" id="genProgressFill"></div>
+              </div>
+              <div class="rail sr-only" id="rail" aria-label="Tahapan pipeline"></div>
+            </section>
+
+            <div class="studio-toolbar" id="studioToolbar">
+              <div class="tabs" id="tabs" role="tablist" aria-label="Dokumen rencana"></div>
+              <div class="studio-toolbar-right">
+                <span class="cost mono-meta" id="costStat"></span>
+                <div class="stage-ctrl-group" id="stageCtrlGroup">
+                  <button type="button" class="stage-model-pill" id="btnTabModel" title="Ganti model AI untuk tahap ini">
+                    <span class="stage-model-logo" id="tabModelLogo" aria-hidden="true"></span>
+                    <span class="stage-model-name" id="tabModelName">Model</span>
+                  </button>
+                  <button type="button" class="btn btn-ghost btn-xs stage-regen-btn" id="btnTabRegen" title="Buat ulang / refresh tahap ini">
+                    <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                    <span id="btnTabRegenLabel">Buat ulang</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="out" id="out" data-runner-focus="all" tabindex="-1"></div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== POPOVER OVERLAY: DETAIL BRIEF & PIPELINE ==================== -->
+<div class="modal-backdrop brief-backdrop" id="landingOptionsPanel" role="dialog" aria-modal="true" aria-label="Detail brief dan perilaku pipeline" hidden>
+  <div class="brief-popover-card">
+    <div class="pop-head">
+      <div>
+        <strong>Detail brief &amp; perilaku pipeline</strong>
+        <span class="pop-sub">Atur konteks proyek dan kontrol eksekusi tahap AI.</span>
+      </div>
+      <button type="button" class="icon-btn" id="btnCloseBriefOpts" aria-label="Tutup detail brief">
+        <svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div id="landingOptionsSlot">
+      <div class="brief-fields" id="briefFieldsGroup">
+        <div class="pop-section-label">Metadata Brief</div>
+        <div class="field-grid field-grid-3">
+          <div class="field">
+            <label for="projectName">Nama proyek</label>
+            <input type="text" id="projectName" placeholder="Auto dari ide">
+          </div>
+          <div class="field">
+            <label for="language">Bahasa hasil</label>
+            <select id="language">
+              <option value="Bahasa Indonesia">Indonesia</option>
+              <option value="English">English</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="targetAgent">Agen eksekutor</label>
+            <select id="targetAgent">
+              <option>Claude Code</option>
+              <option>Cursor</option>
+              <option>Qoder</option>
+              <option>Codex</option>
+              <option>umum</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-grid field-grid-2">
+          <div class="field">
+            <label for="starterPilih">Fondasi starter</label>
+            <select id="starterPilih">
+              <option value="">Auto stack (usulan model)</option>
+              <option value="nextjs-fullstack">Next.js full-stack (Next 15, React 19, PostgreSQL, auth, Docker)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="audience">Pengguna utama</label>
+            <input type="text" id="audience" placeholder="Contoh: pemilik warung &amp; kasir">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="constraints">Batasan &amp; preferensi teknologi</label>
+          <textarea id="constraints" rows="2" placeholder="Contoh: tanpa backend, offline-first, hindari library berbayar"></textarea>
+        </div>
+
+        <div class="pop-divider" role="separator"></div>
+        <div class="pop-section-label">Perilaku Pipeline</div>
+
+        <div class="toggle-stack">
+          <label class="switch-card" for="clarifyInteraktif">
+            <div class="switch-copy">
+              <span class="switch-title">Pertanyaan discovery interaktif</span>
+              <span class="switch-desc">Tanyakan 5 klarifikasi penting sebelum menyusun PRD.</span>
+            </div>
+            <input type="checkbox" id="clarifyInteraktif" class="switch-input" checked>
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </label>
+          <label class="switch-card" for="reuse">
+            <div class="switch-copy">
+              <span class="switch-title">Lanjutkan tahap yang sudah jadi</span>
+              <span class="switch-desc">Pakai ulang dokumen selesai, hanya jalankan tahap tersisa.</span>
+            </div>
+            <input type="checkbox" id="reuse" class="switch-input" checked>
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </label>
+          <label class="switch-card" for="autoTambal">
+            <div class="switch-copy">
+              <span class="switch-title">Tambal celah otomatis via AI</span>
+              <span class="switch-desc">Perbaiki temuan audit secara otomatis di akhir pipeline.</span>
+            </div>
+            <input type="checkbox" id="autoTambal" class="switch-input">
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 1: BYOK & MODEL STUDIO ==================== -->
+<div class="modal-backdrop" id="byokModal" role="dialog" aria-modal="true" aria-labelledby="byokModalTitle" hidden>
+  <div class="modal modal-wide">
+    <div class="modal-head">
+      <div>
+        <h2 id="byokModalTitle">BYOK &amp; Model Studio</h2>
+        <p class="modal-sub">Pilih provider, uji koneksi dan model, lalu tentukan tier performa untuk setiap tahap.</p>
+      </div>
+      <button type="button" class="icon-btn" id="btnCloseByok" aria-label="Tutup konfigurasi BYOK">
+        <svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <section class="modal-section glass-subpanel" aria-label="Provider dan API key">
+        <div class="field-grid field-grid-2">
+          <div class="field">
+            <label for="provider">Provider AI</label>
+            <select id="provider">
+              <option value="openrouter">OpenRouter (Multi-Model)</option>
+              <option value="nvidia">NVIDIA NIM</option>
+              <option value="openai">OpenAI</option>
+              <option value="gemini">Google Gemini (OpenAI-compat)</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="groq">Groq</option>
+              <option value="deepseek">DeepSeek</option>
+              <option value="together">Together AI</option>
+              <option value="ollama">Ollama Lokal (tanpa key)</option>
+              <option value="custom">Endpoint OpenAI-Compatible Lain</option>
+              <option value="demo">Demo Offline (tanpa key, hasil contoh)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="baseUrl">Base URL</label>
+            <input type="text" id="baseUrl">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="apiKey">API key</label>
+          <div class="key-input-row">
+            <div class="input-with-btn">
+              <input type="password" id="apiKey" placeholder="sk-or-..." autocomplete="off">
+              <button type="button" class="input-eye" id="btnToggleKey" aria-label="Tampilkan API key" aria-pressed="false">
+                <svg class="ic ic-eye" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="ic ic-eye-off" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>
+              </button>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="loadModels">
+              <svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>
+              <span>Test Key &amp; Muat Model</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnTestModel">
+              <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+              <span>Test Model</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="key-meta-row">
+          <label class="check" for="saveKey">
+            <input type="checkbox" id="saveKey">
+            <span>Simpan key di browser ini (localStorage)</span>
+          </label>
+          <div class="credit-group">
+            <button type="button" class="btn btn-ghost btn-xs" id="cekKredit">Cek sisa kredit</button>
+            <span class="mono-meta" id="kreditStat">gratis, tidak memanggil AI</span>
+          </div>
+        </div>
+
+        <div class="status-strip-row">
+          <div class="status-banner" id="modelStatBanner">
+            <span class="status-dot" id="byokModalDot" data-state="missing" aria-hidden="true"></span>
+            <span class="mono-meta" id="modelStat">katalog belum dimuat</span>
+          </div>
+          <div class="test-model-badge" id="testModelStat" data-state="idle">
+            <span class="test-dot" aria-hidden="true"></span>
+            <span class="mono-meta" id="testModelText">Belum dites</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="modal-section" aria-label="Pemilihan model dan tier performa">
+        <div class="preset-row">
+          <div>
+            <h3 class="section-title">Pemetaan model &amp; reasoning effort</h3>
+            <p class="field-hint" id="costGuess" style="margin:2px 0 0"></p>
+          </div>
+          <div class="effort-wrap">
+            <span class="effort-caption">Effort</span>
+            <div class="seg" id="effortBar" role="group" aria-label="Tier performa dan reasoning effort">
+              <button type="button" class="btn btn-sm" data-effort="low">Low</button>
+              <button type="button" class="btn btn-sm on" data-effort="balance">Balance</button>
+              <button type="button" class="btn btn-sm" data-effort="high">High</button>
+              <button type="button" class="btn btn-sm" data-effort="xhigh" hidden>XHigh</button>
+              <button type="button" class="btn btn-sm" data-effort="max" hidden>Max</button>
+            </div>
+            <!-- Hidden preset compatibility hooks for automated harness -->
+            <div id="presets" hidden aria-hidden="true">
+              <button type="button" data-preset="hemat">Hemat</button>
+              <button type="button" data-preset="seimbang">Seimbang</button>
+              <button type="button" data-preset="kualitas">Kualitas</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="byok-split">
+          <div class="byok-col-stages">
+            <div class="sub-label">1. Pilih tahap</div>
+            <div id="stageModels"></div>
+          </div>
+
+          <div class="byok-col-picker picker" id="picker">
+            <div class="picker-head">
+              <div class="sub-label">2. Cari model untuk <code id="pickerTargetStage">clarify</code></div>
+            </div>
+            <div class="search-bar-row">
+              <div class="search-wrap">
+                <svg class="ic search-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <label for="modelSearch" class="sr-only">Cari model</label>
+                <input type="text" id="modelSearch" placeholder="Cari model: deepseek, glm, qwen, kimi, nemotron">
+              </div>
+              <label for="modelSort" class="sr-only">Urutkan model</label>
+              <select id="modelSort">
+                <option value="price">Termurah</option>
+                <option value="ctx">Context besar</option>
+                <option value="name">Nama A-Z</option>
+              </select>
+            </div>
+            <label class="check check-compact" for="freeOnly">
+              <input type="checkbox" id="freeOnly">
+              <span>Hanya tampilkan model gratis</span>
+            </label>
+            <div class="mlist" id="modelList"></div>
+            <div class="mstat" id="pickerStat"></div>
+            <div class="manual-row">
+              <label for="manualModel" class="sr-only">ID model manual</label>
+              <input type="text" id="manualModel" placeholder="Atau tempel ID manual, mis. nvidia/llama-3.3-nemotron-super-49b-v1">
+              <button type="button" class="btn btn-secondary btn-xs" id="applyOne">Pasang</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="applyAll">Semua tahap</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <details class="modal-advanced">
+        <summary>Pengaturan inferensi lanjutan</summary>
+        <div class="modal-advanced-body">
+          <div class="field-grid field-grid-2">
+            <div class="field">
+              <label for="temperature">Temperature</label>
+              <input type="text" id="temperature" placeholder="Kosong = default provider">
+            </div>
+            <div class="field">
+              <label for="maxTokens">Maks output per tahap</label>
+              <input type="text" id="maxTokens" placeholder="Kosong = tanpa batas">
+            </div>
+          </div>
+          <div class="toggle-stack">
+            <label class="check" for="jsonMode">
+              <input type="checkbox" id="jsonMode">
+              <span>Paksa response_format json_object (butuh model yang mendukung)</span>
+            </label>
+            <label class="check" for="seedMode">
+              <input type="checkbox" id="seedMode" checked>
+              <span>Kirim seed tetap agar hasil konsisten antar run</span>
+            </label>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div class="modal-foot">
+      <span class="mono-meta" id="byokModalFootStat"></span>
+      <button type="button" class="btn btn-primary btn-sm" id="btnCloseByokDone">Selesai</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 2: PRE-GENERATE VALIDATION ==================== -->
+<div class="modal-backdrop" id="validationModal" role="dialog" aria-modal="true" aria-labelledby="valModalTitle" hidden>
+  <div class="modal modal-compact">
+    <div class="modal-head">
+      <div class="val-head-title">
+        <span class="val-icon" aria-hidden="true">
+          <svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+        </span>
+        <h2 id="valModalTitle">Konfigurasi BYOK diperlukan</h2>
+      </div>
+      <button type="button" class="icon-btn" id="valCloseX" aria-label="Tutup notifikasi">
+        <svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <p class="val-desc" id="valModalDesc">Lengkapi API key, jalankan Test Key, dan pastikan semua tahap sudah memiliki model sebelum menjalankan generate.</p>
+      <ul class="val-checklist" id="valModalList"></ul>
+    </div>
+
+    <div class="modal-foot modal-foot-val">
+      <button type="button" class="btn btn-ghost btn-sm" id="valClose">Tutup</button>
+      <div class="val-foot-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="valUseDemo">Pakai Demo Offline</button>
+        <button type="button" class="btn btn-primary btn-sm" id="valOpenByok">Buka BYOK Studio</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 3: BRIEF DETAILS & SESSION HISTORY ==================== -->
+<div class="modal-backdrop" id="detailsModal" role="dialog" aria-modal="true" aria-labelledby="detailsModalTitle" hidden>
+  <div class="modal modal-medium">
+    <div class="modal-head">
+      <div>
+        <h2 id="detailsModalTitle">Detail Brief, Model &amp; Riwayat Sesi</h2>
+        <p class="modal-sub">Ubah konfigurasi brief, ulang pipeline, atau pulihkan versi rencana sebelumnya.</p>
+      </div>
+      <button type="button" class="icon-btn" id="btnCloseDetails" aria-label="Tutup detail sesi">
+        <svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <section class="modal-section">
+        <div class="preset-row">
+          <h3 class="section-title">Model per tahap</h3>
+          <button type="button" class="btn btn-ghost btn-xs" id="btnSideEditModels">Ubah di BYOK</button>
+        </div>
+        <div class="side-model-list" id="sideModelRouting"></div>
+      </section>
+      <section class="modal-section">
+        <div class="preset-row">
+          <h3 class="section-title">Brief &amp; opsi pipeline</h3>
+          <button type="button" class="btn btn-ghost btn-xs" id="btnSideEditIdea">Edit ide</button>
+        </div>
+        <p class="side-idea-excerpt" id="sideIdeaExcerpt"></p>
+        <div id="sideDetailSlot"></div>
+      </section>
+      <section class="modal-section">
+        <h3 class="section-title">Riwayat &amp; sesi tersimpan</h3>
+        <p class="field-hint" id="savedAt"></p>
+        <div class="session-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="rerunAll">Ulang pipeline dari nol</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="restorePrev" disabled>Pulihkan versi sebelumnya</button>
+          <button type="button" class="btn btn-ghost btn-sm text-err" id="clearDocs">Hapus hasil tersimpan</button>
+        </div>
+      </section>
+    </div>
+    <div class="modal-foot">
+      <span class="mono-meta">Perubahan otomatis tersimpan</span>
+      <button type="button" class="btn btn-primary btn-sm" id="btnCloseDetailsDone">Tutup</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL 4: COMMAND PALETTE (Ctrl+K) ==================== -->
+<div class="modal-backdrop" id="cmdkModal" role="dialog" aria-modal="true" aria-label="Command Palette" hidden>
+  <div class="cmdk-box">
+    <div class="cmdk-input-wrap">
+      <svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <label for="cmdkInput" class="sr-only">Cari perintah atau task</label>
+      <input type="text" id="cmdkInput" placeholder="Ketik menu, perintah, atau ID task (mis. T-001, BYOK)...">
+      <kbd>ESC</kbd>
+    </div>
+    <div class="cmdk-list" id="cmdkList"></div>
+  </div>
+</div>
+
+<!-- ==================== QUICK GUIDE DRAWER ==================== -->
+<div class="drawer-backdrop" id="guideDrawer" hidden>
+  <div class="drawer" role="dialog" aria-modal="true" aria-label="Panduan singkat PlanForge">
+    <div class="drawer-head">
+      <h2>Alur Cepat PlanForge</h2>
+      <button type="button" class="icon-btn" id="btnCloseGuide" aria-label="Tutup panduan">
+        <svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="drawer-card">
+      <span class="drawer-badge">1. Rancang</span>
+      <p>Tulis ide di <b>New Plan</b>, atur API key &amp; provider di ikon kunci <b>BYOK Studio</b>, lalu tekan tombol kirim.</p>
+    </div>
+    <div class="drawer-card">
+      <span class="drawer-badge">2. Tinjau di Plan Studio</span>
+      <p>Periksa <b>Brief</b>, <b>PRD</b>, <b>Roadmap</b>, <b>Tasks</b>, dan pastikan <b>Health</b> bersih sebelum dikirim ke folder proyek.</p>
+    </div>
+    <div class="drawer-card">
+      <span class="drawer-badge">3. Connect &amp; Pantau</span>
+      <p>Gunakan <b>Connect</b> untuk menulis paket <code>.planforge/</code> + MCP ke IDE pilihanmu, lalu pantau progres live di <b>Monitor</b>.</p>
+    </div>
+    <button type="button" class="btn btn-secondary btn-sm" id="btnOpenFullGuide">Buka panduan lengkap &amp; kode error</button>
+    <p class="drawer-tip">Tip: Tekan <kbd>Ctrl+K</kbd> kapan saja untuk lompat cepat antar menu dan task.</p>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>{{PF_SCRIPT}}</script>
 <!-- PF-WORKER-BEGIN -->{{PF_WORKER}}<!-- PF-WORKER-END -->

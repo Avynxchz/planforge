@@ -21,18 +21,26 @@ export function browserSpawnOptions() {
 
 export async function closeBrowser(browser) {
   if(browser.pid == null) return;
+  const pidAlive = (pid)=>{
+    try{ process.kill(pid, 0); return true; }
+    catch(error){ return error && error.code === "EPERM"; }
+  };
   if(process.platform === "win32"){
     const result = spawnSync("taskkill", ["/pid", String(browser.pid), "/T", "/F"], {
       encoding:"utf8", timeout:10000
     });
-    if((result.error || result.status !== 0) && browser.exitCode === null && browser.signalCode === null)
-      browser.kill();
-    if(browser.exitCode === null && browser.signalCode === null)
+    if((result.error || result.status !== 0) && browser.exitCode === null && browser.signalCode === null && pidAlive(browser.pid))
+      try{ browser.kill(); }catch(e){}
+    try{ browser.stdout?.destroy(); browser.stderr?.destroy(); }catch(e){}
+    if(browser.exitCode === null && browser.signalCode === null && pidAlive(browser.pid)){
+      let timer;
       await Promise.race([
-        new Promise(resolve=>browser.once("close", resolve)),
-        new Promise(resolve=>setTimeout(resolve, 1000))
+        new Promise(resolve=>{ browser.once("exit", resolve); browser.once("close", resolve); }),
+        new Promise(resolve=>{ timer = setTimeout(resolve, 5000); })
       ]);
-    if(browser.exitCode === null && browser.signalCode === null)
+      clearTimeout(timer);
+    }
+    if(browser.exitCode === null && browser.signalCode === null && pidAlive(browser.pid))
       throw result.error || new Error(result.stderr || result.stdout || "Unable to stop Chromium");
     return;
   }

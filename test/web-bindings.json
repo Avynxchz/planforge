@@ -1,8 +1,8 @@
 {
   "version": 1,
   "baselineSha256": "b4a81fed2f941f069f39b8e54d7f5864e07c184f3e85079f5bdc562971fa07ec",
-  "markupSha256": "51ecbdfe76f89096ba80705bde3e3224a741dc0b319545d3422dbe329e10a707",
-  "stylesSha256": "2cefde129586da3260355904ea1701b77116b5455a3830157001cbfaafdc0440",
+  "markupSha256": "bab965af6f6e7d83c1e55de256e8638124d00912e42188956faf881e65a53781",
+  "stylesSha256": "02d298601c95a25d76475dcb307975fa55fa80d385d24b62ffc4621ef788897e",
   "core": [
     {
       "name": "STARTER_FILES",

@@ -156,26 +156,29 @@ export function connectPanel(){
 export function progresPanel(){
   const last = state.lastConnect;
   if(!last || !last.handle) return "";
+  const icRef = '<svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>';
   const h = [];
-  h.push("<h2>Progres live — task yang sudah selesai di folder</h2>");
-  h.push("<p class='hint'>Dibaca dari <code>.planforge/state.json</code> di <code>" + esc(last.path) + "</code> — progres yang ditulis worker, bukan tebakan. Klik Refresh sesudah agen bekerja.</p>");
-  h.push("<div class='bar'><button class='sm go' data-act='cProgres'>↻ Refresh progres</button>"
+  h.push("<div class='runner-section'><h2>Progres live: task yang sudah selesai di folder</h2>");
+  h.push("<p class='hint'>Dibaca dari <code>.planforge/state.json</code> di <code>" + esc(last.path) + "</code> (progres yang ditulis worker). Klik Refresh sesudah agen bekerja.</p>");
+  h.push("<div class='bar'><button type='button' class='sm go' data-act='cProgres'>" + icRef + "<span>Refresh progres</span></button>"
+    + "<button type='button' class='sm auto-ref-btn" + (state.autoProgres ? " is-on" : "") + "' data-act='toggleAutoProgres'>"
+    + (state.autoProgres ? "Auto-refresh: ON (5 dtk)" : "Auto-refresh: OFF") + "</button>"
     + "<span class='cost'>" + (state.progresAt ? "dibaca " + esc(String(state.progresAt).slice(11,19)) + " UTC" : "belum dibaca") + "</span></div>");
-  if(state.progresError){ h.push("<p class='warn'>" + esc(state.progresError) + "</p>"); return h.join("\n"); }
+  if(state.progresError){ h.push("<p class='warn'>" + esc(state.progresError) + "</p></div>"); return h.join("\n"); }
   const p = state.progres;
-  if(!p){ h.push("<p class='hint'>Klik <b>Refresh progres</b> untuk melihat task mana yang sudah selesai.</p>"); return h.join("\n"); }
+  if(!p){ h.push("<p class='hint'>Klik <b>Refresh progres</b> untuk melihat task mana yang sudah selesai.</p></div>"); return h.join("\n"); }
   const pct = p.total ? Math.round(p.done / p.total * 100) : 0;
   h.push("<p class='" + (p.total && p.done === p.total ? "ok" : "") + "'><b>" + p.done + " dari " + p.total + " task selesai (" + pct + "%).</b>"
     + (p.lastTask ? " Terakhir dikerjakan: <code>" + esc(p.lastTask) + "</code>." : "") + "</p>");
-  h.push("<div style='background:var(--line);border-radius:6px;height:10px;overflow:hidden;margin:6px 0 10px'><div style='background:var(--acc);height:100%;width:" + pct + "%'></div></div>");
-  const SYM = { selesai:["✓","var(--acc)"], gagal:["✗","var(--bad)"], terkendala:["⚠","var(--warn)"], sedang:["…","var(--acc2)"], "belum mulai":["○","var(--ink3)"] };
+  h.push("<div class='meter-track'><div class='meter-fill" + (p.total && p.done === p.total ? " is-ok" : "") + "' style='width:" + pct + "%'></div></div>");
+  const SYM = { selesai:["[OK]","var(--ok)"], gagal:["[FAIL]","var(--err)"], terkendala:["[BLOCK]","var(--warn)"], sedang:["[RUN]","var(--accent)"], "belum mulai":["[TODO]","var(--text-3)"] };
   const baris = p.rows.map(r=>{
     const s = SYM[r.status] || SYM["belum mulai"];
     let cat = "";
     if(r.status === "selesai" && r.finishedAt) cat = "  " + String(r.finishedAt).slice(11,19) + " UTC";
-    else if((r.status === "gagal" || r.status === "terkendala") && r.note) cat = "  — " + String(r.note).slice(0,100);
+    else if((r.status === "gagal" || r.status === "terkendala") && r.note) cat = "  : " + String(r.note).slice(0,100);
     return "<span style='color:" + s[1] + "'>" + s[0] + " " + esc(r.id) + "  " + esc(String(r.title).slice(0,70)) + esc(cat) + "</span>";
   });
-  h.push("<pre>" + (baris.join("\n") || "(belum ada task di rencana)") + "</pre>");
+  h.push("<pre>" + (baris.join("\n") || "(belum ada task di rencana)") + "</pre></div>");
   return h.join("\n");
 }

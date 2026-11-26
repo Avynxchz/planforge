@@ -1,0 +1,677 @@
+import type { PlanBundle, PrdDoc, RoadmapDoc, TasksDoc } from "./schema.ts";
+import { exportPrdToMarkdown } from "./studio-helpers.ts";
+import { ensureWorkerReadyPlan, isHeavySsrProject } from "./worker-contract.ts";
+
+export { ensureWorkerReadyPlan };
+
+export interface HardCheckRule {
+  id: string;
+  label: string;
+  cmd: string;
+  enabled: boolean;
+  blocking: boolean;
+}
+
+export interface FullGateRule {
+  id: string;
+  label: string;
+  enabled: boolean;
+  prompt: string;
+}
+
+export interface GatesConfigV2 {
+  agent: string;
+  watchlist: string[];
+  fullEvery: number;
+  lightReview: string;
+  hardChecks: HardCheckRule[];
+  fullGates: FullGateRule[];
+  limits: {
+    maxCostUsd: number;
+    maxCallsPerRun: number;
+    maxCalls: number;
+  };
+}
+
+export interface ConnectMetaV2 {
+  projectDir: string;
+  agentKey: string;
+  serverName: string;
+  fingerprint: string;
+  connectedAt: string;
+}
+
+export interface ConnectAgentInfo {
+  key: string;
+  label: string;
+  file: string | null;
+  shape: "mcpServers" | "servers" | "mcp";
+  rules: string;
+  globalPath?: string;
+  hint: string;
+}
+
+export const CONNECT_AGENTS: Record<string, ConnectAgentInfo> = {
+  agy: {
+    key: "agy",
+    label: "Antigravity IDE",
+    file: ".agents/mcp_config.json",
+    shape: "mcpServers",
+    rules: "AGENTS.md",
+    globalPath: "~/.gemini/config/mcp_config.json",
+    hint: "Salin blok mcpServers ke ~/.gemini/config/mcp_config.json tanpa menghapus server lain, lalu restart Antigravity IDE."
+  },
+  cursor: {
+    key: "cursor",
+    label: "Cursor",
+    file: ".cursor/mcp.json",
+    shape: "mcpServers",
+    rules: ".cursorrules",
+    hint: "Buka Cursor > Settings > MCP lalu klik Refresh atau Add Server."
+  },
+  claude: {
+    key: "claude",
+    label: "Claude Code",
+    file: ".mcp.json",
+    shape: "mcpServers",
+    rules: "CLAUDE.md",
+    hint: "Claude Code otomatis membaca .mcp.json proyek, atau jalankan: claude mcp add <nama-server> -- node worker.mjs mcp"
+  },
+  vscode: {
+    key: "vscode",
+    label: "VS Code + Copilot",
+    file: ".vscode/mcp.json",
+    shape: "servers",
+    rules: ".github/copilot-instructions.md",
+    hint: "Buka Copilot Chat > Agent Mode > Tools > MCP Servers > Reload."
+  },
+  windsurf: {
+    key: "windsurf",
+    label: "Windsurf",
+    file: ".windsurf/mcp_config.json",
+    shape: "mcpServers",
+    rules: ".windsurfrules",
+    hint: "Buka Windsurf > MCP Config > Refresh/Add Server."
+  },
+  cline: {
+    key: "cline",
+    label: "Cline",
+    file: ".cline/cline_mcp_settings.json",
+    shape: "mcpServers",
+    rules: ".clinerules",
+    globalPath: "~/.cline/data/settings/cline_mcp_settings.json",
+    hint: "Cline membaca konfigurasi global: salin blok JSON ke ~/.cline/data/settings/cline_mcp_settings.json."
+  },
+  opencode: {
+    key: "opencode",
+    label: "opencode",
+    file: "opencode.json",
+    shape: "mcp",
+    rules: "AGENTS.md",
+    hint: "opencode membaca opencode.json proyek secara otomatis (atau salin ke ~/.config/opencode/opencode.json)."
+  },
+  workbuddy: {
+    key: "workbuddy",
+    label: "WorkBuddy / CodeBuddy",
+    file: ".mcp.json",
+    shape: "mcpServers",
+    rules: "AGENTS.md",
+    globalPath: "%USERPROFILE%\\.workbuddy-ai\\mcp.json",
+    hint: "Daftarkan connector di Settings > Connectors / MCP > Add Server (stdio) memakai blok .mcp.json."
+  },
+  codex: {
+    key: "codex",
+    label: "Codex CLI",
+    file: null,
+    shape: "mcpServers",
+    rules: "AGENTS.md",
+    hint: "Jalankan: codex mcp add <nama-server> -- node <path>/worker.mjs mcp --dir <path>"
+  },
+  generic: {
+    key: "generic",
+    label: "MCP Universal",
+    file: ".planforge/mcp-universal.json",
+    shape: "mcpServers",
+    rules: "AGENTS.md",
+    hint: "Tempel blok stdio MCP ke pengaturan klien MCP pilihanmu."
+  }
+};
+
+export function defaultGatesConfig(agent = "agy"): GatesConfigV2 {
+  return {
+    agent,
+    watchlist: [
+      "Pastikan tidak ada error TypeScript, import putus, atau console error saat build & runtime.",
+      "Pastikan tampilan responsif di mobile (360px) dan desktop tanpa horizontal overflow.",
+      "Jangan menyimpan secret/API key secara hardcode di kode frontend."
+    ],
+    fullEvery: 2,
+    lightReview: [
+      "Kamu reviewer, bukan penulis. Nilai HANYA task di atas.",
+      "Cek: (1) semua acceptance criteria & kontrak publik terpenuhi, (2) verification dijalankan dan hijau,",
+      "(3) tidak ada file/fungsi mati atau duplikasi baru, (4) tidak ada fitur di luar scope task (improvisasi implementasi internal atau kualitas UI yang lebih bersih TETAP SAH selama kontrak & tes hijau),",
+      "(5) tidak ada TODO sementara yang tertinggal.",
+      'Balas HANYA JSON: {"pass": true|false, "issues": ["<temuan + file:line>"], "fix": "<perbaikan>"}'
+    ].join("\n"),
+    hardChecks: [
+      { id: "build", label: "Build + type-check", cmd: "npm run build", enabled: true, blocking: true },
+      { id: "tsc", label: "Type-check (tsc)", cmd: "npx tsc --noEmit", enabled: false, blocking: true },
+      { id: "test", label: "Test otomatis", cmd: "npm test", enabled: true, blocking: true },
+      { id: "lint", label: "Lint & kode mati", cmd: "npm run lint", enabled: false, blocking: false }
+    ],
+    fullGates: [
+      {
+        id: "audit",
+        label: "Audit menyeluruh",
+        enabled: true,
+        prompt:
+          'Audit kualitas kode dari task {FROM} sampai {TO} tanpa menambah fitur. Cari bug batas (empty/null/0), state tidak konsisten, error ditelan diam-diam, dan celah keamanan dasar. Balas JSON: {"issues":[{"file":"","line":0,"severity":"high|med|low","what":"","why":""}]}'
+      },
+      {
+        id: "fixbug",
+        label: "Perbaiki bug hasil audit",
+        enabled: true,
+        prompt:
+          'Perbaiki HANYA temuan severity high dan med dari audit barusan satu per satu tanpa mengubah perilaku tampilan atau menambah fitur. Balas JSON: {"fixed":["..."],"skipped":["..."],"reason_skipped":"..."}'
+      },
+      {
+        id: "refactor",
+        label: "Rapikan & buang kode mati",
+        enabled: true,
+        prompt:
+          'Refactor tanpa mengubah perilaku: hapus kode mati/duplikasi dan rapikan fungsi panjang. Hasil verifikasi WAJIB tetap hijau. Balas JSON: {"changed":["..."],"removed":["..."]}'
+      },
+      {
+        id: "perf",
+        label: "Performa & ukuran bundle",
+        enabled: true,
+        prompt:
+          'Optimalkan performa render, hindari loop sinkron berat, dan jaga ukuran bundle ringan tanpa mengubah fitur. Balas JSON: {"changes":["..."],"measured":"..."}'
+      }
+    ],
+    limits: {
+      maxCostUsd: 0,
+      maxCallsPerRun: 120,
+      maxCalls: 240
+    }
+  };
+}
+
+/**
+ * Recommends a safe `fullEvery` cadence so GILIRAN re-verification stays comfortably under
+ * the 3-minute IDE MCP RPC timeout:
+ * - Heavy SSR apps (Next.js/Nuxt/Remix with ~30s dev server per route): `1` (2 tasks per GILIRAN, ~90s).
+ * - Fast Vite/static/non-UI apps: `2` (3 tasks per GILIRAN, ~45-65s).
+ */
+export function recommendedFullEvery(bundle?: PlanBundle | null, starterId = ""): number {
+  if (
+    starterId === "nextjs-fullstack" ||
+    starterId === "monorepo-fnb" ||
+    isHeavySsrProject(bundle?.prd, bundle?.tasks?.tasks)
+  ) {
+    return 1;
+  }
+  return 2;
+}
+
+/**
+ * Computes a safe call budget so a multi-milestone autopilot run finishes 100% of tasks
+ * plus periodic GILIRAN full gates in a single session without pausing 1 task early.
+ */
+export function recommendedCallBudget(
+  taskCount: number,
+  fullEvery = 2
+): { maxCallsPerRun: number; maxCalls: number; estimatedCalls: number } {
+  const n = Math.max(0, Math.floor(Number(taskCount) || 0));
+  const fe = Math.max(1, Math.floor(Number(fullEvery) || 2));
+  if (n === 0) {
+    return { maxCallsPerRun: 120, maxCalls: 240, estimatedCalls: 0 };
+  }
+  const estGiliran = Math.ceil(n / fe) + 1;
+  // Each task & GILIRAN uses ~2 MCP calls (next_task + mark_done) plus ~1.5x retry buffer.
+  const estimatedCalls = Math.ceil((n + estGiliran) * 3) + 16;
+  const maxCallsPerRun = Math.max(120, Math.min(500, Math.ceil(estimatedCalls / 10) * 10));
+  const maxCalls = Math.max(240, Math.min(2000, maxCallsPerRun * 2));
+  return { maxCallsPerRun, maxCalls, estimatedCalls };
+}
+
+/**
+ * Standard CRC32 byte-compatible with src/shared/plan-identity.mjs and PKZIP.
+ */
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+export function crc32Bytes(buf: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function canonicalize(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(canonicalize);
+  if (v && typeof v === "object") {
+    const src = v as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(src).sort()) out[k] = canonicalize(src[k]);
+    return out;
+  }
+  return v;
+}
+
+/**
+ * Computes the exact 8-hex CRC32 plan fingerprint matching PlanForge v1 worker.mjs.
+ */
+export function planFingerprintV2(plan: PlanBundle): string {
+  const ts = Array.isArray(plan?.tasks?.tasks) ? plan.tasks!.tasks : [];
+  const core = {
+    brief: plan?.brief ?? null,
+    prd: plan?.prd || {},
+    roadmap: plan?.roadmap || {},
+    tasks: {
+      tasks: ts.map((t) => {
+        const copy: Record<string, unknown> = { ...(t as unknown as Record<string, unknown>) };
+        delete copy.status;
+        return copy;
+      })
+    }
+  };
+  const encoded = new TextEncoder().encode(JSON.stringify(canonicalize(core)));
+  return crc32Bytes(encoded).toString(16).padStart(8, "0");
+}
+
+export function mcpServerNameV2(projectDir: string): string {
+  const dir = String(projectDir || "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "");
+  if (!dir) return "planforge";
+  const normal = /^(?:[a-z]:\/|\/\/)/i.test(dir) ? dir.toLowerCase() : dir;
+  const slug =
+    normal
+      .split("/")
+      .pop()!
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32) || "proyek";
+  let hash = 2166136261;
+  for (let i = 0; i < normal.length; i++) {
+    hash = Math.imul(hash ^ normal.charCodeAt(i), 16777619);
+  }
+  return `planforge-${slug}-${(hash >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+export function buildMcpSnippetV2(projectDir: string, agentKey: string): string {
+  const normDir = projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  const workerPath = `${normDir}/worker.mjs`;
+  const args = [workerPath, "mcp", "--dir", normDir];
+  const agent = CONNECT_AGENTS[agentKey] || CONNECT_AGENTS.generic;
+  const name = mcpServerNameV2(normDir);
+
+  if (agent.shape === "servers") {
+    return JSON.stringify(
+      { servers: { [name]: { type: "stdio", command: "node", args, cwd: "${workspaceFolder}" } }, inputs: [] },
+      null,
+      2
+    );
+  }
+  if (agent.shape === "mcp") {
+    return JSON.stringify(
+      {
+        $schema: "https://opencode.ai/config.json",
+        mcp: { servers: { [name]: { type: "local", command: ["node", ...args], environment: {}, enabled: true } } }
+      },
+      null,
+      2
+    );
+  }
+  return JSON.stringify(
+    { mcpServers: { [name]: { command: "node", args, env: {}, disabled: false, timeout: 600 } } },
+    null,
+    2
+  );
+}
+
+export function buildKickoffPromptV2(projectDir: string, agentKey: string): string {
+  const agent = CONNECT_AGENTS[agentKey] || CONNECT_AGENTS.generic;
+  const normDir = projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  const name = mcpServerNameV2(normDir);
+  return `Baca ${agent.rules}, gunakan connector ${name}. Panggil plan_status: folder proyek harus ${normDir}. Jika berbeda atau tidak jelas, STOP tanpa mengubah task. Jika cocok, panggil audit_plan lalu kerjakan semua task berurutan lewat next_task dan mark_done.`;
+}
+
+export function buildResumePromptV2(params: {
+  projectDir: string;
+  agentKey: string;
+  doneTasks: number;
+  totalTasks: number;
+  lastTask?: string | null;
+  nextTaskId?: string | null;
+  nextTaskTitle?: string | null;
+  giliranCount?: number;
+  pendingGiliranId?: string | null;
+}): string {
+  const agent = CONNECT_AGENTS[params.agentKey] || CONNECT_AGENTS.generic;
+  const normDir = params.projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  const name = mcpServerNameV2(normDir);
+  const progressBits = [
+    `${params.doneTasks}/${params.totalTasks} task selesai`,
+    params.lastTask ? `terakhir ${params.lastTask}` : "",
+    params.giliranCount ? `${params.giliranCount} GILIRAN lulus` : ""
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const nextLabel = params.pendingGiliranId
+    ? `${params.pendingGiliranId} (gerbang penuh)`
+    : params.nextTaskId
+      ? `${params.nextTaskId}${params.nextTaskTitle ? ` (${params.nextTaskTitle})` : ""}`
+      : "task berikutnya";
+
+  return [
+    `Lanjutkan autopilot PlanForge (baca ${agent.rules}) menggunakan connector ${name}.`,
+    `Status ledger saat ini: ${progressBits}. Pekerjaan berikutnya: ${nextLabel}.`,
+    `1. Panggil plan_status dan pastikan folder proyek cocok (${normDir}). Jika tidak cocok, STOP.`,
+    `2. JANGAN mengulang task yang sudah selesai; langsung panggil next_task lalu lanjutkan loop otomatis (kerjakan -> verifikasi -> mark_done -> next_task) sampai seluruh ${params.totalTasks} task selesai.`
+  ].join("\n");
+}
+
+export function exportRoadmapToMarkdown(roadmap?: RoadmapDoc | null, projectName = "Proyek"): string {
+  if (!roadmap) return `# Roadmap — ${projectName}\n\nBelum tersedia.`;
+  const lines = [`# Roadmap — ${projectName}`, ""];
+  for (const m of [...roadmap.milestones].sort((a, b) => a.order - b.order)) {
+    lines.push(`## ${m.id} — ${m.title} (Effort ${m.effort})`);
+    if (m.outcome) lines.push(m.outcome);
+    if (m.feature_refs.length) lines.push(`- **Fitur:** ${m.feature_refs.join(", ")}`);
+    if (m.requirement_refs.length) lines.push(`- **Requirements:** ${m.requirement_refs.join(", ")}`);
+    for (const ec of m.exit_criteria) lines.push(`- [ ] ${ec}`);
+    lines.push("");
+  }
+  if (roadmap.sequencing_notes.length) {
+    lines.push("## Catatan Urutan");
+    for (const s of roadmap.sequencing_notes) lines.push(`- ${s}`);
+  }
+  return lines.join("\n").trim();
+}
+
+export function exportTasksToMarkdown(tasksDoc?: TasksDoc | null, projectName = "Proyek"): string {
+  if (!tasksDoc?.tasks.length) return `# Tasks — ${projectName}\n\nBelum tersedia.`;
+  const lines = [`# Tasks — ${projectName}`, ""];
+  for (const t of tasksDoc.tasks) {
+    const box = t.status === "selesai" ? "x" : " ";
+    lines.push(`## [${box}] ${t.id} — ${t.title}`);
+    lines.push(
+      `- **Fitur:** ${t.feature} | **Milestone:** ${t.milestone_ref} | **Layer:** ${t.layer} | **Prioritas:** ${t.priority} | **Status:** ${t.status}`
+    );
+    if (t.depends_on.length) lines.push(`- **Dependensi:** ${t.depends_on.join(", ")}`);
+    if (t.files_or_areas.length) lines.push(`- **File:** ${t.files_or_areas.map((f) => `\`${f}\``).join(", ")}`);
+    if (t.description) lines.push(`\n${t.description}`);
+    if (t.acceptance_criteria.length) {
+      lines.push("\n**Acceptance Criteria:**");
+      for (const ac of t.acceptance_criteria) lines.push(`- [ ] ${ac}`);
+    }
+    if (t.verification) lines.push(`\n**Verifikasi:** \`${t.verification}\``);
+    lines.push("");
+  }
+  return lines.join("\n").trim();
+}
+
+export function toWorkerGatesJson(
+  gates: GatesConfigV2,
+  opts?: { taskCount?: number; maxSafeFullEvery?: number; autoScaleBudget?: boolean }
+): Record<string, unknown> {
+  const watchText = gates.watchlist
+    .map((w) => w.trim())
+    .filter(Boolean)
+    .map((w, i) => `${i + 1}. ${w}`)
+    .join("\n");
+
+  const fullGates = [
+    ...gates.fullGates.map((g) => ({ ...g, tier: "full" })),
+    {
+      id: "watch",
+      label: "Watchlist tambahanmu",
+      tier: "full",
+      enabled: Boolean(watchText),
+      prompt: watchText
+        ? `Periksa watchlist proyek wajib berikut satu per satu:\n${watchText}\nBalas JSON: {"issues":[{"file":"","line":0,"severity":"high|med|low","what":"","why":""}]}`
+        : ""
+    }
+  ];
+
+  const hard = gates.hardChecks.map((h) => ({ ...h, tier: "hard" }));
+  const reviews = [
+    {
+      id: "light",
+      label: "Review ringan tiap task",
+      tier: "light",
+      enabled: true,
+      prompt: gates.lightReview
+    },
+    ...fullGates
+  ];
+  const rawFullEvery = Math.max(1, Number(gates.fullEvery) || 2);
+  const fullEvery =
+    opts?.autoScaleBudget !== false && opts?.maxSafeFullEvery && opts.maxSafeFullEvery >= 1
+      ? Math.min(rawFullEvery, opts.maxSafeFullEvery)
+      : rawFullEvery;
+  const taskCount = Math.max(0, Number(opts?.taskCount) || 0);
+  const autoScale = opts?.autoScaleBudget !== false && taskCount > 0;
+  const rec = recommendedCallBudget(taskCount, fullEvery);
+  const rawPerRun = Math.max(5, Number(gates.limits?.maxCallsPerRun) || 120);
+  const rawTotal = Math.max(10, Number(gates.limits?.maxCalls) || 240);
+  const maxCallsPerRun = autoScale ? Math.max(rawPerRun, rec.maxCallsPerRun) : rawPerRun;
+  const maxCalls = autoScale ? Math.max(rawTotal, rec.maxCalls, maxCallsPerRun) : Math.max(rawTotal, maxCallsPerRun);
+
+  // Uses exact worker.mjs schema (`hard`, `reviews`, `limits.fullEvery`) while omitting string `agent`
+  // so worker.mjs preserves its structured `defaultGates().agent` object.
+  return {
+    v: 1,
+    agentKey: gates.agent || "agy",
+    fullEvery,
+    lightReview: gates.lightReview,
+    hard,
+    reviews,
+    hardChecks: hard,
+    fullGates,
+    watchlist: gates.watchlist,
+    limits: {
+      maxCostUsd: gates.limits.maxCostUsd,
+      maxCallsPerRun,
+      maxCalls,
+      fullEvery,
+      fullAtMilestoneEnd: true,
+      maxConsecutiveFails: 3,
+      fixRounds: 2,
+      autoCommit: true
+    }
+  };
+}
+
+export function buildPlanforgeBundleFiles(params: {
+  bundle: PlanBundle;
+  gates?: GatesConfigV2 | null;
+  starterId?: string;
+  domainPack?: string;
+  projectDir?: string;
+  agentKey?: string;
+  hasExistingProject?: boolean;
+  packageScripts?: string[] | Record<string, string> | null;
+}): Array<{ path: string; content: string }> {
+  const {
+    bundle,
+    starterId = "",
+    domainPack = "auto",
+    projectDir = "",
+    agentKey = "agy",
+    hasExistingProject = false,
+    packageScripts = null
+  } = params;
+  const gates = params.gates || defaultGatesConfig(agentKey);
+  const prepared = ensureWorkerReadyPlan(bundle, { starterId, hasExistingProject, packageScripts });
+  const readyBundle = prepared.bundle;
+  const fingerprint = planFingerprintV2(readyBundle);
+  const projectName = readyBundle.prd?.project_name || readyBundle.brief?.project_name || "Proyek PlanForge";
+
+  const planJson = {
+    meta: {
+      schemaVersion: "2.0",
+      fingerprint,
+      starterId,
+      domainPack,
+      generatedAt: new Date().toISOString()
+    },
+    brief: readyBundle.brief ?? null,
+    prd: readyBundle.prd ?? {},
+    roadmap: readyBundle.roadmap ?? { milestones: [], sequencing_notes: [], release_plan: [] },
+    tasks: readyBundle.tasks ?? { tasks: [] }
+  };
+
+  const taskCount = readyBundle.tasks?.tasks.length || 0;
+  const maxSafeFullEvery = recommendedFullEvery(readyBundle, starterId);
+  const files: Array<{ path: string; content: string }> = [
+    { path: ".planforge/plan.json", content: JSON.stringify(planJson, null, 2) },
+    {
+      path: ".planforge/gates.json",
+      content: JSON.stringify(toWorkerGatesJson(gates, { taskCount, maxSafeFullEvery }), null, 2)
+    },
+    {
+      path: ".planforge/PRD.md",
+      content: readyBundle.prd ? exportPrdToMarkdown(readyBundle.prd as PrdDoc) : `# PRD — ${projectName}\n`
+    },
+    {
+      path: ".planforge/ROADMAP.md",
+      content: exportRoadmapToMarkdown(readyBundle.roadmap, projectName)
+    },
+    {
+      path: ".planforge/TASKS.md",
+      content: exportTasksToMarkdown(readyBundle.tasks, projectName)
+    }
+  ];
+
+  if (projectDir) {
+    files.push({
+      path: ".planforge/KICKOFF.txt",
+      content: buildKickoffPromptV2(projectDir, agentKey)
+    });
+  }
+
+  files.push({
+    path: ".planforge/SETUP.md",
+    content: [
+      `# Setup Cepat PlanForge — ${projectName}`,
+      "",
+      "## Jika diekspor lewat ZIP (Cloud / Manual)",
+      "1. Ekstrak seluruh isi arsip ZIP ini ke dalam folder root proyekmu.",
+      `2. Jalankan 1 perintah ini di terminal folder proyek: \`node worker.mjs connect ${agentKey}\``,
+      "3. Opsional cek kelayakan rencana: `node worker.mjs audit` (harus 0 error).",
+      "4. Buka proyek di IDE agen coding pilihanmu, reload/aktifkan MCP server, lalu tempel prompt di `.planforge/KICKOFF.txt`.",
+      "",
+      "## Cara Kerja Eksekusi Otomatis (Ketat di Hasil, Luwes di Cara)",
+      "- Agen menerima 1 task per giliran lewat `next_task` agar fokus dan akurat.",
+      "- Kontrak publik (skema data/API/storage_mode), Acceptance Criteria, dan perintah verifikasi WAJIB terpenuhi. Untuk implementasi internal atau kualitas UI/UX, agen bebas menerapkan cara Y yang lebih bersih/unggul selama kontrak dan seluruh tes tetap hijau.",
+      "- Setiap selesai 1 task, `worker.mjs` menjalankan verifikasi nyata (build/test/browser behavior) + auto-commit Git.",
+      "- Setelah lulus, agen otomatis lanjut ke task berikutnya sampai seluruh task selesai (atau berhenti aman jika ada blocker/budget).",
+      ""
+    ].join("\n")
+  });
+
+  return files;
+}
+
+/**
+ * Zero-dependency standard PKZIP archive generator (stored method 0 with valid CRC32).
+ * Opens cleanly in Windows Explorer, macOS Finder, and Linux unzip.
+ */
+export function createZipBuffer(
+  entries: Array<{ name: string; content: string | Uint8Array }>
+): Uint8Array {
+  const encoder = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBytes = encoder.encode(entry.name.replace(/\\/g, "/"));
+    const dataBytes =
+      typeof entry.content === "string" ? encoder.encode(entry.content) : entry.content;
+    const crc = crc32Bytes(dataBytes);
+    const size = dataBytes.length;
+
+    // Local file header (30 bytes + name + data)
+    const local = new Uint8Array(30 + nameBytes.length + size);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true); // signature
+    lv.setUint16(4, 20, true); // version needed
+    lv.setUint16(6, 0x0800, true); // UTF-8 flag
+    lv.setUint16(8, 0, true); // compression: store
+    lv.setUint16(10, 0, true); // mod time
+    lv.setUint16(12, 0x5621, true); // mod date
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, size, true);
+    lv.setUint32(22, size, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+    local.set(dataBytes, 30 + nameBytes.length);
+    localParts.push(local);
+
+    // Central directory header (46 bytes + name)
+    const central = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(central.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0x5621, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, size, true);
+    cv.setUint32(24, size, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    central.set(nameBytes, 46);
+    centralParts.push(central);
+
+    offset += local.length;
+  }
+
+  const centralSize = centralParts.reduce((acc, b) => acc + b.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  const totalLen = offset + centralSize + eocd.length;
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const p of localParts) {
+    out.set(p, pos);
+    pos += p.length;
+  }
+  for (const p of centralParts) {
+    out.set(p, pos);
+    pos += p.length;
+  }
+  out.set(eocd, pos);
+  return out;
+}

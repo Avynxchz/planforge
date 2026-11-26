@@ -460,6 +460,72 @@ t("B11-16 dan B11-17 menolak file HTML sebagai route serta path deklarasi konfli
   assert.ok(issues.some(item=>item.taskId === "B11-16a" && item.code === "behavior-route-order"), JSON.stringify(issues));
   assert.ok(issues.some(item=>item.code === "conflicting-file-path"), JSON.stringify(issues));
 });
+t("B12-09 menghapus dan menolak browser behavior pada endpoint unduhan", ()=>{
+  const docs = {tasks:{tasks:[
+    {id:"B12-09a", title:"Unduh CSV", acceptance_criteria:["GET /export mengirim text/csv"],
+      files_or_areas:["server.js"], verification:"node --test test/export.test.mjs",
+      behavior:{url:"http://localhost:3000/export",checks:[{type:"text",selector:"body",contains:"CSV"}]}},
+    {id:"B12-09b", title:"Unduh berkas", acceptance_criteria:["Content-Disposition: attachment"],
+      files_or_areas:["public/export.html"], verification:"node --test test/export.test.mjs"}
+  ]}};
+  assert.ok(lintPlanVerifications(docs).some(item=>item.taskId === "B12-09a" && item.code === "behavior-download-endpoint"));
+  sanitizePlanChecks(docs);
+  assert.equal(docs.tasks.tasks[0].behavior, undefined);
+  assert.equal(docs.tasks.tasks[1].behavior, undefined);
+});
+t("B12-01 menolak tambal yang mengganti artefak verifikasi dengan smoke test", ()=>{
+  const docs = structuredClone(PF.DEMO);
+  const task = docs.tasks.tasks.find(item=>item.id === "T-002");
+  task.title = "Buat endpoint ekspor CSV";
+  task.acceptance_criteria = ["GET /export menghasilkan CSV"];
+  const result = PF.applyImprovingPatches(docs, {patches:[{
+    document:"tasks", collection:"tasks", action:"update", target_id:"T-002",
+    object:{verification:'node -e "require(\'./server.js\').loadData()"'}
+  }]}, {extraIssues:lintPlanVerifications});
+  assert.equal(result.applied, 0);
+  assert.match(result.skipped.join(" "), /verification-criteria-mismatch/);
+});
+t("B12-02 menandai mutasi kuantitas dan POST eksak yang tidak diisolasi", ()=>{
+  const issues = lintPlanVerifications({tasks:{tasks:[
+    {id:"B12-02a", verification:'node -e "store.addStock(\'A1\', 1); if (item.quantity !== 1) process.exit(1)"'},
+    {id:"B12-02b", verification:'node -e "fetch(\'/api/items\',{method:\'POST\'}).then(x=>x.json()).then(x=>{if(x.quantity !== 1) process.exit(1)})"'},
+    {id:"B12-02c", verification:'node -e "const fs=require(\'node:fs\'); fs.mkdtempSync(\'/tmp/pf-\'); store.addItem(\'A1\'); assert.equal(item.quantity, 1)"'}
+  ]}});
+  assert.ok(issues.some(item=>item.taskId === "B12-02a" && item.code === "state-dependent-verification"), JSON.stringify(issues));
+  assert.ok(issues.some(item=>item.taskId === "B12-02b" && item.code === "state-dependent-verification"), JSON.stringify(issues));
+  assert.ok(!issues.some(item=>item.taskId === "B12-02c" && item.code === "state-dependent-verification"), JSON.stringify(issues));
+});
+t("B12-03 mengenali alias hasil unwrap server lokal", ()=>{
+  const docs = {tasks:{tasks:[{
+    id:"B12-03", files_or_areas:["server.js"],
+    verification:'node -e "const _mod=require(\'./server.js\'); const app=typeof _mod === \'function\' ? _mod : (_mod.default || _mod); http.createServer(app)"'
+  }]}};
+  sanitizePlanChecks(docs);
+  assert.ok(!lintPlanVerifications(docs).some(item=>item.code === "stub-application-server"), JSON.stringify(docs));
+});
+t("B12-05 mengabaikan deklarasi direktori saat memeriksa konflik path", ()=>{
+  const issues = lintPlanVerifications({tasks:{tasks:[
+    {id:"B12-05a", files_or_areas:["public/"]},
+    {id:"B12-05b", files_or_areas:["src/public/"]}
+  ]}});
+  assert.ok(!issues.some(item=>item.code === "conflicting-file-path"), JSON.stringify(issues));
+});
+t("B12-07 memangkas tanda baca URL behavior dan server.ready", ()=>{
+  const task = {id:"B12-07", behavior:{url:"http://localhost:3000,",server:{ready:"http://localhost:3000."},checks:[{type:"visible",selector:"body"}]}};
+  sanitizeTaskBehavior(task);
+  assert.equal(task.behavior.url, "http://localhost:3000");
+  assert.equal(task.behavior.server.ready, "http://localhost:3000");
+});
+t("readiness mewajibkan scaffold awal membuat package dan aturan ignore", ()=>{
+  const docs = structuredClone(PF.DEMO);
+  const first = docs.tasks.tasks[0];
+  first.files_or_areas = first.files_or_areas.filter(file=>file !== "package.json" && file !== ".gitignore");
+  first.acceptance_criteria = ["buka file di browser menampilkan 2 tab"];
+  const problems = PF.masalahStrukturRencana(docs, false);
+  assert.ok(problems.some(problem=>problem.includes("package.json")));
+  assert.ok(problems.some(problem=>problem.includes(".gitignore")));
+  assert.ok(problems.some(problem=>problem.includes("exports-test/")));
+});
 t("bahasa Inggris dan target agent umum ikut terpakai", ()=>{
   const p = PF.buildSystemPrompt({language:"English", targetAgent:"umum"});
   assert.ok(p.includes("English") && p.includes("agen mana pun"));

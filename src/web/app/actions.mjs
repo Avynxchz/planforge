@@ -2,7 +2,7 @@
 import { el } from "./dom.mjs";
 import { doneStages, HIST_NAME, readCfg, readHistory, pushHistory, saveDocs, state, STATE_NAME, tidyPlan, updateSavedLabel } from "./state.mjs";
 import { draw, drawActions, refreshRail } from "./views.mjs";
-import { copyText, githubPushNow } from "./artifacts.mjs";
+import { copyText, exportBundle, githubPushNow } from "./artifacts.mjs";
 import { ensureWorkerSource, gates, pkgOpts, resetGates, saveGates } from "./runner-config.mjs";
 import { connectConn } from "./connect.mjs";
 import { bacaProgres, connectBatal, connectCek, connectPilih, connectSinkron, connectTulis } from "./connect-flow.mjs";
@@ -14,6 +14,7 @@ import { normStatus } from "../core/plan-normalize.mjs";
 import { masalahBehavior } from "../core/plan-rules.mjs";
 import { collectPlanIssues } from "../core/plan-readiness.mjs";
 import { hitungBudget, planTaskList, sisaMilestone } from "../core/plan-workspace.mjs";
+import { buildAgentPrompt, tasksToMd } from "../core/render.mjs";
 import { runnerCommand, shellQ } from "../core/runner.mjs";
 import { runnerBundle } from "../core/runner-package.mjs";
 import { starterAktif } from "../core/starter.mjs";
@@ -34,17 +35,21 @@ export function restorePrev(){
   localStorage.setItem(HIST_NAME, JSON.stringify(rest));
   saveDocs(); refreshRail(); drawActions();
   draw(el("tabs").querySelector(".tab.on").dataset.view);
+  if(state._ui) state._ui.syncDashboard();
 }
 
 export function clearDocs(){
   if(!doneStages().length){
     localStorage.removeItem(STATE_NAME); state.docs = {}; state.issues = []; state.autoFixes = []; state.auditNote = null;
-    refreshRail(); updateSavedLabel(); draw(el("tabs").querySelector(".tab.on").dataset.view); return;
+    refreshRail(); updateSavedLabel(); draw(el("tabs").querySelector(".tab.on").dataset.view);
+    if(state._ui){ if(state._ui.syncCurrentSession) state._ui.syncCurrentSession(false); state._ui.syncDashboard(); }
+    return;
   }
   if(!confirm("Hapus semua hasil (brief, PRD, roadmap, tasks)? Versi sebelumnya masih bisa dipulihkan.")) return;
   pushHistory("sebelum dihapus");
   state.docs = {}; state.issues = []; state.ideaFp = null; state.genBy = null; state.autoFixes = []; state.auditNote = null; localStorage.removeItem(STATE_NAME);
   refreshRail(); updateSavedLabel(); draw(el("tabs").querySelector(".tab.on").dataset.view);
+  if(state._ui){ if(state._ui.syncCurrentSession) state._ui.syncCurrentSession(false); state._ui.syncDashboard(); }
 }
 
 /* behavior ditolak di sini juga, bukan cuma di runner: plan yang tidak bisa dibuktikan
@@ -83,6 +88,31 @@ export function simpanBehavior(id){
 }
 
 export function outAction(act, btn){
+  if(act === "exportZip"){ exportBundle(); return; }
+  if(act === "copyTasksMd"){
+    copyText(tasksToMd(state.docs.tasks || {tasks:[]}), btn);
+    return;
+  }
+  if(act === "copyAgentPrompt"){
+    copyText(buildAgentPrompt(readCfg(), state.docs), btn);
+    return;
+  }
+  if(act === "toggleAutoProgres"){
+    if(state._ui && state._ui.toggleAutoProgres) state._ui.toggleAutoProgres();
+    return;
+  }
+  if(act === "goLanding"){
+    if(state._ui) state._ui.enterLanding();
+    return;
+  }
+  if(act === "pickStageModel"){
+    if(state._ui && state._ui.openByokForStage) state._ui.openByokForStage(btn && btn.dataset.stage || "clarify");
+    return;
+  }
+  if(act === "retryStage"){
+    if(state._ui && state._ui.regenerateStage) state._ui.regenerateStage(btn && btn.dataset.stage || "", false);
+    return;
+  }
   if(act === "gConnCopy"){
     copyText(connConfigJson(AGENT_ADAPTERS[state.pkgConn] ? state.pkgConn : "workbuddy", pkgOpts()), btn);
     return;

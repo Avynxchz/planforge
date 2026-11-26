@@ -8,8 +8,8 @@ import { githubPush, githubPushFiles } from "../core/runner-package.mjs";
 import { starterAktif, starterFileEntries } from "../core/starter.mjs";
 
 export function copyText(t, btn){
-  navigator.clipboard.writeText(t).then(()=>{ const o=btn.textContent; btn.textContent="✓ tersalin"; setTimeout(()=>btn.textContent=o,1400); },
-  ()=>{ btn.textContent="gagal salin"; });
+  navigator.clipboard.writeText(t).then(()=>{ const o=btn.innerHTML; btn.textContent="Tersalin"; setTimeout(()=>btn.innerHTML=o,1400); },
+  ()=>{ btn.textContent="Gagal salin"; });
 }
 
 export function dl(name, text, type){
@@ -54,13 +54,14 @@ export function githubPanel(){
     if(repoInput) repoInput.addEventListener("input", ()=>{ state.githubRepo = repoInput.value; });
     if(branchInput) branchInput.addEventListener("input", ()=>{ state.githubBranch = branchInput.value; });
   });
-  return "<h2>Handoff GitHub (opsional)</h2>"
+  const icUp = '<svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>';
+  return "<div class='runner-section'><h2>Handoff GitHub (opsional)</h2>"
     + "<p class='hint'>Jalur tambahan: push plan + bundel (.planforge/, worker.mjs, starter bila aktif) ke repo GitHub supaya agen coding bisa fetch dari sana. <b>MCP/Connect di atas tetap jalur utama.</b> Token hanya dipakai untuk push ini dan tidak disimpan di browser.</p>"
-    + "<div class='row'><div><label>Repo (owner/nama)</label><input type='text' id='ghRepo' value='"+esc(repo)+"' placeholder='agus/warung-kasir'></div>"
-    + "<div style='flex:0 0 120px'><label>Branch</label><input type='text' id='ghBranch' value='"+esc(branch)+"'></div></div>"
-    + "<label>Token akses GitHub (scope repo)</label><input type='password' id='ghToken' placeholder='github_pat_… / ghp_…' autocomplete='off'>"
-    + "<div class='bar'><button class='sm' data-act='ghPush'>⬆ push plan + bundel ke GitHub</button></div>"
-    + "<p class='hint' id='ghMsg'></p>";
+    + "<div class='row'><div><label for='ghRepo'>Repo (owner/nama)</label><input type='text' id='ghRepo' value='"+esc(repo)+"' placeholder='agus/warung-kasir'></div>"
+    + "<div style='flex:0 0 140px'><label for='ghBranch'>Branch</label><input type='text' id='ghBranch' value='"+esc(branch)+"'></div></div>"
+    + "<div class='field' style='margin-top:12px'><label for='ghToken'>Token akses GitHub (scope repo)</label><input type='password' id='ghToken' placeholder='github_pat_... / ghp_...' autocomplete='off'></div>"
+    + "<div class='bar'><button type='button' class='btn btn-secondary btn-sm' data-act='ghPush'>" + icUp + "<span>Push plan + bundel ke GitHub</span></button></div>"
+    + "<p class='hint' id='ghMsg'></p></div>";
 }
 
 export async function githubPushNow(){
