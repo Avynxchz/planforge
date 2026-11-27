@@ -1,13 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useTransientValue } from "@/lib/use-transient-flag";
 import {
   Activity,
   AlertTriangle,
   ArrowRight,
   Check,
-  CheckCircle2,
   Copy,
   Download,
   FileCode2,
@@ -34,6 +33,7 @@ import {
 import { exportPrdToMarkdown } from "@/lib/plan-engine/studio-helpers";
 import type { HealthReport, TasksDoc } from "@/lib/plan-engine/schema";
 import type { WorkerDiagnosticsReport } from "@/lib/plan-engine/worker-diagnostics";
+import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
 import type { ActivePlanRecord } from "../types";
 
 interface ConnectReceipt {
@@ -51,8 +51,41 @@ interface ConnectReceipt {
   cliOutput: string;
 }
 
-export function ConnectHubView({
+const AGENT_LOGO_MAP: Record<string, { light: string; dark: string; framed?: boolean }> = {
+  agy: { light: "/images/agents/agy.webp", dark: "/images/agents/agy.webp" },
+  cursor: { light: "/images/agents/cursor-light.webp", dark: "/images/agents/cursor-dark.webp" },
+  claude: { light: "/images/agents/claude.webp", dark: "/images/agents/claude.webp" },
+  vscode: { light: "/images/agents/vscode.webp", dark: "/images/agents/vscode.webp" },
+  windsurf: {
+    light: "/images/agents/windsurf-light.webp",
+    dark: "/images/agents/windsurf-dark.webp"
+  },
+  cline: { light: "/images/agents/cline-light.webp", dark: "/images/agents/cline-dark.webp" },
+  opencode: {
+    light: "/images/agents/opencode-light.webp",
+    dark: "/images/agents/opencode-dark.webp"
+  },
+  workbuddy: {
+    light: "/images/agents/workbuddy.webp",
+    dark: "/images/agents/workbuddy.webp",
+    framed: true
+  },
+  codex: {
+    light: "/images/agents/codex.webp",
+    dark: "/images/agents/codex.webp",
+    framed: true
+  },
+  generic: { light: "/images/agents/mcp-light.webp", dark: "/images/agents/mcp-dark.webp" }
+};
+
+function getAgentLogo(key: string, isDay: boolean) {
+  const entry = AGENT_LOGO_MAP[key] || AGENT_LOGO_MAP.generic;
+  return { src: isDay ? entry.light : entry.dark, framed: Boolean(entry.framed) };
+}
+
+export const ConnectHubView = memo(function ConnectHubView({
   plan,
+  surfaceTone = "night",
   onConnected,
   onJumpToHealth,
   onJumpToMonitor,
@@ -60,12 +93,20 @@ export function ConnectHubView({
   onToast
 }: {
   plan: ActivePlanRecord;
-  onConnected: (meta: ConnectMetaV2, updatedTasks?: TasksDoc | null, updatedHealth?: HealthReport | null) => void;
+  surfaceTone?: StudioSurfaceTone;
+  onConnected: (
+    meta: ConnectMetaV2,
+    updatedTasks?: TasksDoc | null,
+    updatedHealth?: HealthReport | null
+  ) => void;
   onJumpToHealth: () => void;
   onJumpToMonitor: () => void;
   onJumpToStudio: () => void;
   onToast: (msg: string) => void;
 }) {
+  const isDay = surfaceTone === "day";
+  const cardCls = isDay ? "pf-kiln-card-day" : "pf-kiln-card-night";
+
   const [agentKey, setAgentKey] = useState(plan.connectMeta?.agentKey || "agy");
   const [projectDir, setProjectDir] = useState(plan.connectMeta?.projectDir || "");
   const [includeStarter, setIncludeStarter] = useState(plan.starterId === "nextjs-fullstack");
@@ -118,13 +159,17 @@ export function ConnectHubView({
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "") || "planforge-app";
 
-  const githubCommands = [
-    `cd "${previewDir}"`,
-    "git init",
-    "git add .",
-    `git commit -m "chore: bootstrap PlanForge plan (${fingerprint})"`,
-    `gh repo create ${repoSlug} --private --source=. --remote=origin --push`
-  ].join("\n");
+  const githubCommands = useMemo(
+    () =>
+      [
+        `cd "${previewDir}"`,
+        "git init",
+        "git add .",
+        `git commit -m "chore: bootstrap PlanForge plan (${fingerprint})"`,
+        `gh repo create ${repoSlug} --private --source=. --remote=origin --push`
+      ].join("\n"),
+    [previewDir, fingerprint, repoSlug]
+  );
 
   async function copyText(key: string, text: string, label: string) {
     try {
@@ -219,7 +264,8 @@ export function ConnectHubView({
         setError(data.error || "Gagal memulihkan sesi autopilot.");
         return;
       }
-      const nextLabel = data.progress?.pendingGiliranId || data.progress?.nextTaskId || "berikutnya";
+      const nextLabel =
+        data.progress?.pendingGiliranId || data.progress?.nextTaskId || "berikutnya";
       setResumeBanner({
         prompt: data.resumePrompt,
         actions: Array.isArray(data.actionsApplied) ? data.actionsApplied : [],
@@ -240,7 +286,9 @@ export function ConnectHubView({
 
   async function handleConnectLocal() {
     if (!projectDir.trim()) {
-      setError("Klik 'Pilih Folder' atau masukkan alamat absolut folder proyek lokal terlebih dahulu.");
+      setError(
+        "Klik 'Pilih Folder' atau masukkan alamat absolut folder proyek lokal terlebih dahulu."
+      );
       return;
     }
     setError("");
@@ -332,16 +380,40 @@ export function ConnectHubView({
 
   if (!hasTasks) {
     return (
-      <div className="glass-panel rounded-2xl p-8 text-center">
-        <Plug className="mx-auto h-7 w-7 text-[var(--accent)]" />
-        <h2 className="mt-3 text-base font-semibold text-white">Rencana belum siap dihubungkan ke IDE</h2>
-        <p className="mx-auto mt-1.5 max-w-md text-xs text-[#a5a8b8]">
-          Bangun rencana proyek hingga tahap Tasks terlebih dahulu agar `.planforge/plan.json` dan connector MCP `worker.mjs` dapat dipasang ke folder lokal.
+      <div className={`${cardCls} rounded-[24px] p-10 text-center`}>
+        <div
+          className={`mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border ${
+            isDay
+              ? "border-blue-200 bg-blue-50 text-[#2563eb]"
+              : "border-white/12 bg-white/[0.05] text-white"
+          }`}
+        >
+          <Plug className="h-5 w-5" />
+        </div>
+        <h2
+          className={`font-display mt-4 text-base font-semibold ${
+            isDay ? "text-[#0f172a]" : "text-white"
+          }`}
+        >
+          Rencana belum siap dihubungkan ke IDE
+        </h2>
+        <p
+          className={`mx-auto mt-1.5 max-w-md text-xs leading-relaxed ${
+            isDay ? "text-[#475569]" : "text-slate-400"
+          }`}
+        >
+          Bangun rencana proyek hingga tahap Tasks terlebih dahulu agar{" "}
+          <code>.planforge/plan.json</code> dan connector MCP <code>worker.mjs</code> dapat
+          dipasang ke folder lokal.
         </p>
         <button
           type="button"
           onClick={onJumpToStudio}
-          className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-[#0e0f15] hover:bg-[#e3e6f2]"
+          className={`mt-5 inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition ${
+            isDay
+              ? "bg-[#0f172a] text-white shadow-[0_8px_20px_rgba(15,23,42,0.16)] hover:bg-[#1e293b]"
+              : "bg-white text-[#090b10] shadow-[0_6px_20px_rgba(255,255,255,0.15)] hover:bg-slate-100"
+          }`}
         >
           <span>Kembali ke Plan Studio</span>
           <ArrowRight className="h-3.5 w-3.5" />
@@ -351,137 +423,341 @@ export function ConnectHubView({
   }
 
   return (
-    <div className="space-y-5">
-      {/* Readiness Status Strip */}
+    <div className="space-y-4">
+      {/* Verification-Code Green Wave Readiness Hero Banner */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-3.5 text-xs ${
+        className={`relative overflow-hidden rounded-[22px] border px-5 py-4 ${
           blockersCount === 0
-            ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-200"
-            : "border-amber-400/30 bg-amber-500/10 text-amber-200"
+            ? isDay
+              ? "border-emerald-200 bg-white shadow-[0_6px_22px_rgba(16,185,129,0.08)]"
+              : "border-emerald-400/25 bg-[#0c1412] shadow-[inset_0_1px_0_rgba(52,211,153,0.14),0_14px_34px_rgba(0,0,0,0.45)]"
+            : isDay
+              ? "border-amber-300 bg-amber-50/85 text-amber-950"
+              : "border-amber-400/30 bg-[#17120a] text-amber-100"
         }`}
+        style={
+          blockersCount === 0
+            ? {
+                backgroundImage: isDay
+                  ? "radial-gradient(ellipse 46% 140% at 4% 50%, rgba(16,185,129,0.14) 0%, rgba(16,185,129,0.03) 56%, transparent 80%)"
+                  : "radial-gradient(ellipse 46% 140% at 4% 50%, rgba(16,185,129,0.22) 0%, rgba(16,185,129,0.05) 54%, transparent 80%)",
+                contain: "layout style"
+              }
+            : { contain: "layout style" }
+        }
       >
-        <div className="flex items-center gap-3">
-          {blockersCount === 0 ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-          ) : (
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-          )}
-          <div>
-            <strong className="text-white">
-              {blockersCount === 0
-                ? "Rencana Terverifikasi · Siap 1-Klik Connect MCP"
-                : `Ada ${blockersCount} Blocker di Smart Health v2`}
-            </strong>
-            <span className="ml-2 font-mono text-[11px] opacity-80">
-              fingerprint: {fingerprint} · {plan.tasks?.tasks.length} task
-            </span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            {blockersCount === 0 ? (
+              /* Signature Green Checkmark Wave Emblem (Zero Heavy Blur) */
+              <div
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border ${
+                  isDay
+                    ? "border-emerald-300/70 bg-emerald-50"
+                    : "border-emerald-400/30 bg-emerald-500/12"
+                }`}
+              >
+                <div
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-white"
+                  style={{
+                    boxShadow: isDay
+                      ? "0 0 0 3px rgba(16,185,129,0.16)"
+                      : "0 0 18px rgba(16,185,129,0.45)"
+                  }}
+                >
+                  <Check className="h-4 w-4 stroke-[2.75]" />
+                </div>
+              </div>
+            ) : (
+              <div
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border ${
+                  isDay
+                    ? "border-amber-300 bg-amber-100 text-amber-700"
+                    : "border-amber-400/35 bg-amber-500/15 text-amber-300"
+                }`}
+              >
+                <AlertTriangle className="h-4 w-4" />
+              </div>
+            )}
+
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <strong
+                  className={`text-[13.5px] font-semibold ${
+                    blockersCount === 0
+                      ? isDay
+                        ? "text-[#0f172a]"
+                        : "text-white"
+                      : isDay
+                        ? "text-amber-950"
+                        : "text-amber-100"
+                  }`}
+                >
+                  {blockersCount === 0
+                    ? "Rencana Terverifikasi · Siap 1-Klik Connect MCP"
+                    : `Ada ${blockersCount} Blocker di Smart Health v2`}
+                </strong>
+                <span
+                  className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                    blockersCount === 0
+                      ? isDay
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        : "border-emerald-400/25 bg-emerald-500/14 text-emerald-300"
+                      : isDay
+                        ? "border-amber-300 bg-white text-amber-800"
+                        : "border-amber-400/30 bg-amber-500/15 text-amber-200"
+                  }`}
+                >
+                  {plan.tasks?.tasks.length} task
+                </span>
+              </div>
+              <p
+                className={`mt-0.5 font-mono text-[11px] ${
+                  blockersCount === 0
+                    ? isDay
+                      ? "text-[#475569]"
+                      : "text-emerald-200/80"
+                    : isDay
+                      ? "text-amber-900/80"
+                      : "text-amber-200/80"
+                }`}
+              >
+                fingerprint: {fingerprint} · server: {previewServerName}
+              </p>
+            </div>
           </div>
-        </div>
-        {blockersCount > 0 ? (
-          <button
-            type="button"
-            onClick={onJumpToHealth}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-semibold text-[#0e0f15] hover:bg-[#e3e6f2]"
-          >
-            <Wrench className="h-3.5 w-3.5" />
-            <span>Bereskan di Health</span>
-          </button>
-        ) : (
-          plan.connectMeta && (
+
+          {blockersCount > 0 ? (
             <button
               type="button"
-              onClick={onJumpToMonitor}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
+              onClick={onJumpToHealth}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition ${
+                isDay
+                  ? "bg-[#0f172a] text-white hover:bg-[#1e293b]"
+                  : "bg-white text-[#090b10] hover:bg-slate-100"
+              }`}
             >
-              <span>Buka Live Monitor</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              <Wrench className="h-3.5 w-3.5" />
+              <span>Bereskan di Health</span>
             </button>
-          )
-        )}
+          ) : (
+            plan.connectMeta && (
+              <button
+                type="button"
+                onClick={onJumpToMonitor}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition ${
+                  isDay
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                    : "border-emerald-400/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                }`}
+              >
+                <span>Buka Live Monitor</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )
+          )}
+        </div>
       </div>
 
       {/* Primary Card: 1-Click Local Folder MCP Bridge */}
-      <section className="glass-panel rounded-2xl p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <section className={`${cardCls} rounded-[22px] p-5 sm:p-6`}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <span className="font-mono text-[10.5px] uppercase tracking-wider text-[var(--accent)]">
+            <span
+              className={`font-mono text-[10px] font-semibold uppercase tracking-[0.14em] ${
+                isDay ? "text-[#2563eb]" : "text-emerald-300"
+              }`}
+            >
               Jalur Utama · MCP Bridge
             </span>
-            <h2 className="mt-0.5 text-base font-semibold text-white">
-              1-Klik Connect ke Folder Proyek Lokal (`worker.mjs`)
+            <h2
+              className={`font-display mt-1 text-[17px] font-bold tracking-[-0.02em] ${
+                isDay ? "text-[#0f172a]" : "text-white"
+              }`}
+            >
+              1-Klik Connect ke Folder Proyek Lokal (<code>worker.mjs</code>)
             </h2>
-            <p className="mt-1 text-xs text-[#a5a8b8]">
-              Menulis paket <code className="rounded bg-white/10 px-1 py-0.5">.planforge/</code>, menyalin{" "}
-              <code className="rounded bg-white/10 px-1 py-0.5">worker.mjs</code>, dan memasang konfigurasi MCP + file aturan agen secara otomatis.
+            <p className={`mt-1 text-xs ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
+              Menulis paket{" "}
+              <code
+                className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+                  isDay ? "bg-[#f1f5f9] text-[#0f172a]" : "bg-white/10 text-slate-200"
+                }`}
+              >
+                .planforge/
+              </code>
+              , menyalin{" "}
+              <code
+                className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+                  isDay ? "bg-[#f1f5f9] text-[#0f172a]" : "bg-white/10 text-slate-200"
+                }`}
+              >
+                worker.mjs
+              </code>
+              , dan memasang konfigurasi MCP + file aturan agen secara otomatis.
             </p>
           </div>
-          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-[10.5px] text-[#a5a8b8]">
+
+          <span
+            className={`rounded-full border px-3 py-1 font-mono text-[10.5px] ${
+              isDay
+                ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#475569]"
+                : "border-white/10 bg-white/[0.04] text-slate-300"
+            }`}
+          >
             server: {previewServerName}
           </span>
         </div>
 
-        {/* Agent Selector Grid */}
+        {/* Step 1: Agent Selector Grid */}
         <div className="mt-5">
-          <label className="mb-2 block font-mono text-[10.5px] uppercase tracking-wider text-[#8d92a6]">
-            1. Pilih IDE / Agen Coding
-          </label>
+          <div className="mb-2.5 flex items-center gap-2">
+            <span
+              className={`inline-flex h-5 items-center rounded-md px-1.5 font-mono text-[10px] font-semibold ${
+                isDay ? "bg-[#0f172a] text-white" : "bg-white text-[#090b10]"
+              }`}
+            >
+              01
+            </span>
+            <label
+              className={`font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] ${
+                isDay ? "text-[#334155]" : "text-slate-300"
+              }`}
+            >
+              Pilih IDE / Agen Coding
+            </label>
+          </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
             {Object.values(CONNECT_AGENTS).map((ag) => {
               const active = agentKey === ag.key;
+              const logo = getAgentLogo(ag.key, isDay);
               return (
                 <button
                   key={ag.key}
                   type="button"
                   onClick={() => setAgentKey(ag.key)}
-                  className={`flex flex-col rounded-xl border px-3 py-2 text-left transition ${
+                  className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
                     active
-                      ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-white"
-                      : "border-white/10 bg-white/[0.025] text-[#a5a8b8] hover:border-white/20 hover:text-white"
+                      ? isDay
+                        ? "border-[#2563eb] bg-blue-50/75 text-[#0f172a] shadow-[0_2px_10px_rgba(37,99,235,0.10)]"
+                        : "border-emerald-400/45 bg-emerald-500/[0.10] text-white"
+                      : isDay
+                        ? "border-[#0f172a]/[0.09] bg-[#f8fafc]/70 text-[#334155] hover:border-[#0f172a]/20 hover:bg-white hover:text-[#0f172a]"
+                        : "border-white/10 bg-white/[0.025] text-slate-300 hover:border-white/20 hover:bg-white/[0.05] hover:text-white"
                   }`}
                 >
-                  <span className="text-xs font-medium">{ag.label}</span>
-                  <span className="mt-0.5 truncate font-mono text-[10px] text-[#6e7285]">
-                    {ag.rules}
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border ${
+                      logo.framed
+                        ? isDay
+                          ? "border-[#0f172a]/[0.08] bg-white p-0.5"
+                          : "border-white/12 bg-white/[0.06] p-0.5"
+                        : active
+                          ? isDay
+                            ? "border-blue-200 bg-white p-1.5"
+                            : "border-emerald-400/30 bg-white/[0.07] p-1.5"
+                          : isDay
+                            ? "border-[#0f172a]/[0.08] bg-white p-1.5"
+                            : "border-white/10 bg-white/[0.05] p-1.5"
+                    }`}
+                  >
+                    <img
+                      src={logo.src}
+                      alt={ag.label}
+                      width={24}
+                      height={24}
+                      decoding="async"
+                      className={`h-full w-full object-contain ${logo.framed ? "rounded-[5px]" : ""}`}
+                    />
                   </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="truncate text-xs font-semibold">{ag.label}</span>
+                      {active && (
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                            isDay ? "bg-[#2563eb]" : "bg-emerald-400"
+                          }`}
+                        />
+                      )}
+                    </div>
+                    <span
+                      className={`mt-0.5 block truncate font-mono text-[10px] ${
+                        active
+                          ? isDay
+                            ? "text-[#1d4ed8]"
+                            : "text-emerald-300/90"
+                          : isDay
+                            ? "text-[#64748b]"
+                            : "text-slate-500"
+                      }`}
+                    >
+                      {ag.rules}
+                    </span>
+                  </div>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Target Folder Picker + Input */}
+        {/* Step 2: Target Folder Picker + Input */}
         <div className="mt-5">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <label
-              htmlFor="connect-project-dir"
-              className="block font-mono text-[10.5px] uppercase tracking-wider text-[#8d92a6]"
-            >
-              2. Pilih Folder Proyek Lokal
-            </label>
-            <span className="text-[11px] text-[#6e7285]">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span
+                className={`inline-flex h-5 items-center rounded-md px-1.5 font-mono text-[10px] font-semibold ${
+                  isDay ? "bg-[#0f172a] text-white" : "bg-white text-[#090b10]"
+                }`}
+              >
+                02
+              </span>
+              <label
+                htmlFor="connect-project-dir"
+                className={`font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] ${
+                  isDay ? "text-[#334155]" : "text-slate-300"
+                }`}
+              >
+                Pilih Folder Proyek Lokal
+              </label>
+            </div>
+            <span className={`text-[11px] ${isDay ? "text-[#64748b]" : "text-slate-500"}`}>
               Klik tombol Pilih Folder agar tidak perlu mengetik path manual
             </span>
           </div>
+
           <div className="flex flex-col gap-2 sm:flex-row">
             <button
               type="button"
               disabled={pickingFolder}
               onClick={() => void handlePickFolder()}
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 text-xs font-medium text-white transition hover:brightness-125 disabled:opacity-50"
+              className={`inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border px-4 text-xs font-semibold transition disabled:opacity-50 ${
+                isDay
+                  ? "border-blue-200 bg-blue-50 text-[#1d4ed8] hover:bg-blue-100"
+                  : "border-white/14 bg-white/[0.06] text-white hover:bg-white/12"
+              }`}
             >
-              <FolderSearch className="h-4 w-4 text-[var(--accent)]" />
+              <FolderSearch className="h-4 w-4" />
               <span>{pickingFolder ? "Membuka Explorer..." : "Pilih Folder"}</span>
             </button>
 
             <div className="relative flex-1">
-              <FolderOpen className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6e7285]" />
+              <FolderOpen
+                className={`pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 ${
+                  isDay ? "text-[#64748b]" : "text-slate-500"
+                }`}
+              />
               <input
                 id="connect-project-dir"
                 type="text"
                 value={projectDir}
                 onChange={(e) => setProjectDir(e.target.value)}
                 placeholder="Klik 'Pilih Folder' atau tempel path: D:\PROJECTS\proyek-saya"
-                className="h-10 w-full rounded-xl border border-white/12 bg-black/35 pl-9 pr-3 font-mono text-xs text-white placeholder-[#6e7285] outline-none transition focus:border-[var(--accent-border)]"
+                className={`h-10 w-full rounded-xl border pl-9 pr-3 font-mono text-xs outline-none transition ${
+                  isDay
+                    ? "border-[#0f172a]/[0.11] bg-[#f8fafc] text-[#0f172a] placeholder-[#94a3b8] focus:border-[#2563eb] focus:bg-white"
+                    : "border-white/12 bg-[#080a0f] text-white placeholder-slate-500 focus:border-white/25"
+                }`}
               />
             </div>
 
@@ -489,35 +765,62 @@ export function ConnectHubView({
               type="button"
               disabled={connecting}
               onClick={() => void handleConnectLocal()}
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-white px-5 text-xs font-semibold text-[#0e0f15] transition hover:bg-[#e3e6f2] disabled:opacity-45"
+              className={`inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full px-5 text-xs font-semibold transition disabled:opacity-45 ${
+                isDay
+                  ? "bg-[#0f172a] text-white shadow-[0_8px_20px_rgba(15,23,42,0.18)] hover:bg-[#1e293b]"
+                  : "bg-white text-[#090b10] shadow-[0_6px_22px_rgba(255,255,255,0.16)] hover:bg-slate-100"
+              }`}
             >
               <Plug className="h-3.5 w-3.5" />
-              <span>{connecting ? "Menghubungkan & Audit..." : "1-Klik Connect & Pasang MCP"}</span>
+              <span>
+                {connecting ? "Menghubungkan & Audit..." : "1-Klik Connect & Pasang MCP"}
+              </span>
             </button>
           </div>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#a5a8b8]">
+            <label
+              className={`inline-flex cursor-pointer items-center gap-2 text-xs ${
+                isDay ? "text-[#475569]" : "text-slate-400"
+              }`}
+            >
               <input
                 type="checkbox"
                 checked={includeStarter}
                 onChange={(e) => setIncludeStarter(e.target.checked)}
-                className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+                style={{ colorScheme: isDay ? "light" : "dark" }}
+                className={`h-3.5 w-3.5 rounded ${
+                  isDay ? "accent-[#2563eb]" : "accent-emerald-400"
+                }`}
               />
               <span>
-                Salin file fondasi resmi <code className="rounded bg-white/10 px-1 py-0.5">starter/</code> Next.js Full-Stack jika belum ada (tidak menimpa file yang sudah ada).
+                Salin file fondasi resmi{" "}
+                <code
+                  className={`rounded px-1 py-0.5 font-mono text-[11px] ${
+                    isDay ? "bg-[#f1f5f9] text-[#0f172a]" : "bg-white/10 text-slate-200"
+                  }`}
+                >
+                  starter/
+                </code>{" "}
+                Next.js Full-Stack jika belum ada (tidak menimpa file yang sudah ada).
               </span>
             </label>
 
             {projectDir.trim() && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={checkingDoctor || refreshingConn}
                   onClick={() => void handleRunDoctor(false)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 text-[11px] text-[#cfd4e6] transition hover:bg-white/10 hover:text-white disabled:opacity-45"
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition disabled:opacity-45 ${
+                    isDay
+                      ? "border-[#0f172a]/[0.10] bg-[#f8fafc] text-[#334155] hover:bg-white hover:text-[#0f172a]"
+                      : "border-white/12 bg-white/[0.04] text-slate-300 hover:bg-white/10 hover:text-white"
+                  }`}
                 >
-                  <Activity className="h-3 w-3 text-[var(--teal)]" />
+                  <Activity
+                    className={`h-3 w-3 ${isDay ? "text-[#2563eb]" : "text-emerald-400"}`}
+                  />
                   <span>{checkingDoctor ? "Mengecek..." : "Cek Status Koneksi"}</span>
                 </button>
                 <button
@@ -525,9 +828,17 @@ export function ConnectHubView({
                   disabled={checkingDoctor || refreshingConn || resumingConn}
                   onClick={() => void handleRunDoctor(true)}
                   title="Segarkan proses connector lama untuk proyek ini secara otomatis tanpa buka terminal"
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 text-[11px] text-[#cfd4e6] transition hover:bg-white/10 hover:text-white disabled:opacity-45"
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition disabled:opacity-45 ${
+                    isDay
+                      ? "border-[#0f172a]/[0.10] bg-[#f8fafc] text-[#334155] hover:bg-white hover:text-[#0f172a]"
+                      : "border-white/12 bg-white/[0.04] text-slate-300 hover:bg-white/10 hover:text-white"
+                  }`}
                 >
-                  <RefreshCw className={`h-3 w-3 text-[var(--accent)] ${refreshingConn ? "animate-spin" : ""}`} />
+                  <RefreshCw
+                    className={`h-3 w-3 ${isDay ? "text-[#2563eb]" : "text-sky-300"} ${
+                      refreshingConn ? "animate-spin" : ""
+                    }`}
+                  />
                   <span>{refreshingConn ? "Menyegarkan..." : "Refresh Koneksi"}</span>
                 </button>
                 <button
@@ -535,9 +846,17 @@ export function ConnectHubView({
                   disabled={checkingDoctor || refreshingConn || resumingConn}
                   onClick={() => void handleOneClickResumeFromConnect()}
                   title="Optimalkan gates.json anti-timeout (tanpa hapus progres), segarkan worker, dan salin prompt lanjut dari task terakhir"
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-500/12 px-2.5 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/20 disabled:opacity-45"
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition disabled:opacity-45 ${
+                    isDay
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                      : "border-emerald-400/30 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20"
+                  }`}
                 >
-                  <Wrench className={`h-3 w-3 text-emerald-300 ${resumingConn ? "animate-spin" : ""}`} />
+                  <Wrench
+                    className={`h-3 w-3 ${isDay ? "text-emerald-600" : "text-emerald-300"} ${
+                      resumingConn ? "animate-spin" : ""
+                    }`}
+                  />
                   <span>{resumingConn ? "Memulihkan..." : "Pulihkan & Lanjut"}</span>
                 </button>
               </div>
@@ -545,9 +864,15 @@ export function ConnectHubView({
           </div>
 
           {resumeBanner && (
-            <div className="mt-3 space-y-2 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3.5 text-xs">
+            <div
+              className={`mt-3 space-y-2 rounded-2xl border p-3.5 text-xs ${
+                isDay
+                  ? "border-emerald-200 bg-emerald-50/75 text-emerald-950"
+                  : "border-emerald-400/30 bg-emerald-500/10 text-emerald-100"
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <strong className="text-emerald-200">
+                <strong className={isDay ? "text-emerald-900" : "text-emerald-200"}>
                   Siap Lanjut dari {resumeBanner.nextLabel} (Prompt Tersalin!)
                 </strong>
                 <button
@@ -556,52 +881,102 @@ export function ConnectHubView({
                     await navigator.clipboard.writeText(resumeBanner.prompt);
                     onToast("Prompt Lanjut tersalin!");
                   }}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-400/30 bg-black/30 px-2.5 font-mono text-[10.5px] text-emerald-200 hover:bg-black/50"
+                  className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 font-mono text-[10.5px] transition ${
+                    isDay
+                      ? "border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50"
+                      : "border-emerald-400/30 bg-black/30 text-emerald-200 hover:bg-black/50"
+                  }`}
                 >
                   <Copy className="h-3 w-3" />
                   <span>Salin Prompt Lanjut</span>
                 </button>
               </div>
               {resumeBanner.actions.length > 0 && (
-                <p className="text-[11px] text-emerald-100/90">
+                <p
+                  className={`text-[11px] ${
+                    isDay ? "text-emerald-800" : "text-emerald-100/90"
+                  }`}
+                >
                   Optimasi diterapkan: {resumeBanner.actions.join(" · ")}
                 </p>
               )}
-              <p className="text-[11px] text-[#cfd4e6]">
-                Di IDE: klik Refresh/Reconnect MCP (atau Ctrl+Shift+P → Reload Window) lalu tekan Ctrl+V di chat agen.
+              <p className={`text-[11px] ${isDay ? "text-[#334155]" : "text-slate-300"}`}>
+                Di IDE: klik Refresh/Reconnect MCP (atau Ctrl+Shift+P → Reload Window) lalu tekan
+                Ctrl+V di chat agen.
               </p>
             </div>
           )}
 
           {error && (
-            <p className="mt-3 rounded-xl border border-rose-400/30 bg-rose-500/12 px-3.5 py-2.5 text-xs text-rose-200">
+            <p
+              className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+                isDay
+                  ? "border-rose-200 bg-rose-50 text-rose-700"
+                  : "border-rose-400/30 bg-rose-500/12 text-rose-200"
+              }`}
+            >
               {error}
             </p>
           )}
 
-          {/* Live Pre-Flight Connection & Audit Verification Banner */}
+          {/* Live Pre-Flight Connection & Audit Verification Wave Banner */}
           {diagnostics && (
             <div
-              className={`mt-4 rounded-2xl border p-4 ${
+              className={`mt-4 overflow-hidden rounded-2xl border p-4 sm:p-5 ${
                 diagnostics.audit.ok
-                  ? "border-emerald-400/30 bg-emerald-500/10"
-                  : "border-rose-400/35 bg-rose-500/10"
+                  ? isDay
+                    ? "border-emerald-200 bg-emerald-50/55"
+                    : "border-emerald-400/30 bg-[#0b1512]"
+                  : isDay
+                    ? "border-rose-200 bg-rose-50/75"
+                    : "border-rose-400/35 bg-rose-500/10"
               }`}
+              style={
+                diagnostics.audit.ok
+                  ? {
+                      backgroundImage: isDay
+                        ? "radial-gradient(ellipse 52% 110% at 8% 12%, rgba(16,185,129,0.16) 0%, transparent 72%)"
+                        : "radial-gradient(ellipse 52% 110% at 8% 12%, rgba(16,185,129,0.22) 0%, transparent 72%)"
+                    }
+                  : undefined
+              }
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-start gap-2.5">
+                <div className="flex items-start gap-3">
                   {diagnostics.audit.ok ? (
-                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                    <div
+                      className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border ${
+                        isDay
+                          ? "border-emerald-300 bg-white"
+                          : "border-emerald-400/35 bg-emerald-500/15"
+                      }`}
+                    >
+                      <div className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-white">
+                        <Check className="h-3.5 w-3.5 stroke-[2.75]" />
+                      </div>
+                    </div>
                   ) : (
-                    <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+                    <AlertTriangle
+                      className={`mt-0.5 h-5 w-5 shrink-0 ${
+                        isDay ? "text-rose-600" : "text-rose-400"
+                      }`}
+                    />
                   )}
                   <div>
-                    <h3 className="text-sm font-semibold text-white">
+                    <h3
+                      className={`text-sm font-semibold ${
+                        isDay ? "text-[#0f172a]" : "text-white"
+                      }`}
+                    >
                       {diagnostics.audit.ok
                         ? "BERHASIL TERHUBUNG & LOLOS AUDIT (0 ERROR)"
                         : `PERLU PERHATIAN · AUDIT MENEMUKAN ${diagnostics.audit.errors} ERROR`}
                     </h3>
-                    <p className="mt-0.5 text-xs text-[#cfd4e6]">
+                    <p
+                      className={`mt-0.5 text-xs ${
+                        isDay ? "text-[#334155]" : "text-slate-300"
+                      }`}
+                    >
                       {diagnostics.audit.ok
                         ? "Seluruh kontrak worker.mjs (T-001 scaffold & behavior UI) sudah terverifikasi hijau. Kamu tinggal tempel Prompt Kickoff di chat IDE untuk langsung mulai!"
                         : "Ada beberapa hal yang menahan eksekusi. Klik '1-Klik Connect & Pasang MCP' lagi untuk auto-patch, atau cek detail di bawah."}
@@ -614,36 +989,82 @@ export function ConnectHubView({
                     type="button"
                     disabled={refreshingConn}
                     onClick={() => void handleRunDoctor(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-semibold text-[#0e0f15] hover:bg-amber-300"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-[#0e0f15] hover:bg-amber-300"
                   >
-                    <RefreshCw className={`h-3.5 w-3.5 ${refreshingConn ? "animate-spin" : ""}`} />
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${refreshingConn ? "animate-spin" : ""}`}
+                    />
                     <span>1-Klik Refresh Connector</span>
                   </button>
                 )}
               </div>
 
-              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-                  <span className="font-mono text-[10px] uppercase text-[#8d92a6]">1. Audit Rencana</span>
-                  <p className={`mt-1 text-xs font-semibold ${diagnostics.audit.ok ? "text-emerald-300" : "text-rose-300"}`}>
+              <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div
+                  className={`rounded-xl border p-3 ${
+                    isDay
+                      ? "border-[#0f172a]/[0.08] bg-white"
+                      : "border-white/10 bg-black/35"
+                  }`}
+                >
+                  <span
+                    className={`font-mono text-[10px] uppercase ${
+                      isDay ? "text-[#64748b]" : "text-slate-400"
+                    }`}
+                  >
+                    1. Audit Rencana
+                  </span>
+                  <p
+                    className={`mt-1 text-xs font-semibold ${
+                      diagnostics.audit.ok
+                        ? isDay
+                          ? "text-emerald-700"
+                          : "text-emerald-300"
+                        : isDay
+                          ? "text-rose-700"
+                          : "text-rose-300"
+                    }`}
+                  >
                     {diagnostics.audit.ok
                       ? `Lolos · ${diagnostics.audit.tasks || plan.tasks?.tasks.length || 0} task · 0 error`
                       : `${diagnostics.audit.errors} error · ${diagnostics.audit.warnings} warning`}
                   </p>
-                  <p className="mt-0.5 font-mono text-[10.5px] text-[#8d92a6]">
+                  <p
+                    className={`mt-0.5 font-mono text-[10.5px] ${
+                      isDay ? "text-[#64748b]" : "text-slate-400"
+                    }`}
+                  >
                     {diagnostics.doctor.behaviorTasks} task punya behavior UI
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-                  <span className="font-mono text-[10px] uppercase text-[#8d92a6]">2. Status Connector IDE</span>
+                <div
+                  className={`rounded-xl border p-3 ${
+                    isDay
+                      ? "border-[#0f172a]/[0.08] bg-white"
+                      : "border-white/10 bg-black/35"
+                  }`}
+                >
+                  <span
+                    className={`font-mono text-[10px] uppercase ${
+                      isDay ? "text-[#64748b]" : "text-slate-400"
+                    }`}
+                  >
+                    2. Status Connector IDE
+                  </span>
                   <p
                     className={`mt-1 text-xs font-semibold ${
                       diagnostics.doctor.state === "connected_fresh"
-                        ? "text-emerald-300"
+                        ? isDay
+                          ? "text-emerald-700"
+                          : "text-emerald-300"
                         : diagnostics.doctor.state === "stale"
-                          ? "text-amber-300"
-                          : "text-[var(--teal)]"
+                          ? isDay
+                            ? "text-amber-700"
+                            : "text-amber-300"
+                          : isDay
+                            ? "text-[#1d4ed8]"
+                            : "text-sky-300"
                     }`}
                   >
                     {diagnostics.doctor.state === "connected_fresh"
@@ -652,30 +1073,75 @@ export function ConnectHubView({
                         ? `Connector Lama (PID ${diagnostics.doctor.pid})`
                         : "Siap Menyala Saat Prompt Dikirim"}
                   </p>
-                  <p className="mt-0.5 text-[10.5px] leading-snug text-[#8d92a6]">
+                  <p
+                    className={`mt-0.5 text-[10.5px] leading-snug ${
+                      isDay ? "text-[#64748b]" : "text-slate-400"
+                    }`}
+                  >
                     {diagnostics.doctor.summary}
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-                  <span className="font-mono text-[10px] uppercase text-[#8d92a6]">3. Browser Verifikasi UI</span>
-                  <p className={`mt-1 text-xs font-semibold ${diagnostics.doctor.browserDetected ? "text-emerald-300" : "text-amber-300"}`}>
-                    {diagnostics.doctor.browserDetected ? "Browser Siap (Edge/Chrome)" : "Browser belum terdeteksi"}
+                <div
+                  className={`rounded-xl border p-3 ${
+                    isDay
+                      ? "border-[#0f172a]/[0.08] bg-white"
+                      : "border-white/10 bg-black/35"
+                  }`}
+                >
+                  <span
+                    className={`font-mono text-[10px] uppercase ${
+                      isDay ? "text-[#64748b]" : "text-slate-400"
+                    }`}
+                  >
+                    3. Browser Verifikasi UI
+                  </span>
+                  <p
+                    className={`mt-1 text-xs font-semibold ${
+                      diagnostics.doctor.browserDetected
+                        ? isDay
+                          ? "text-emerald-700"
+                          : "text-emerald-300"
+                        : isDay
+                          ? "text-amber-700"
+                          : "text-amber-300"
+                    }`}
+                  >
+                    {diagnostics.doctor.browserDetected
+                      ? "Browser Siap (Edge/Chrome)"
+                      : "Browser belum terdeteksi"}
                   </p>
-                  <p className="mt-0.5 truncate font-mono text-[10.5px] text-[#8d92a6]">
+                  <p
+                    className={`mt-0.5 truncate font-mono text-[10.5px] ${
+                      isDay ? "text-[#64748b]" : "text-slate-400"
+                    }`}
+                  >
                     {diagnostics.doctor.browserPath || "Otomatis dipakai worker untuk cek UI"}
                   </p>
                 </div>
               </div>
 
               {diagnostics.refreshed && (
-                <p className="mt-2.5 rounded-lg border border-teal-400/25 bg-teal-500/10 px-3 py-1.5 text-[11px] text-teal-200">
-                  Connector versi lama otomatis disegarkan. Jika IDE tidak menyalakan ulang otomatis, cukup klik Reload MCP di IDE atau langsung kirim Prompt Kickoff.
+                <p
+                  className={`mt-2.5 rounded-lg border px-3 py-1.5 text-[11px] ${
+                    isDay
+                      ? "border-teal-200 bg-teal-50 text-teal-800"
+                      : "border-teal-400/25 bg-teal-500/10 text-teal-200"
+                  }`}
+                >
+                  Connector versi lama otomatis disegarkan. Jika IDE tidak menyalakan ulang
+                  otomatis, cukup klik Reload MCP di IDE atau langsung kirim Prompt Kickoff.
                 </p>
               )}
 
               {diagnostics.audit.errorLines.length > 0 && (
-                <pre className="mt-2.5 max-h-36 overflow-auto whitespace-pre-wrap rounded-xl border border-rose-400/25 bg-black/45 p-3 font-mono text-[11px] text-rose-200">
+                <pre
+                  className={`mt-2.5 max-h-36 overflow-auto whitespace-pre-wrap rounded-xl border p-3 font-mono text-[11px] ${
+                    isDay
+                      ? "border-rose-200 bg-white text-rose-800"
+                      : "border-rose-400/25 bg-black/45 text-rose-200"
+                  }`}
+                >
                   {diagnostics.audit.errorLines.join("\n")}
                 </pre>
               )}
@@ -685,72 +1151,160 @@ export function ConnectHubView({
 
         {/* Receipt & Kickoff Prompt */}
         <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="rounded-xl border border-white/10 bg-black/35 p-4">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="font-mono text-[10.5px] uppercase text-[var(--accent)]">
-                Blok MCP ({activeAgent.label})
-              </span>
+          <div
+            className={`rounded-2xl border p-4 ${
+              isDay
+                ? "border-[#0f172a]/[0.09] bg-[#f8fafc]/80"
+                : "border-white/10 bg-[#080a0f]"
+            }`}
+          >
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <img
+                  src={getAgentLogo(activeAgent.key, isDay).src}
+                  alt={activeAgent.label}
+                  width={16}
+                  height={16}
+                  decoding="async"
+                  className="h-4 w-4 shrink-0 rounded-[3px] object-contain"
+                />
+                <span
+                  className={`font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] ${
+                    isDay ? "text-[#1d4ed8]" : "text-sky-300"
+                  }`}
+                >
+                  Blok MCP ({activeAgent.label})
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() =>
-                  void copyText("mcp", receipt?.mcpSnippet || previewSnippet, "Blok konfigurasi MCP")
+                  void copyText(
+                    "mcp",
+                    receipt?.mcpSnippet || previewSnippet,
+                    "Blok konfigurasi MCP"
+                  )
                 }
-                className="inline-flex items-center gap-1 text-[11px] text-[#cfd4e6] hover:text-white"
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                  isDay
+                    ? "border-[#0f172a]/[0.09] bg-white text-[#334155] hover:text-[#0f172a]"
+                    : "border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/10 hover:text-white"
+                }`}
               >
-                {copiedField === "mcp" ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                {copiedField === "mcp" ? (
+                  <Check className="h-3 w-3 text-emerald-500" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
                 <span>{copiedField === "mcp" ? "Tersalin" : "Salin JSON"}</span>
               </button>
             </div>
-            <pre className="max-h-48 overflow-auto rounded-lg border border-white/8 bg-[#0a0c14] p-3 font-mono text-[11px] text-[#cfd4e6]">
+            <pre
+              className={`max-h-48 overflow-auto rounded-xl border p-3 font-mono text-[11px] leading-relaxed ${
+                isDay
+                  ? "border-[#0f172a]/[0.08] bg-white text-[#0f172a]"
+                  : "border-white/[0.08] bg-[#05060a] text-slate-200"
+              }`}
+            >
               {receipt?.mcpSnippet || previewSnippet}
             </pre>
-            <p className="mt-2 text-[11px] leading-relaxed text-[#8d92a6]">
+            <p
+              className={`mt-2.5 text-[11px] leading-relaxed ${
+                isDay ? "text-[#64748b]" : "text-slate-400"
+              }`}
+            >
               {receipt?.hint || activeAgent.hint.replace("<nama-server>", previewServerName)}
             </p>
           </div>
 
-          <div className="flex flex-col justify-between rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] p-4">
+          <div
+            className={`flex flex-col justify-between rounded-2xl border p-4 ${
+              isDay
+                ? "border-blue-200/80 bg-blue-50/45"
+                : "border-white/12 bg-white/[0.03]"
+            }`}
+          >
             <div>
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="font-mono text-[10.5px] uppercase text-[var(--accent)]">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <span
+                  className={`font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] ${
+                    isDay ? "text-[#1d4ed8]" : "text-emerald-300"
+                  }`}
+                >
                   Prompt Kickoff untuk Agen Coding
                 </span>
                 <button
                   type="button"
                   onClick={() =>
-                    void copyText("kickoff", receipt?.kickoffPrompt || previewKickoff, "Prompt Kickoff")
+                    void copyText(
+                      "kickoff",
+                      receipt?.kickoffPrompt || previewKickoff,
+                      "Prompt Kickoff"
+                    )
                   }
-                  className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0e0f15] hover:bg-[#e3e6f2]"
+                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                    isDay
+                      ? "bg-[#0f172a] text-white hover:bg-[#1e293b]"
+                      : "bg-white text-[#090b10] hover:bg-slate-100"
+                  }`}
                 >
                   {copiedField === "kickoff" ? (
-                    <Check className="h-3 w-3 text-emerald-700" />
+                    <Check className="h-3 w-3 text-emerald-500" />
                   ) : (
                     <Copy className="h-3 w-3" />
                   )}
                   <span>{copiedField === "kickoff" ? "Tersalin!" : "Salin Kickoff"}</span>
                 </button>
               </div>
-              <p className="rounded-lg border border-white/10 bg-[#0b0d16]/85 p-3 font-mono text-[11px] leading-relaxed text-white">
+              <p
+                className={`rounded-xl border p-3.5 font-mono text-[11px] leading-relaxed ${
+                  isDay
+                    ? "border-blue-200/70 bg-white text-[#0f172a]"
+                    : "border-white/10 bg-[#080a0f] text-slate-100"
+                }`}
+              >
                 {receipt?.kickoffPrompt || previewKickoff}
               </p>
             </div>
 
             {receipt && (
-              <div className="mt-3 space-y-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 p-3 text-[11px] text-emerald-200">
+              <div
+                className={`mt-3 space-y-2 rounded-xl border p-3 text-[11px] ${
+                  isDay
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                    : "border-emerald-400/25 bg-emerald-500/10 text-emerald-200"
+                }`}
+              >
                 <div>
-                  <strong className="block text-white">
+                  <strong className={`block ${isDay ? "text-[#0f172a]" : "text-white"}`}>
                     Berhasil terpasang ({receipt.filesWritten.length} file)
                   </strong>
-                  <span className="block truncate font-mono text-[10.5px] text-emerald-200/85">
+                  <span
+                    className={`block truncate font-mono text-[10.5px] ${
+                      isDay ? "text-emerald-800" : "text-emerald-200/85"
+                    }`}
+                  >
                     {receipt.filesWritten.join(", ")}
                   </span>
                 </div>
                 {Array.isArray(receipt.autoFixes) && receipt.autoFixes.length > 0 && (
-                  <div className="border-t border-emerald-400/20 pt-2">
-                    <strong className="block text-[10.5px] uppercase tracking-wider text-emerald-300">
+                  <div
+                    className={`border-t pt-2 ${
+                      isDay ? "border-emerald-200" : "border-emerald-400/20"
+                    }`}
+                  >
+                    <strong
+                      className={`block text-[10.5px] uppercase tracking-wider ${
+                        isDay ? "text-emerald-700" : "text-emerald-300"
+                      }`}
+                    >
                       Auto-Patch Kontrak worker.mjs (Siap audit_plan 0 error)
                     </strong>
-                    <ul className="mt-1 space-y-0.5 text-[10.5px] text-emerald-100/90">
+                    <ul
+                      className={`mt-1 space-y-0.5 text-[10.5px] ${
+                        isDay ? "text-emerald-900" : "text-emerald-100/90"
+                      }`}
+                    >
                       {receipt.autoFixes.map((fix) => (
                         <li key={fix}>• {fix}</li>
                       ))}
@@ -763,83 +1317,150 @@ export function ConnectHubView({
         </div>
       </section>
 
-      {/* Autopilot Execution Assurance Card */}
-      <section className="glass-panel rounded-2xl p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Autopilot Execution Assurance Bento Card */}
+      <section className={`${cardCls} rounded-[22px] p-5 sm:p-6`}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <span className="font-mono text-[10.5px] uppercase tracking-wider text-[var(--teal)]">
+            <span
+              className={`font-mono text-[10px] font-semibold uppercase tracking-[0.14em] ${
+                isDay ? "text-emerald-700" : "text-emerald-300"
+              }`}
+            >
               Mode Autopilot Berkualitas
             </span>
-            <h3 className="mt-0.5 text-base font-semibold text-white">
+            <h3
+              className={`font-display mt-1 text-base font-bold tracking-[-0.015em] ${
+                isDay ? "text-[#0f172a]" : "text-white"
+              }`}
+            >
               Bisa Langsung Ditinggal dari Task 1 sampai Selesai — Tetap Presisi
             </h3>
-            <p className="mt-1 text-xs text-[#a5a8b8]">
-              Begitu Prompt Kickoff dikirim ke IDE, PlanForge menjalankan proyek secara otomatis tanpa perlu kamu
-              suruh satu-satu, namun tetap menjaga kualitas tinggi lewat eksekusi bertahap.
+            <p className={`mt-1 text-xs ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
+              Begitu Prompt Kickoff dikirim ke IDE, PlanForge menjalankan proyek secara otomatis
+              tanpa perlu kamu suruh satu-satu, namun tetap menjaga kualitas tinggi lewat eksekusi
+              bertahap.
             </p>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-400/30 bg-teal-500/10 px-3 py-1 font-mono text-[10.5px] text-teal-200">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[10.5px] font-medium ${
+              isDay
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-emerald-400/30 bg-emerald-500/12 text-emerald-200"
+            }`}
+          >
             <Zap className="h-3 w-3" />
             <span>1 Trigger -&gt; {plan.tasks?.tasks.length || 0} Task Otomatis</span>
           </span>
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-white">
-              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>1. Satu Task Per Giliran</span>
+          {[
+            {
+              icon: <Sparkles className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-sky-300"}`} />,
+              title: "1. Satu Task Per Giliran",
+              body: (
+                <>
+                  AI tidak diberi semua task sekaligus (yang bikin ngawur).{" "}
+                  <code className={isDay ? "font-mono text-[#0f172a]" : "font-mono text-white"}>
+                    worker.mjs
+                  </code>{" "}
+                  memberi <strong className={isDay ? "text-[#0f172a]" : "text-white"}>1 task fokus</strong>{" "}
+                  lewat{" "}
+                  <code className={isDay ? "font-mono text-[#0f172a]" : "font-mono text-white"}>
+                    next_task
+                  </code>{" "}
+                  agar konteks tetap tajam.
+                </>
+              )
+            },
+            {
+              icon: (
+                <ShieldCheck
+                  className={`h-3.5 w-3.5 ${isDay ? "text-emerald-600" : "text-emerald-400"}`}
+                />
+              ),
+              title: "2. Bukti Nyata + Cek Browser",
+              body: (
+                <>
+                  Sebelum task dicap selesai, worker sendiri menjalankan build/test dan membuka
+                  Edge/Chrome asli untuk memverifikasi tampilan UI (
+                  <code className={isDay ? "font-mono text-[#0f172a]" : "font-mono text-white"}>
+                    behavior
+                  </code>
+                  ).
+                </>
+              )
+            },
+            {
+              icon: <Zap className={`h-3.5 w-3.5 ${isDay ? "text-teal-600" : "text-teal-300"}`} />,
+              title: "3. Lanjut Otomatis & Auto-Commit",
+              body: (
+                <>
+                  Begitu 1 task hijau, worker otomatis membuat commit Git sebagai titik aman lalu
+                  agen langsung menarik task berikutnya sampai seluruh daftar tuntas.
+                </>
+              )
+            },
+            {
+              icon: (
+                <Activity
+                  className={`h-3.5 w-3.5 ${isDay ? "text-amber-600" : "text-amber-300"}`}
+                />
+              ),
+              title: "4. Audit Berkala & Berhenti Aman",
+              body: (
+                <>
+                  Tiap milestone / {plan.gates?.fullEvery || 2} task, worker memicu review kualitas
+                  otomatis (audit bug, refactor, performa). Kalau ada kendala nyata, loop berhenti
+                  aman tanpa merusak kode.
+                </>
+              )
+            }
+          ].map((item) => (
+            <div
+              key={item.title}
+              className={`rounded-2xl border p-4 ${
+                isDay
+                  ? "border-[#0f172a]/[0.08] bg-[#f8fafc]/80"
+                  : "border-white/[0.08] bg-white/[0.025]"
+              }`}
+            >
+              <div
+                className={`flex items-center gap-2 text-xs font-semibold ${
+                  isDay ? "text-[#0f172a]" : "text-white"
+                }`}
+              >
+                {item.icon}
+                <span>{item.title}</span>
+              </div>
+              <p
+                className={`mt-2 text-[11.5px] leading-relaxed ${
+                  isDay ? "text-[#475569]" : "text-slate-400"
+                }`}
+              >
+                {item.body}
+              </p>
             </div>
-            <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#a5a8b8]">
-              AI tidak diberi semua task sekaligus (yang bikin ngawur). <code className="text-white">worker.mjs</code>{" "}
-              memberi <strong>1 task fokus</strong> lewat <code className="text-white">next_task</code> agar konteks
-              tetap tajam.
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-white">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-              <span>2. Bukti Nyata + Cek Browser</span>
-            </div>
-            <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#a5a8b8]">
-              Sebelum task dicap selesai, worker sendiri menjalankan build/test dan membuka Edge/Chrome asli untuk
-              memverifikasi tampilan UI (<code className="text-white">behavior</code>).
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-white">
-              <Zap className="h-3.5 w-3.5 text-[var(--teal)]" />
-              <span>3. Lanjut Otomatis &amp; Auto-Commit</span>
-            </div>
-            <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#a5a8b8]">
-              Begitu 1 task hijau, worker otomatis membuat commit Git sebagai titik aman lalu agen langsung menarik
-              task berikutnya sampai seluruh daftar tuntas.
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-white">
-              <Activity className="h-3.5 w-3.5 text-amber-300" />
-              <span>4. Audit Berkala &amp; Berhenti Aman</span>
-            </div>
-            <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#a5a8b8]">
-              Tiap milestone / {plan.gates?.fullEvery || 2} task, worker memicu review kualitas otomatis (audit bug,
-              refactor, performa). Kalau ada kendala nyata, loop berhenti aman tanpa merusak kode.
-            </p>
-          </div>
+          ))}
         </div>
       </section>
 
       {/* Secondary Card: Manual Exports & GitHub Handoff */}
-      <section className="glass-panel rounded-2xl p-6">
+      <section className={`${cardCls} rounded-[22px] p-5 sm:p-6`}>
         <div className="mb-4">
-          <span className="font-mono text-[10.5px] uppercase tracking-wider text-[#8d92a6]">
+          <span
+            className={`font-mono text-[10px] font-semibold uppercase tracking-[0.14em] ${
+              isDay ? "text-[#64748b]" : "text-slate-400"
+            }`}
+          >
             Ekspor Manual &amp; GitHub Handoff
           </span>
-          <h3 className="mt-0.5 text-sm font-semibold text-white">
-            Unduh Bundel `.planforge/` (.zip) atau Push ke GitHub
+          <h3
+            className={`font-display mt-1 text-[15px] font-bold tracking-[-0.015em] ${
+              isDay ? "text-[#0f172a]" : "text-white"
+            }`}
+          >
+            Unduh Bundel <code>.planforge/</code> (.zip) atau Push ke GitHub
           </h3>
         </div>
 
@@ -848,7 +1469,11 @@ export function ConnectHubView({
             type="button"
             disabled={exportingZip}
             onClick={() => void handleDownloadZip()}
-            className="inline-flex h-9 items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#0e0f15] transition hover:bg-[#e3e6f2] disabled:opacity-45"
+            className={`inline-flex h-9 items-center gap-2 rounded-full px-4 text-xs font-semibold transition disabled:opacity-45 ${
+              isDay
+                ? "bg-[#0f172a] text-white shadow-[0_6px_16px_rgba(15,23,42,0.16)] hover:bg-[#1e293b]"
+                : "bg-white text-[#090b10] shadow-[0_6px_18px_rgba(255,255,255,0.14)] hover:bg-slate-100"
+            }`}
           >
             <Download className="h-3.5 w-3.5" />
             <span>{exportingZip ? "Mengemas ZIP..." : "Unduh Bundel .planforge/ (.zip)"}</span>
@@ -857,10 +1482,20 @@ export function ConnectHubView({
           {plan.prd && (
             <button
               type="button"
-              onClick={() => void copyText("prd-md", exportPrdToMarkdown(plan.prd!), "PRD Markdown")}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] px-3.5 text-xs text-[#cfd4e6] transition hover:bg-white/12 hover:text-white"
+              onClick={() =>
+                void copyText("prd-md", exportPrdToMarkdown(plan.prd!), "PRD Markdown")
+              }
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition ${
+                isDay
+                  ? "border-[#0f172a]/[0.10] bg-white text-[#334155] hover:bg-[#f8fafc] hover:text-[#0f172a]"
+                  : "border-white/12 bg-white/[0.05] text-slate-300 hover:bg-white/12 hover:text-white"
+              }`}
             >
-              {copiedField === "prd-md" ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <FileCode2 className="h-3.5 w-3.5" />}
+              {copiedField === "prd-md" ? (
+                <Check className="h-3.5 w-3.5 text-emerald-500" />
+              ) : (
+                <FileCode2 className="h-3.5 w-3.5" />
+              )}
               <span>Salin PRD.md</span>
             </button>
           )}
@@ -878,33 +1513,63 @@ export function ConnectHubView({
                 "plan.json"
               )
             }
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] px-3.5 text-xs text-[#cfd4e6] transition hover:bg-white/12 hover:text-white"
+            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition ${
+              isDay
+                ? "border-[#0f172a]/[0.10] bg-white text-[#334155] hover:bg-[#f8fafc] hover:text-[#0f172a]"
+                : "border-white/12 bg-white/[0.05] text-slate-300 hover:bg-white/12 hover:text-white"
+            }`}
           >
-            {copiedField === "plan-json" ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedField === "plan-json" ? (
+              <Check className="h-3.5 w-3.5 text-emerald-500" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
             <span>Salin plan.json</span>
           </button>
         </div>
 
-        <div className="mt-4 rounded-xl border border-white/10 bg-black/35 p-4">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 font-mono text-[10.5px] uppercase text-[#a5a8b8]">
-              <FolderGit2 className="h-3.5 w-3.5 text-[var(--teal)]" />
+        <div
+          className={`mt-4 rounded-2xl border p-4 ${
+            isDay
+              ? "border-[#0f172a]/[0.09] bg-[#f8fafc]"
+              : "border-white/10 bg-[#080a0f]"
+          }`}
+        >
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div
+              className={`flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] ${
+                isDay ? "text-[#475569]" : "text-slate-300"
+              }`}
+            >
+              <FolderGit2 className={`h-3.5 w-3.5 ${isDay ? "text-emerald-600" : "text-emerald-400"}`} />
               <span>Perintah GitHub Handoff Cepat</span>
             </div>
             <button
               type="button"
               onClick={() => void copyText("gh", githubCommands, "Perintah GitHub Handoff")}
-              className="inline-flex items-center gap-1 text-[11px] text-[#cfd4e6] hover:text-white"
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                isDay
+                  ? "border-[#0f172a]/[0.09] bg-white text-[#334155] hover:text-[#0f172a]"
+                  : "border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/10 hover:text-white"
+              }`}
             >
-              {copiedField === "gh" ? <Check className="h-3 w-3 text-emerald-400" /> : <Terminal className="h-3 w-3" />}
+              {copiedField === "gh" ? (
+                <Check className="h-3 w-3 text-emerald-500" />
+              ) : (
+                <Terminal className="h-3 w-3" />
+              )}
               <span>{copiedField === "gh" ? "Tersalin" : "Salin Script"}</span>
             </button>
           </div>
-          <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed text-[#cfd4e6]">
+          <pre
+            className={`overflow-x-auto font-mono text-[11px] leading-relaxed ${
+              isDay ? "text-[#0f172a]" : "text-slate-300"
+            }`}
+          >
             {githubCommands}
           </pre>
         </div>
       </section>
     </div>
   );
-}
+});

@@ -1214,6 +1214,7 @@ export function WorkspaceShell() {
   // Progressive Dual-Theme Studio Activation: screens upgraded to true Day + Night surfaces
   const isDaySurfaceReady =
     nav === "home" ||
+    nav === "connect" ||
     nav === "monitor" ||
     (nav === "studio" &&
       !pendingDiscovery &&
@@ -1365,7 +1366,9 @@ export function WorkspaceShell() {
           ) : (
             <div
               className={`mx-auto w-full px-3.5 pb-16 pt-14 sm:px-5 ${
-                nav === "studio" || nav === "monitor" ? "max-w-[1380px]" : "max-w-5xl"
+                nav === "studio" || nav === "monitor" || nav === "connect"
+                  ? "max-w-[1380px]"
+                  : "max-w-5xl"
               }`}
             >
               <WorkspaceHeader
@@ -1704,6 +1707,7 @@ export function WorkspaceShell() {
               {nav === "connect" && (
                 <ConnectHubView
                   plan={plan}
+                  surfaceTone={surfaceTone}
                   onConnected={handleConnectedMeta}
                   onJumpToHealth={() => {
                     setNav("studio");
@@ -1774,6 +1778,7 @@ export function WorkspaceShell() {
 
       <AuthModal
         open={authOpen}
+        theme={theme}
         onClose={() => setAuthOpen(false)}
         onAuthenticated={(u) => {
           setUser(u);
