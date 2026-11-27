@@ -360,20 +360,40 @@ kbd,
   .pf-text-shimmer-day { animation: none; }
 }
 
-/* Obsidian Liquid Glass overrides for React Flow & Mermaid */
+/* Dual-Theme Knotwire / Cables overrides for React Flow & Mermaid */
 .react-flow {
   --xy-background-color-default: transparent;
-  --xy-controls-button-background-color-default: rgba(15, 16, 23, 0.86);
-  --xy-controls-button-background-color-hover-default: rgba(34, 38, 56, 0.96);
-  --xy-controls-button-color-default: #cfd4e6;
-  --xy-controls-button-border-color-default: rgba(255, 255, 255, 0.12);
+  --xy-controls-button-background-color-default: rgba(13, 17, 23, 0.94);
+  --xy-controls-button-background-color-hover-default: rgba(28, 34, 46, 0.98);
+  --xy-controls-button-color-default: #cbd5e1;
+  --xy-controls-button-border-color-default: rgba(255, 255, 255, 0.11);
 }
 
 .react-flow__controls {
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 12px;
   overflow: hidden;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.pf-flow-day .react-flow {
+  --xy-controls-button-background-color-default: #ffffff;
+  --xy-controls-button-background-color-hover-default: #f1f5f9;
+  --xy-controls-button-color-default: #334155;
+  --xy-controls-button-border-color-default: rgba(15, 23, 42, 0.09);
+}
+
+.pf-flow-day .react-flow__controls {
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow: 0 8px 22px rgba(15, 45, 110, 0.08);
+}
+
+.pf-cable-glow-night .react-flow__edge-path {
+  filter: drop-shadow(0 0 4px rgba(52, 211, 153, 0.45));
+}
+
+.pf-cable-glow-day .react-flow__edge-path {
+  filter: drop-shadow(0 0 3px rgba(37, 99, 235, 0.30));
 }
 
 .mermaid-svg-wrap svg {

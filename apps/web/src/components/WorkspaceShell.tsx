@@ -11,7 +11,7 @@ import {
 import { CURATED_MODELS, formatModelName, PROVIDERS, type ProviderId } from "@/lib/ai/providers";
 import { defaultGatesConfig, type ConnectMetaV2, type GatesConfigV2 } from "@/lib/plan-engine/connect-bundle";
 import { applyDiscoveryAnswersV2 } from "@/lib/plan-engine/normalize";
-import type { BriefDoc, HealthIssue, HealthReport, PlanStageKey, TaskItem, TasksDoc } from "@/lib/plan-engine/schema";
+import type { BriefDoc, HealthIssue, HealthReport, PlanStageKey, RoadmapDoc, TaskItem, TasksDoc } from "@/lib/plan-engine/schema";
 import type { StarterBlueprint } from "@/lib/plan-engine/starters";
 import { usePlanForgeTheme } from "@/lib/theme-context";
 import { AtmoCanvas } from "./AtmoCanvas";
@@ -911,6 +911,44 @@ export function WorkspaceShell() {
     }
   }
 
+  async function handleSaveMilestone(updatedMilestone: RoadmapDoc["milestones"][number]) {
+    if (!plan.roadmap) return;
+    const nextMilestones = plan.roadmap.milestones.map((m) =>
+      m.id === updatedMilestone.id ? updatedMilestone : m
+    );
+    const next: ActivePlanRecord = {
+      ...plan,
+      roadmap: { ...plan.roadmap, milestones: nextMilestones }
+    };
+    setPlan(next);
+    await savePlanToDb(next);
+    showToast(`Perubahan ${updatedMilestone.id} tersimpan ke database.`);
+
+    try {
+      const res = await fetch("/api/plan/health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          starterId: next.starterId,
+          docs: {
+            brief: next.brief,
+            prd: next.prd,
+            roadmap: next.roadmap,
+            tasks: next.tasks
+          }
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.ok && data.health) {
+        const synced: ActivePlanRecord = { ...next, health: data.health };
+        setPlan(synced);
+        void savePlanToDb(synced);
+      }
+    } catch {
+      // non-blocking health sync
+    }
+  }
+
   function handleJumpHealthIssue(issue: HealthIssue) {
     if (issue.stage === "tasks") {
       setFocusTaskId(issue.targetId || null);
@@ -1178,7 +1216,10 @@ export function WorkspaceShell() {
     nav === "home" ||
     (nav === "studio" &&
       !pendingDiscovery &&
-      (studioTab === "brief" || studioTab === "tasks" || studioTab === "health"));
+      (studioTab === "brief" ||
+        studioTab === "roadmap" ||
+        studioTab === "tasks" ||
+        studioTab === "health"));
   const surfaceTone: StudioSurfaceTone =
     theme === "night" ? "night" : isDaySurfaceReady ? "day" : "twilight";
 
@@ -1523,17 +1564,20 @@ export function WorkspaceShell() {
                             prd={plan.prd}
                             roadmap={plan.roadmap}
                             tasksDoc={plan.tasks}
+                            surfaceTone={surfaceTone}
                             initialFocusFeature={focusFeature}
                             onOpenTask={(taskId) => {
                               setFocusTaskId(taskId);
                               setStudioTab("tasks");
                             }}
+                            onSaveMilestone={(m) => void handleSaveMilestone(m)}
                           />
                         ) : (
-                          <div className="glass-panel rounded-2xl p-6">
+                          <div className={emptyWrapperCls}>
                             <EmptyStageView
                               label="Roadmap belum dibuat"
                               desc="Interactive Node Graph (React Flow) dari akar proyek ke Milestone (M-xxx) dan Fitur beserta Feature Spec Drawer akan tampil di sini."
+                              surfaceTone={surfaceTone}
                               onRun={() => {
                                 const st = getNextMissingStage(plan);
                                 void runPipelineFrom(st, plan, byok, st !== "clarify");
