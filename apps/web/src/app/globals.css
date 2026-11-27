@@ -1,25 +1,56 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
-  --bg-canvas: #090b1a;
-  --glass-bg: rgba(15, 16, 23, 0.62);
-  --glass-bg-card: rgba(15, 16, 23, 0.72);
-  --glass-bg-strong: rgba(16, 17, 25, 0.90);
-  --glass-bg-side: rgba(13, 14, 21, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.11);
-  --glass-border-strong: rgba(255, 255, 255, 0.20);
+  color-scheme: light dark;
+  --bg-canvas: #0b1428;
+  --glass-bg: rgba(15, 22, 40, 0.68);
+  --glass-bg-card: rgba(15, 22, 40, 0.78);
+  --glass-bg-strong: rgba(14, 21, 38, 0.92);
+  --glass-bg-side: rgba(13, 20, 36, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-border-strong: rgba(255, 255, 255, 0.22);
   --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   --ink: #f3f4f8;
-  --ink-2: #a5a8b8;
-  --ink-3: #6e7285;
-  --accent: #8f9bff;
-  --accent-soft: rgba(143, 155, 255, 0.16);
-  --accent-border: rgba(143, 155, 255, 0.38);
+  --ink-2: #a5b4cf;
+  --ink-3: #6e7f9e;
+  --accent: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.16);
+  --accent-border: rgba(96, 165, 250, 0.42);
+  --sky-primary: #2563eb;
+  --sky-accent: #3b82f6;
+  --sky-ink: #0f172a;
+  --sky-ink-muted: #475569;
   --teal: #5eead4;
   --ok: #34d399;
   --warn: #fbbf24;
   --err: #f87171;
+
+  /* Dual-Theme Semantic Design System Tokens (Daylight Default) */
+  --pf-surface: rgba(255, 255, 255, 0.86);
+  --pf-surface-elevated: #ffffff;
+  --pf-surface-muted: rgba(241, 245, 249, 0.85);
+  --pf-border: rgba(15, 23, 42, 0.09);
+  --pf-border-strong: rgba(15, 23, 42, 0.16);
+  --pf-text: #0f172a;
+  --pf-text-muted: #475569;
+  --pf-text-subtle: #64748b;
+  --pf-accent: #2563eb;
+  --pf-accent-fg: #ffffff;
+}
+
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --bg-canvas: #05060a;
+  --pf-surface: rgba(16, 18, 25, 0.78);
+  --pf-surface-elevated: rgba(20, 22, 30, 0.92);
+  --pf-surface-muted: rgba(255, 255, 255, 0.045);
+  --pf-border: rgba(255, 255, 255, 0.09);
+  --pf-border-strong: rgba(255, 255, 255, 0.18);
+  --pf-text: #f8fafc;
+  --pf-text-muted: #9ca3af;
+  --pf-text-subtle: #6b7280;
+  --pf-accent: #f8fafc;
+  --pf-accent-fg: #090a0f;
 }
 
 body[data-scene="sunset"] {
@@ -77,12 +108,101 @@ kbd,
 }
 
 .glass-strong {
-  background: rgba(14, 15, 23, 0.95);
+  background: rgba(14, 21, 38, 0.95);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: var(--glass-specular), 0 24px 68px rgba(0, 0, 0, 0.68);
   contain: layout style;
+}
+
+/* Daylight Sky & Floating Frosted Glass Surfaces */
+.pf-sidebar-day {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.74) 0%, rgba(244, 249, 255, 0.66) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  backdrop-filter: blur(26px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 24px 56px rgba(18, 56, 128, 0.16),
+    0 4px 16px rgba(18, 56, 128, 0.08);
+}
+
+.pf-sidebar-twilight {
+  background: linear-gradient(180deg, rgba(16, 28, 56, 0.84) 0%, rgba(11, 20, 42, 0.88) 100%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid rgba(147, 197, 253, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 24px 56px rgba(4, 10, 26, 0.52);
+}
+
+.pf-sidebar-night {
+  background: linear-gradient(180deg, rgba(14, 16, 23, 0.82) 0%, rgba(8, 10, 15, 0.90) 100%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  backdrop-filter: blur(28px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 26px 64px rgba(0, 0, 0, 0.68);
+}
+
+.pf-composer-white {
+  background: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 26px 64px rgba(15, 52, 118, 0.17),
+    0 6px 18px rgba(15, 52, 118, 0.08);
+}
+
+/* Aurora Dashboard Liquid-Glass Night Composer & Silver Beam */
+.pf-composer-aurora {
+  background: linear-gradient(180deg, rgba(22, 24, 31, 0.72) 0%, rgba(11, 13, 18, 0.86) 100%);
+  -webkit-backdrop-filter: blur(28px) saturate(155%);
+  backdrop-filter: blur(28px) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    0 28px 72px rgba(0, 0, 0, 0.72),
+    0 0 48px rgba(215, 226, 245, 0.06);
+}
+
+.pf-aurora-beam {
+  background:
+    radial-gradient(ellipse 32% 68% at 50% 16%, rgba(255, 255, 255, 0.34) 0%, rgba(214, 228, 250, 0.14) 38%, rgba(148, 163, 184, 0.04) 68%, transparent 100%),
+    radial-gradient(ellipse 46% 52% at 50% 0%, rgba(255, 255, 255, 0.22) 0%, rgba(203, 213, 225, 0.07) 48%, transparent 85%);
+  filter: blur(28px);
+}
+
+.pf-aurora-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.032) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 76% 64% at 50% 42%, #000 32%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 76% 64% at 50% 42%, #000 32%, transparent 100%);
+}
+
+@keyframes pfCloudFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-5px); }
+}
+
+.pf-cloud-float {
+  animation: pfCloudFloat 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes pfMistDrift {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(1.6%, -0.8%, 0) scale(1.025); }
+}
+
+.pf-mist-drift {
+  animation: pfMistDrift 22s ease-in-out infinite;
+  will-change: transform;
 }
 
 @keyframes pfShimmer {
@@ -119,7 +239,9 @@ kbd,
 @media (prefers-reduced-motion: reduce) {
   .pf-shimmer-bar,
   .pf-radar-sweep,
-  .pf-pulse-ring { animation: none; }
+  .pf-pulse-ring,
+  .pf-cloud-float,
+  .pf-mist-drift { animation: none; }
 }
 
 /* Obsidian Liquid Glass overrides for React Flow & Mermaid */

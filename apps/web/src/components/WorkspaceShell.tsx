@@ -13,6 +13,7 @@ import { defaultGatesConfig, type ConnectMetaV2, type GatesConfigV2 } from "@/li
 import { applyDiscoveryAnswersV2 } from "@/lib/plan-engine/normalize";
 import type { BriefDoc, HealthIssue, HealthReport, PlanStageKey, TaskItem, TasksDoc } from "@/lib/plan-engine/schema";
 import type { StarterBlueprint } from "@/lib/plan-engine/starters";
+import { usePlanForgeTheme } from "@/lib/theme-context";
 import { AtmoCanvas } from "./AtmoCanvas";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { HomeComposer, type ComposerMode } from "./HomeComposer";
@@ -95,6 +96,7 @@ import type {
 } from "./types";
 
 export function WorkspaceShell() {
+  const { theme, toggleTheme } = usePlanForgeTheme();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [plan, setPlan] = useState<ActivePlanRecord>(() => makeBlankPlan());
@@ -1092,6 +1094,7 @@ export function WorkspaceShell() {
     <div className="relative flex h-[100dvh] w-full overflow-hidden">
       <AtmoCanvas
         mode={atmoMode}
+        theme={theme}
         paused={byokOpen || webChatOpen || authOpen || cmdkOpen || guideOpen}
       />
 
@@ -1099,6 +1102,8 @@ export function WorkspaceShell() {
         collapsed={sideCollapsed}
         mobileOpen={mobileSideOpen}
         nav={nav}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         user={user}
         sessions={sessions}
         activePlanId={plan.id || null}
@@ -1106,7 +1111,7 @@ export function WorkspaceShell() {
         activeDoneTaskCount={activeDoneTaskCount}
         byok={byok}
         running={Boolean(runningStage)}
-        onCollapse={() => setSideCollapsed(true)}
+        onCollapse={() => setSideCollapsed((c) => !c)}
         onCloseMobile={() => setMobileSideOpen(false)}
         onOpenCmdk={() => {
           setCmdkQuery("");
@@ -1126,6 +1131,9 @@ export function WorkspaceShell() {
       <div className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden">
         <FloatingTopControls
           sideCollapsed={sideCollapsed}
+          isDaylight={nav === "home"}
+          theme={theme}
+          onToggleTheme={toggleTheme}
           onOpenSidebar={() => {
             if (window.innerWidth < 1024) setMobileSideOpen(true);
             else setSideCollapsed(false);
@@ -1138,6 +1146,7 @@ export function WorkspaceShell() {
             <HomeComposer
               plan={plan}
               byok={byok}
+              theme={theme}
               composerMode={composerMode}
               running={Boolean(runningStage)}
               onUpdatePlanField={handleUpdatePlanField}

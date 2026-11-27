@@ -1,7 +1,8 @@
 "use client";
 
-import { ArrowRight, HelpCircle, PanelLeftOpen, Play, Square } from "lucide-react";
+import { ArrowRight, HelpCircle, Moon, PanelLeftOpen, Play, Square, Sun } from "lucide-react";
 import type { BriefDoc, PlanStageKey } from "@/lib/plan-engine/schema";
+import type { PlanForgeTheme } from "@/lib/theme-context";
 import type { ActivePlanRecord, ByokConfig, NavSection, StageKey } from "../types";
 import {
   getDiscoveryQuestionCount,
@@ -10,37 +11,71 @@ import {
 } from "./workspace-helpers";
 
 export function FloatingTopControls({
-  sideCollapsed,
+  isDaylight = false,
+  theme = "day",
+  onToggleTheme,
   onOpenSidebar,
   onOpenGuide
 }: {
-  sideCollapsed: boolean;
+  sideCollapsed?: boolean;
+  isDaylight?: boolean;
+  theme?: PlanForgeTheme;
+  onToggleTheme?: () => void;
   onOpenSidebar: () => void;
   onOpenGuide: () => void;
 }) {
+  const isNight = theme === "night";
+  const btnCls = isDaylight && !isNight
+    ? "border-white/85 bg-white/75 text-[#0f172a] shadow-[0_6px_18px_rgba(18,56,128,0.14)] backdrop-blur-xl hover:bg-white"
+    : isNight
+      ? "border-white/14 bg-[#0f1117]/75 text-slate-200 shadow-[0_6px_20px_rgba(0,0,0,0.45)] backdrop-blur-xl hover:border-white/28 hover:bg-[#171a24] hover:text-white"
+      : "border-white/12 bg-[#0f172a]/75 text-[#a5b4cf] backdrop-blur-xl hover:border-white/25 hover:text-white";
+
   return (
     <header className="pointer-events-none absolute inset-x-4 top-3.5 z-20 flex items-center justify-between">
       <button
         type="button"
         onClick={onOpenSidebar}
         aria-label="Buka sidebar"
-        className={`pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-xl border border-white/12 bg-[#0f1017]/75 px-3 text-xs text-[#a5a8b8] backdrop-blur-xl transition hover:border-white/25 hover:text-white ${
-          sideCollapsed ? "opacity-100" : "opacity-100 lg:pointer-events-none lg:opacity-0"
-        }`}
+        className={`pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition lg:pointer-events-none lg:opacity-0 ${btnCls}`}
       >
         <PanelLeftOpen className="h-3.5 w-3.5" />
         <span>Menu</span>
       </button>
 
-      <button
-        type="button"
-        onClick={onOpenGuide}
-        title="Panduan Cepat"
-        aria-label="Panduan Cepat"
-        className="pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-xl border border-white/12 bg-[#0f1017]/75 text-[#a5a8b8] backdrop-blur-xl transition hover:border-white/25 hover:text-white"
-      >
-        <HelpCircle className="h-4 w-4" />
-      </button>
+      <div className="pointer-events-auto flex items-center gap-2">
+        {onToggleTheme && (
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            title={isNight ? "Ganti ke Mode Siang (Langit Cerah)" : "Ganti ke Mode Malam (Aurora)"}
+            aria-label={isNight ? "Ganti ke Mode Siang" : "Ganti ke Mode Malam"}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${btnCls}`}
+          >
+            {isNight ? (
+              <>
+                <Sun className="h-3.5 w-3.5 text-amber-300" />
+                <span>Siang</span>
+              </>
+            ) : (
+              <>
+                <Moon className="h-3.5 w-3.5 text-[#1d4ed8]" />
+                <span>Malam</span>
+              </>
+            )}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onOpenGuide}
+          title="Panduan Cepat"
+          aria-label="Panduan Cepat"
+          className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition ${btnCls}`}
+        >
+          <HelpCircle className="h-4 w-4" />
+        </button>
+      </div>
     </header>
   );
 }
