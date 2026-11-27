@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useTransientValue } from "@/lib/use-transient-flag";
 import {
   Activity,
@@ -125,6 +125,17 @@ export const ConnectHubView = memo(function ConnectHubView({
   const [receipt, setReceipt] = useState<ConnectReceipt | null>(null);
   const [diagnostics, setDiagnostics] = useState<WorkerDiagnosticsReport | null>(null);
   const [copiedField, triggerCopiedField] = useTransientValue<string>(1800);
+
+  // Sync local form & receipts whenever the active session changes so a prior project's path never leaks
+  useEffect(() => {
+    setAgentKey(plan.connectMeta?.agentKey || "agy");
+    setProjectDir(plan.connectMeta?.projectDir || "");
+    setIncludeStarter(plan.starterId === "nextjs-fullstack");
+    setReceipt(null);
+    setDiagnostics(null);
+    setResumeBanner(null);
+    setError("");
+  }, [plan.id, plan.connectMeta?.projectDir, plan.connectMeta?.agentKey, plan.starterId]);
 
   const hasTasks = Boolean(plan.tasks?.tasks.length);
   const blockersCount = plan.health?.blockers.length || 0;

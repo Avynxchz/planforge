@@ -112,6 +112,11 @@ function createHolder(): DbHolder {
   const client = createClient({ url, authToken });
   const db = drizzle(client, { schema });
   const ready = (async () => {
+    try {
+      await client.execute(`PRAGMA foreign_keys = ON`);
+    } catch {
+      // Some remote LibSQL gateways manage foreign_keys at cluster level
+    }
     for (const stmt of SCHEMA_STATEMENTS) {
       await client.execute(stmt);
     }
@@ -122,7 +127,13 @@ function createHolder(): DbHolder {
     }
     await client.execute(`CREATE INDEX IF NOT EXISTS idx_plans_guest_updated ON plans(guest_id, updated_at DESC)`);
   })();
-  return { client, db, ready };
+  const holder: DbHolder = { client, db, ready };
+  ready.catch(() => {
+    if (globalForDb.__planforgeDb === holder) {
+      delete globalForDb.__planforgeDb;
+    }
+  });
+  return holder;
 }
 
 export async function getDb(): Promise<LibSQLDatabase<typeof schema>> {

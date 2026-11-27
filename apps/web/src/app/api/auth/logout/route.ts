@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { clearSessionCookie, revokeSessionByToken, SESSION_COOKIE_NAME } from "@/lib/auth";
+import { formatSafeServerError } from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -12,7 +13,9 @@ export async function POST() {
     await clearSessionCookie();
     return NextResponse.json({ ok: true });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal keluar dari sesi akun.") },
+      { status: 500 }
+    );
   }
 }

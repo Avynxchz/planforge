@@ -8,11 +8,14 @@ import {
   formatNetworkError,
   isProviderId,
   PROVIDERS,
+  safeUpstreamFetch,
   sanitizeApiKey,
   usesMaxCompletionTokens,
   validateBaseUrl,
   type ProviderId
 } from "@/lib/ai/providers";
+import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
+import { getClientIp } from "@/lib/security";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -80,25 +83,33 @@ async function probeSingleModel(params: {
 
   try {
     const initMode = usesMaxCompletionTokens(provider, model) ? "max_completion_tokens" : "max_tokens";
-    let res = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(buildPayload(initMode)),
-      signal: ctrl.signal,
-      cache: "no-store"
-    });
+    let res = await safeUpstreamFetch(
+      url,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(buildPayload(initMode)),
+        signal: ctrl.signal,
+        cache: "no-store"
+      },
+      provider
+    );
 
     if (!res.ok && !isAnthropic && (res.status === 400 || res.status === 422)) {
       const errTxt = await res.text().catch(() => "");
       if (/max_completion_tokens|max_tokens/i.test(errTxt)) {
         const retryMode = initMode === "max_tokens" ? "max_completion_tokens" : "none";
-        res = await fetch(url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(buildPayload(retryMode)),
-          signal: ctrl.signal,
-          cache: "no-store"
-        });
+        res = await safeUpstreamFetch(
+          url,
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify(buildPayload(retryMode)),
+            signal: ctrl.signal,
+            cache: "no-store"
+          },
+          provider
+        );
       } else {
         return {
           model,
@@ -142,6 +153,13 @@ async function probeSingleModel(params: {
 
 export async function POST(req: Request) {
   try {
+    const rl = await checkRateLimitPersistent(`ai-probe:${getClientIp(req)}`, 10, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: `Terlalu banyak pemindaian model. Coba lagi dalam ${rl.retryAfterSec} detik.` },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
     const raw = await req.json();
     const parsed = ProbeRequestSchema.safeParse(raw);
     if (!parsed.success) {

@@ -5,6 +5,7 @@ import {
   listPlanRevisions,
   verifyOwnedPlan
 } from "@/lib/plan-history";
+import { formatSafeServerError } from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -25,7 +26,9 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
 
     return NextResponse.json({ ok: true, messages, revisions });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal memuat riwayat chat sesi.") },
+      { status: 500 }
+    );
   }
 }

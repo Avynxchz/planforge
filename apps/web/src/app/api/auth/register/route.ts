@@ -5,7 +5,7 @@ import { createUserSession, setSessionCookie } from "@/lib/auth";
 import { generateId, hashPassword } from "@/lib/crypto";
 import { getDb, schema } from "@/lib/db";
 import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
-import { getClientIp } from "@/lib/security";
+import { formatSafeServerError, getClientIp } from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -39,15 +39,23 @@ export async function POST(req: Request) {
 
     const now = new Date();
     const userId = generateId("usr");
-    await db.insert(schema.users).values({
-      id: userId,
-      email,
-      name: parsed.data.name,
-      passwordHash: hashPassword(parsed.data.password),
-      role: "member",
-      createdAt: now,
-      updatedAt: now
-    });
+    try {
+      await db.insert(schema.users).values({
+        id: userId,
+        email,
+        name: parsed.data.name,
+        passwordHash: hashPassword(parsed.data.password),
+        role: "member",
+        createdAt: now,
+        updatedAt: now
+      });
+    } catch (insertErr) {
+      const msg = insertErr instanceof Error ? insertErr.message : String(insertErr);
+      if (/unique|constraint/i.test(msg)) {
+        return NextResponse.json({ ok: false, error: "Email sudah terdaftar. Silakan masuk." }, { status: 409 });
+      }
+      throw insertErr;
+    }
 
     const sess = await createUserSession(userId);
     await setSessionCookie(sess.token, sess.expiresAt);
@@ -57,7 +65,9 @@ export async function POST(req: Request) {
       user: { id: userId, email, name: parsed.data.name, role: "member" }
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal mendaftarkan akun. Coba lagi sesaat lagi.") },
+      { status: 500 }
+    );
   }
 }

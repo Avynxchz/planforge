@@ -1,4 +1,6 @@
+import fs from "node:fs";
 import path from "node:path";
+export { sanitizeSvgMarkup } from "./svg-sanitize.ts";
 
 interface RateBucket {
   count: number;
@@ -112,11 +114,28 @@ export function validateSafeProjectPath(raw: string): {
 }
 
 /**
- * Defense-in-depth sanitizer for rendered Mermaid SVG strings.
+ * Reads and parses a JSON file safely without throwing when an external process (e.g. worker.mjs)
+ * is mid-write or the file is absent/corrupt.
  */
-export function sanitizeSvgMarkup(svg: string): string {
-  return String(svg || "")
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/javascript:/gi, "");
+export function safeReadJsonFile<T>(filePath: string, fallback: T): T {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    const raw = fs.readFileSync(filePath, "utf8");
+    if (!raw.trim()) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Prevents leaking raw database/internal stack details in HTTP 500 responses in production.
+ */
+export function formatSafeServerError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (process.env.NODE_ENV === "production") {
+    console.error("[PlanForge API Error]", raw);
+    return fallback;
+  }
+  return raw || fallback;
 }

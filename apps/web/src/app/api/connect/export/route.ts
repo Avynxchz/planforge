@@ -15,6 +15,7 @@ import {
   parseTasksDoc
 } from "@/lib/plan-engine/normalize";
 import type { PlanBundle } from "@/lib/plan-engine/schema";
+import { formatSafeServerError } from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -99,7 +100,9 @@ export async function POST(req: Request) {
       }
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal membuat arsip ZIP bundel.") },
+      { status: 500 }
+    );
   }
 }

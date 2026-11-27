@@ -299,10 +299,26 @@ function classifyHostSafety(rawHost: string): "public" | "loopback" | "metadata"
   if (v4) {
     return isIpv4PrivateOrReserved(v4) || "public";
   }
-  // IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1 or ::ffff:169.254.169.254)
+  // IPv4-mapped IPv6 addresses in dotted (::ffff:127.0.0.1) or hex (::ffff:7f00:1 / ::ffff:a9fe:a9fe) form.
+  // Never treat IPv4-mapped IPv6 as legitimate local Ollama/Custom loopback: classify metadata as "metadata"
+  // and any other non-public mapped address as "private" so SSRF bypass attempts always fail closed.
   if (host.startsWith("::ffff:")) {
-    const mappedV4 = parseIpv4Octets(host.slice(7));
-    if (mappedV4) return isIpv4PrivateOrReserved(mappedV4) || "public";
+    const tail = host.slice(7);
+    let octets = parseIpv4Octets(tail);
+    if (!octets) {
+      const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(tail);
+      if (hexMatch) {
+        const hi = parseInt(hexMatch[1], 16);
+        const lo = parseInt(hexMatch[2], 16);
+        octets = [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff];
+      }
+    }
+    if (octets) {
+      const mappedKind = isIpv4PrivateOrReserved(octets);
+      if (mappedKind === "metadata") return "metadata";
+      if (mappedKind) return "private";
+      return "public";
+    }
     return "private";
   }
   // IPv6 ULA (fc00::/7) and link-local (fe80::/10)
@@ -375,4 +391,27 @@ export function buildUpstreamHeaders(provider: ProviderId, apiKey: string): Reco
     headers["X-Title"] = "PlanForge v2";
   }
   return headers;
+}
+
+/**
+ * SSRF-hardened upstream fetch: disables blind redirects and re-validates any redirect target
+ * through validateBaseUrl before following (max 3 hops).
+ */
+export async function safeUpstreamFetch(
+  url: string,
+  init: RequestInit,
+  provider: ProviderId,
+  maxRedirects = 3
+): Promise<Response> {
+  let currentUrl = url;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const res = await fetch(currentUrl, { ...init, redirect: "manual" });
+    if (res.status < 300 || res.status >= 400) return res;
+    const location = res.headers.get("location");
+    if (!location) return res;
+    const resolved = new URL(location, currentUrl).toString();
+    validateBaseUrl(resolved, provider);
+    currentUrl = resolved;
+  }
+  throw new Error("Terlalu banyak pengalihan (redirect) dari server provider AI.");
 }

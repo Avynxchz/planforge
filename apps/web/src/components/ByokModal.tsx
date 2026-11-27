@@ -113,6 +113,13 @@ export function ByokModal({
   const configRef = useRef(config);
   configRef.current = config;
 
+  const keyDraftRef = useRef(keyDraft);
+  keyDraftRef.current = keyDraft;
+  const baseUrlDraftRef = useRef(baseUrlDraft);
+  baseUrlDraftRef.current = baseUrlDraft;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   useEffect(() => {
     if (open) {
       setActiveStage(initialStage);
@@ -120,7 +127,22 @@ export function ByokModal({
       setBaseUrlDraft(config.baseUrl);
       setCatalog((prev) => (prev.length ? prev : CURATED_MODELS[config.provider] || []));
     } else {
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+        const cur = configRef.current;
+        if (keyDraftRef.current !== cur.apiKey || baseUrlDraftRef.current !== cur.baseUrl) {
+          onChangeRef.current({
+            ...cur,
+            apiKey: keyDraftRef.current,
+            baseUrl: baseUrlDraftRef.current
+          });
+        }
+      }
       probeAbortRef.current?.abort();
+      probeAbortRef.current = null;
+      setScanning(false);
+      setCurrentlyTesting([]);
     }
   }, [open, initialStage, config.provider]);
 

@@ -257,6 +257,7 @@ export function WorkspaceShell() {
     try {
       const res = await fetch(`/api/plans/${planId}/chat`, { cache: "no-store" });
       const data = await res.json();
+      if (planRef.current.id !== planId) return;
       if (data.ok) {
         setChatMessages(Array.isArray(data.messages) ? data.messages : []);
         setRevisions(Array.isArray(data.revisions) ? data.revisions : []);
@@ -368,11 +369,19 @@ export function WorkspaceShell() {
     });
   }
 
+  function cancelPendingAutosave() {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  }
+
   async function handleNewPlan() {
-    if (runningStage) {
+    if (runningStage || refining) {
       showToast("Tunggu proses selesai atau klik Stop sebelum buat sesi baru.");
       return;
     }
+    cancelPendingAutosave();
     if (plan.id) await savePlanToDb(plan);
     setPendingDiscovery(null);
     setRunError(null);
@@ -386,10 +395,11 @@ export function WorkspaceShell() {
   }
 
   async function handleSelectSession(id: string) {
-    if (runningStage) {
+    if (runningStage || refining) {
       showToast("Tunggu proses selesai atau klik Stop sebelum berpindah sesi.");
       return;
     }
+    cancelPendingAutosave();
     try {
       const res = await fetch(`/api/plans/${id}`, { cache: "no-store" });
       const data = await res.json();
@@ -438,7 +448,7 @@ export function WorkspaceShell() {
   }
 
   function handleDeleteSession(id: string) {
-    if (runningStage) {
+    if (runningStage || refining) {
       showToast("Hentikan pipeline sebelum menghapus sesi.");
       return;
     }
@@ -454,6 +464,7 @@ export function WorkspaceShell() {
     const { id } = pendingDeleteSession;
     setDeletingSession(true);
     try {
+      if (plan.id === id) cancelPendingAutosave();
       const res = await fetch(`/api/plans/${id}`, { method: "DELETE" });
       if (!res.ok) {
         showToast("Gagal menghapus sesi proyek.");
@@ -678,37 +689,41 @@ export function WorkspaceShell() {
   }
 
   async function handleWebChatImported(imported: WebChatImportedPayload) {
-    const persisted = await ensurePersistedPlan(plan);
-    const updated: ActivePlanRecord = {
-      ...persisted,
-      title:
-        imported.bundle.prd?.project_name ||
-        imported.bundle.brief?.project_name ||
-        persisted.title,
-      domainPack: persisted.domainPack === "auto" ? imported.domainPack : persisted.domainPack,
-      brief: imported.bundle.brief || persisted.brief,
-      prd: imported.bundle.prd || persisted.prd,
-      roadmap: imported.bundle.roadmap || persisted.roadmap,
-      tasks: imported.bundle.tasks || persisted.tasks,
-      health: imported.health,
-      status: "ready"
-    };
-    setPlan(updated);
-    setPendingDiscovery(null);
-    setRunError(null);
-    setWebChatOpen(false);
-    await savePlanToDb(updated);
-    setNav("studio");
-    setStudioTab(
-      imported.health && !imported.health.ready
-        ? "health"
-        : updated.tasks?.tasks.length
-          ? "tasks"
-          : "prd"
-    );
-    showToast(
-      `Impor Web Chat sukses: ${imported.stats.features} fitur · ${imported.stats.tasks} task (Skor Health ${imported.stats.healthScore}).`
-    );
+    try {
+      const persisted = await ensurePersistedPlan(plan);
+      const updated: ActivePlanRecord = {
+        ...persisted,
+        title:
+          imported.bundle.prd?.project_name ||
+          imported.bundle.brief?.project_name ||
+          persisted.title,
+        domainPack: persisted.domainPack === "auto" ? imported.domainPack : persisted.domainPack,
+        brief: imported.bundle.brief || persisted.brief,
+        prd: imported.bundle.prd || persisted.prd,
+        roadmap: imported.bundle.roadmap || persisted.roadmap,
+        tasks: imported.bundle.tasks || persisted.tasks,
+        health: imported.health,
+        status: "ready"
+      };
+      setPlan(updated);
+      setPendingDiscovery(null);
+      setRunError(null);
+      setWebChatOpen(false);
+      await savePlanToDb(updated);
+      setNav("studio");
+      setStudioTab(
+        imported.health && !imported.health.ready
+          ? "health"
+          : updated.tasks?.tasks.length
+            ? "tasks"
+            : "prd"
+      );
+      showToast(
+        `Impor Web Chat sukses: ${imported.stats.features} fitur · ${imported.stats.tasks} task (Skor Health ${imported.stats.healthScore}).`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Gagal menyimpan hasil impor Web Chat.");
+    }
   }
 
   async function handleQuickDemo(domain: "pos-fnb" | "game-3d") {
@@ -729,6 +744,13 @@ export function WorkspaceShell() {
 
   async function handleAutoRepair() {
     if (!plan.prd || !plan.health) return;
+    if (abortRef.current || runningStage) {
+      showToast("Pipeline masih berjalan. Klik Stop terlebih dahulu.");
+      return;
+    }
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    const targetPlanId = plan.id;
     setRunningStage("audit");
     setRunProgressMsg("Menjalankan Auto-Repair konvergen (Cherry-Pick)...");
     setRunError(null);
@@ -736,6 +758,7 @@ export function WorkspaceShell() {
       const res = await fetch("/api/plan/repair", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
         body: JSON.stringify({
           provider: byok.provider,
           baseUrl: byok.baseUrl,
@@ -757,26 +780,34 @@ export function WorkspaceShell() {
         })
       });
       const data = await res.json();
+      if (ctrl.signal.aborted || planRef.current.id !== targetPlanId) return;
       if (!res.ok || !data.ok) {
         setRunError({ stage: "audit", message: data.error || "Auto-Repair gagal." });
         return;
       }
       const next: ActivePlanRecord = {
-        ...plan,
-        brief: data.bundle?.brief || plan.brief,
-        prd: data.bundle?.prd || plan.prd,
-        roadmap: data.bundle?.roadmap || plan.roadmap,
-        tasks: data.bundle?.tasks || plan.tasks,
-        health: data.health || plan.health
+        ...planRef.current,
+        brief: data.bundle?.brief || planRef.current.brief,
+        prd: data.bundle?.prd || planRef.current.prd,
+        roadmap: data.bundle?.roadmap || planRef.current.roadmap,
+        tasks: data.bundle?.tasks || planRef.current.tasks,
+        health: data.health || planRef.current.health
       };
       setPlan(next);
       await savePlanToDb(next);
       showToast(
         `Auto-Repair selesai: ${data.summary?.beforeBlockers || 0} -> ${data.summary?.afterBlockers || 0} blocker.`
       );
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        showToast("Auto-Repair dihentikan oleh pengguna.");
+      } else {
+        setRunError({ stage: "audit", message: err instanceof Error ? err.message : "Auto-Repair gagal." });
+      }
     } finally {
       setRunningStage(null);
       setRunProgressMsg("");
+      if (abortRef.current === ctrl) abortRef.current = null;
     }
   }
 
@@ -835,6 +866,7 @@ export function WorkspaceShell() {
 
   async function syncHealthSilently(next: ActivePlanRecord) {
     if (!next.prd && !next.roadmap && !next.tasks) return;
+    const targetPlanId = next.id;
     try {
       const res = await fetch("/api/plan/health", {
         method: "POST",
@@ -850,9 +882,10 @@ export function WorkspaceShell() {
         })
       });
       const data = await res.json();
+      if (planRef.current.id !== targetPlanId) return;
       if (res.ok && data.ok && data.health) {
-        const synced: ActivePlanRecord = { ...next, health: data.health };
-        setPlan(synced);
+        const synced: ActivePlanRecord = { ...planRef.current, health: data.health };
+        setPlan((prev) => (prev.id === targetPlanId ? { ...prev, health: data.health } : prev));
         void savePlanToDb(synced);
       }
     } catch {
@@ -902,30 +935,7 @@ export function WorkspaceShell() {
     setPlan(next);
     await savePlanToDb(next);
     showToast(`Perubahan ${updatedTask.id} tersimpan ke database.`);
-
-    try {
-      const res = await fetch("/api/plan/health", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          starterId: next.starterId,
-          docs: {
-            brief: next.brief,
-            prd: next.prd,
-            roadmap: next.roadmap,
-            tasks: next.tasks
-          }
-        })
-      });
-      const data = await res.json();
-      if (res.ok && data.ok && data.health) {
-        const synced: ActivePlanRecord = { ...next, health: data.health };
-        setPlan(synced);
-        void savePlanToDb(synced);
-      }
-    } catch {
-      // non-blocking health sync
-    }
+    void syncHealthSilently(next);
   }
 
   async function handleSaveMilestone(updatedMilestone: RoadmapDoc["milestones"][number]) {
@@ -940,30 +950,7 @@ export function WorkspaceShell() {
     setPlan(next);
     await savePlanToDb(next);
     showToast(`Perubahan ${updatedMilestone.id} tersimpan ke database.`);
-
-    try {
-      const res = await fetch("/api/plan/health", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          starterId: next.starterId,
-          docs: {
-            brief: next.brief,
-            prd: next.prd,
-            roadmap: next.roadmap,
-            tasks: next.tasks
-          }
-        })
-      });
-      const data = await res.json();
-      if (res.ok && data.ok && data.health) {
-        const synced: ActivePlanRecord = { ...next, health: data.health };
-        setPlan(synced);
-        void savePlanToDb(synced);
-      }
-    } catch {
-      // non-blocking health sync
-    }
+    void syncHealthSilently(next);
   }
 
   function handleJumpHealthIssue(issue: HealthIssue) {
@@ -1023,6 +1010,7 @@ export function WorkspaceShell() {
         })
       });
       const data = await res.json();
+      if (planRef.current.id !== persisted.id) return;
       if (!res.ok || !data.ok) {
         showToast(data.error || "Revisi chat gagal dijalankan.");
         return;
@@ -1138,10 +1126,11 @@ export function WorkspaceShell() {
   });
 
   function handleUseStarterTemplate(starter: StarterBlueprint) {
-    if (runningStage) {
+    if (runningStage || refining) {
       showToast("Tunggu proses selesai sebelum membuat sesi baru dari template.");
       return;
     }
+    cancelPendingAutosave();
     const fresh: ActivePlanRecord = {
       ...makeBlankPlan(""),
       starterId: starter.id,
@@ -1157,7 +1146,12 @@ export function WorkspaceShell() {
   }
 
   async function handleLogout() {
-    await fetch("/api/auth/logout", { method: "POST" });
+    cancelPendingAutosave();
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // proceed clearing local client session state even if offline
+    }
     setUser(null);
     setByok((prev) => ({ ...prev, savedKeyHints: {} }));
     setPlan(makeBlankPlan(""));
@@ -1198,7 +1192,7 @@ export function WorkspaceShell() {
         tag: "Gratis",
         run: () => {
           setWebChatMode(true);
-          if (!plan.idea.trim()) {
+          if (!planRef.current.idea.trim()) {
             setNav("home");
             showToast("Tulis ide proyekmu di kolom Home dulu lalu tekan Enter.");
           } else {

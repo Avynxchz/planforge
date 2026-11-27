@@ -9,6 +9,7 @@ import {
   type RevisionSnapshot
 } from "@/lib/plan-history";
 import type { BriefDoc, HealthReport, PrdDoc, RoadmapDoc, TasksDoc } from "@/lib/plan-engine/schema";
+import { formatSafeServerError } from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -78,7 +79,9 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       messages: restored.messages
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal memproses revisi sesi.") },
+      { status: 500 }
+    );
   }
 }

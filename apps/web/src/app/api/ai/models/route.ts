@@ -10,10 +10,13 @@ import {
   formatNetworkError,
   isProviderId,
   PROVIDERS,
+  safeUpstreamFetch,
   sanitizeApiKey,
   validateBaseUrl,
   type ModelCatalogItem
 } from "@/lib/ai/providers";
+import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
+import { getClientIp } from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -25,6 +28,13 @@ const ModelsRequestSchema = z.object({
 
 export async function POST(req: Request) {
   try {
+    const rl = await checkRateLimitPersistent(`ai-models:${getClientIp(req)}`, 30, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: `Terlalu banyak permintaan katalog model. Coba lagi dalam ${rl.retryAfterSec} detik.` },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
     const raw = await req.json();
     const parsed = ModelsRequestSchema.safeParse(raw);
     if (!parsed.success) {
@@ -73,12 +83,16 @@ export async function POST(req: Request) {
       // so verify authentication explicitly via /auth/key in parallel.
       let keyVerifiedByAuth = false;
       if (provider === "openrouter" && resolvedKey) {
-        const authRes = await fetch(`${cleanBase}/auth/key`, {
-          method: "GET",
-          headers,
-          signal: ctrl.signal,
-          cache: "no-store"
-        });
+        const authRes = await safeUpstreamFetch(
+          `${cleanBase}/auth/key`,
+          {
+            method: "GET",
+            headers,
+            signal: ctrl.signal,
+            cache: "no-store"
+          },
+          provider
+        );
         if (!authRes.ok) {
           const errText = await authRes.text().catch(() => "");
           let detail = errText.slice(0, 200);
@@ -100,12 +114,16 @@ export async function POST(req: Request) {
         keyVerifiedByAuth = true;
       }
 
-      const res = await fetch(`${cleanBase}/models`, {
-        method: "GET",
-        headers,
-        signal: ctrl.signal,
-        cache: "no-store"
-      });
+      const res = await safeUpstreamFetch(
+        `${cleanBase}/models`,
+        {
+          method: "GET",
+          headers,
+          signal: ctrl.signal,
+          cache: "no-store"
+        },
+        provider
+      );
 
       if (!res.ok) {
         if (res.status === 401 || res.status === 403) {

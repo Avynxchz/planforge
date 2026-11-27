@@ -4,6 +4,7 @@ import {
   formatNetworkError,
   isProviderId,
   PROVIDERS,
+  safeUpstreamFetch,
   sanitizeApiKey,
   usesMaxCompletionTokens,
   validateBaseUrl,
@@ -206,13 +207,17 @@ async function callUpstreamOnce(
       if (systemText) body.system = systemText;
       if (opts.temperature != null) body.temperature = opts.temperature;
 
-      const res = await fetch(`${cleanBase}/messages`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: guard.signal,
-        cache: "no-store"
-      });
+      const res = await safeUpstreamFetch(
+        `${cleanBase}/messages`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal: guard.signal,
+          cache: "no-store"
+        },
+        provider
+      );
       if (!res.ok) {
         const txt = await res.text().catch(() => "");
         throw new Error(diagnoseUpstreamError(res.status, txt.slice(0, 260), provider));
@@ -266,13 +271,17 @@ async function callUpstreamOnce(
     let useJson = Boolean(opts.jsonMode);
     let useStream = true;
 
-    let res = await fetch(`${cleanBase}/chat/completions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(makeBody(useEffort, useJson, useStream)),
-      signal: guard.signal,
-      cache: "no-store"
-    });
+    let res = await safeUpstreamFetch(
+      `${cleanBase}/chat/completions`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(makeBody(useEffort, useJson, useStream)),
+        signal: guard.signal,
+        cache: "no-store"
+      },
+      provider
+    );
 
     if (!res.ok && (res.status === 400 || res.status === 422) && (useEffort || useJson || useStream)) {
       const errTxt = await res.text().catch(() => "");
@@ -284,13 +293,17 @@ async function callUpstreamOnce(
         if (badJson) useJson = false;
         if (badStream) useStream = false;
         guard.resetIdle();
-        res = await fetch(`${cleanBase}/chat/completions`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(makeBody(useEffort, useJson, useStream)),
-          signal: guard.signal,
-          cache: "no-store"
-        });
+        res = await safeUpstreamFetch(
+          `${cleanBase}/chat/completions`,
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify(makeBody(useEffort, useJson, useStream)),
+            signal: guard.signal,
+            cache: "no-store"
+          },
+          provider
+        );
       } else {
         throw new Error(diagnoseUpstreamError(res.status, errTxt.slice(0, 260), provider));
       }

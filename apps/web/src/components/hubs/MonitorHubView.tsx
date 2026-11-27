@@ -186,6 +186,7 @@ export const MonitorHubView = memo(function MonitorHubView({
   const [taskFilter, setTaskFilter] = useState<TaskFilterKey>("all");
   const onLedgerSyncRef = useRef(onLedgerSync);
   onLedgerSyncRef.current = onLedgerSync;
+  const fetchAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setDirInput(plan.connectMeta?.projectDir || "");
@@ -196,11 +197,15 @@ export const MonitorHubView = memo(function MonitorHubView({
 
   const fetchStatus = useCallback(
     async (forceProbe = false) => {
+      fetchAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      fetchAbortRef.current = ctrl;
       setLoading(true);
       try {
         const res = await fetch("/api/monitor/status", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: ctrl.signal,
           body: JSON.stringify({
             projectDir: dirInput.trim(),
             fallbackTasks: plan.tasks?.tasks || [],
@@ -208,6 +213,7 @@ export const MonitorHubView = memo(function MonitorHubView({
           })
         });
         const json = await res.json();
+        if (ctrl.signal.aborted) return;
         if (json.ok) {
           const snap = json as MonitorSnapshot;
           setData(snap);
@@ -215,20 +221,32 @@ export const MonitorHubView = memo(function MonitorHubView({
             onLedgerSyncRef.current?.(snap);
           }
         }
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
       } finally {
-        setLoading(false);
+        if (fetchAbortRef.current === ctrl) {
+          fetchAbortRef.current = null;
+          setLoading(false);
+        }
       }
     },
     [dirInput, plan.tasks?.tasks]
   );
 
   useEffect(() => {
-    void fetchStatus(false);
+    const timer = setTimeout(() => {
+      void fetchStatus(false);
+    }, 320);
+    return () => {
+      clearTimeout(timer);
+      fetchAbortRef.current?.abort();
+    };
   }, [fetchStatus]);
 
   useEffect(() => {
     if (!autoRefresh) return;
     const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void fetchStatus(false);
     }, 5000);
     return () => clearInterval(timer);

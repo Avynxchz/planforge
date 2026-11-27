@@ -5,7 +5,12 @@ import path from "node:path";
 import test from "node:test";
 import { validateBaseUrl } from "../ai/providers.ts";
 import { decryptSecret, encryptSecret, generateId } from "../crypto.ts";
-import { isLocalFsBridgeAllowed } from "../security.ts";
+import {
+  formatSafeServerError,
+  isLocalFsBridgeAllowed,
+  safeReadJsonFile,
+  sanitizeSvgMarkup
+} from "../security.ts";
 
 async function withTempDb(fn: () => Promise<void>) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pf-v2-sec-"));
@@ -153,5 +158,54 @@ test("WARN-01: persistent DB-backed rate limiter enforces limits across SQLite/L
     assert.equal(r2.remaining, 0);
     assert.equal(r3.allowed, false);
     assert.ok(r3.retryAfterSec >= 1);
+  });
+});
+
+test("SEC-HIGH-02: sanitizeSvgMarkup blocks slash-delimited handlers, nested scripts, iframes, and data:text/html", () => {
+  const nasty =
+    '<svg/onload=alert(1)><scr<script>ipt>evil()</script><iframe src="https://evil.test"></iframe>' +
+    '<a xlink:href="javascript:alert(2)" href="data:text/html,<script>alert(3)</script>"><rect onpointerover="bad()" /></a></svg>';
+  const cleaned = sanitizeSvgMarkup(nasty);
+  assert.ok(!/onload/i.test(cleaned), cleaned);
+  assert.ok(!/onpointerover/i.test(cleaned), cleaned);
+  assert.ok(!/<script/i.test(cleaned), cleaned);
+  assert.ok(!/<iframe/i.test(cleaned), cleaned);
+  assert.ok(!/javascript:/i.test(cleaned), cleaned);
+  assert.ok(!/data\s*:\s*text\/html/i.test(cleaned), cleaned);
+  assert.ok(cleaned.includes("<rect"), cleaned);
+});
+
+test("SEC-MED-01: validateBaseUrl blocks hex IPv4-mapped IPv6 cloud metadata even if private hosts allowed", () => {
+  withEnv({ NODE_ENV: "development", PLANFORGE_ALLOW_PRIVATE_AI_HOST: "true" }, () => {
+    assert.throws(() => validateBaseUrl("http://[::ffff:a9fe:a9fe]/latest/meta-data/", "custom"), /metadata/i);
+  });
+  withEnv({ NODE_ENV: "production", PLANFORGE_ENABLE_LOCAL_CONNECT: undefined }, () => {
+    assert.throws(() => validateBaseUrl("http://[::ffff:7f00:1]:11434/v1", "ollama"), /privat|dinonaktifkan/i);
+  });
+});
+
+test("CRIT-01: safeReadJsonFile returns fallback gracefully on partial/corrupt JSON without crashing", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pf-safe-json-"));
+  const badFile = path.join(tmpDir, "state.json");
+  const goodFile = path.join(tmpDir, "ok.json");
+  try {
+    fs.writeFileSync(badFile, '{"rev": 4, "tasks": {', "utf8");
+    fs.writeFileSync(goodFile, '{"rev": 7}', "utf8");
+    assert.deepEqual(safeReadJsonFile(badFile, { rev: 0 }), { rev: 0 });
+    assert.deepEqual(safeReadJsonFile(path.join(tmpDir, "missing.json"), { rev: -1 }), { rev: -1 });
+    assert.deepEqual(safeReadJsonFile(goodFile, { rev: 0 }), { rev: 7 });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("SEC-MED-02: formatSafeServerError hides internal details in production while preserving dev messages", () => {
+  withEnv({ NODE_ENV: "production" }, () => {
+    const out = formatSafeServerError(new Error("SQLITE_ERROR: syntax near X"), "Gagal memuat data.");
+    assert.equal(out, "Gagal memuat data.");
+  });
+  withEnv({ NODE_ENV: "development" }, () => {
+    const out = formatSafeServerError(new Error("SQLITE_ERROR: syntax near X"), "Gagal memuat data.");
+    assert.equal(out, "SQLITE_ERROR: syntax near X");
   });
 });

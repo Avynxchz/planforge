@@ -9,10 +9,13 @@ import {
   formatNetworkError,
   isProviderId,
   PROVIDERS,
+  safeUpstreamFetch,
   sanitizeApiKey,
   usesMaxCompletionTokens,
   validateBaseUrl
 } from "@/lib/ai/providers";
+import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
+import { getClientIp } from "@/lib/security";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -44,6 +47,13 @@ function parseErrorDetail(text: string): string {
 
 export async function POST(req: Request) {
   try {
+    const rl = await checkRateLimitPersistent(`ai-test:${getClientIp(req)}`, 30, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: `Terlalu banyak uji model. Coba lagi dalam ${rl.retryAfterSec} detik.` },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
     const raw = await req.json();
     const parsed = TestModelSchema.safeParse(raw);
     if (!parsed.success) {
@@ -109,13 +119,17 @@ export async function POST(req: Request) {
         ? "max_completion_tokens"
         : "max_tokens";
 
-      let res = await fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(buildPayload(initialTokenMode)),
-        signal: ctrl.signal,
-        cache: "no-store"
-      });
+      let res = await safeUpstreamFetch(
+        url,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(buildPayload(initialTokenMode)),
+          signal: ctrl.signal,
+          cache: "no-store"
+        },
+        provider
+      );
 
       // Automatic retry if provider rejects max_tokens / max_completion_tokens parameter shape
       if (!res.ok && !isAnthropic && (res.status === 400 || res.status === 422)) {
@@ -123,13 +137,17 @@ export async function POST(req: Request) {
         if (/max_completion_tokens|max_tokens/i.test(firstErrText)) {
           const fallbackMode =
             initialTokenMode === "max_tokens" ? "max_completion_tokens" : "none";
-          res = await fetch(url, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(buildPayload(fallbackMode)),
-            signal: ctrl.signal,
-            cache: "no-store"
-          });
+          res = await safeUpstreamFetch(
+            url,
+            {
+              method: "POST",
+              headers,
+              body: JSON.stringify(buildPayload(fallbackMode)),
+              signal: ctrl.signal,
+              cache: "no-store"
+            },
+            provider
+          );
         } else {
           const latencyMs = Math.max(1, Date.now() - started);
           const detail = parseErrorDetail(firstErrText);

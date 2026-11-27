@@ -19,6 +19,8 @@ import {
   type PlanConfig,
   type StarterBlueprintId
 } from "@/lib/plan-engine/schema";
+import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
+import { getClientIp } from "@/lib/security";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -50,6 +52,13 @@ const RepairRequestSchema = z.object({
 
 export async function POST(req: Request) {
   try {
+    const rl = await checkRateLimitPersistent(`plan-repair:${getClientIp(req)}`, 20, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: `Terlalu banyak permintaan Auto-Repair. Coba lagi dalam ${rl.retryAfterSec} detik.` },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
     const raw = await req.json();
     const parsed = RepairRequestSchema.safeParse(raw);
     if (!parsed.success) {
@@ -95,7 +104,8 @@ export async function POST(req: Request) {
           baseUrl: input.baseUrl,
           apiKey: resolvedKey,
           model: input.model,
-          reasoningEffort: input.reasoningEffort
+          reasoningEffort: input.reasoningEffort,
+          signal: req.signal
         });
         const patchObj = RepairPatchSchema.parse(aiRes.parsed);
         const applied = applyRepairPatchesV2(currentBundle, patchObj, cfg.starterId);
@@ -126,6 +136,9 @@ export async function POST(req: Request) {
       }
     });
   } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return NextResponse.json({ ok: false, error: "Auto-Repair dihentikan oleh pengguna." }, { status: 499 });
+    }
     const message = err instanceof Error ? err.message : String(err);
     return NextResponse.json({ ok: false, error: message }, { status: 502 });
   }

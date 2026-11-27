@@ -13,7 +13,12 @@ import {
 } from "@/lib/plan-engine/monitor-helpers";
 import type { PlanBundle, TaskItem } from "@/lib/plan-engine/schema";
 import { detectLiveMcpWorkerProcess } from "@/lib/plan-engine/worker-diagnostics";
-import { isLocalFsBridgeAllowed, validateSafeProjectPath } from "@/lib/security";
+import {
+  formatSafeServerError,
+  isLocalFsBridgeAllowed,
+  safeReadJsonFile,
+  validateSafeProjectPath
+} from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -41,10 +46,9 @@ export async function POST(req: Request) {
       const runLogFile = path.join(pfDir, "RUN_LOG.md");
 
       if (fs.existsSync(planFile)) {
-        const diskPlan = JSON.parse(fs.readFileSync(planFile, "utf8")) as PlanBundle;
-        const diskState: WorkerStateDisk = fs.existsSync(stateFile)
-          ? (JSON.parse(fs.readFileSync(stateFile, "utf8")) as WorkerStateDisk)
-          : {};
+        const diskPlan = safeReadJsonFile<PlanBundle | null>(planFile, null);
+        if (diskPlan) {
+        const diskState = safeReadJsonFile<WorkerStateDisk>(stateFile, {});
         const runLogText = fs.existsSync(runLogFile) ? fs.readFileSync(runLogFile, "utf8") : "";
 
         const tasks = Array.isArray(diskPlan?.tasks?.tasks) ? diskPlan.tasks!.tasks : [];
@@ -123,6 +127,7 @@ export async function POST(req: Request) {
           history: activity,
           checkedAt: new Date().toISOString()
         });
+        }
       }
     }
 
@@ -198,7 +203,9 @@ export async function POST(req: Request) {
       checkedAt: new Date().toISOString()
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal membaca status eksekusi proyek.") },
+      { status: 500 }
+    );
   }
 }

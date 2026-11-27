@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getCurrentUser, getGuestId } from "@/lib/auth";
 import { getDb, schema } from "@/lib/db";
 import { buildPlanOwnerFilter } from "@/lib/plan-history";
+import { formatSafeServerError } from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -78,8 +79,10 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
       }
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal memuat detail sesi.") },
+      { status: 500 }
+    );
   }
 }
 
@@ -126,11 +129,13 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     if (d.gates !== undefined) patch.gatesJson = d.gates ? JSON.stringify(d.gates) : null;
     if (d.connectMeta !== undefined) patch.connectMetaJson = d.connectMeta ? JSON.stringify(d.connectMeta) : null;
 
-    await db.update(schema.plans).set(patch).where(eq(schema.plans.id, id));
+    await db.update(schema.plans).set(patch).where(and(eq(schema.plans.id, id), ownerFilter));
     return NextResponse.json({ ok: true, id });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal menyimpan perubahan sesi.") },
+      { status: 500 }
+    );
   }
 }
 
@@ -144,10 +149,22 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
       return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
     }
     const db = await getDb();
+    const existing = await db
+      .select({ id: schema.plans.id })
+      .from(schema.plans)
+      .where(and(eq(schema.plans.id, id), ownerFilter))
+      .limit(1);
+    if (!existing[0]) {
+      return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
+    }
+    await db.delete(schema.planRevisions).where(eq(schema.planRevisions.planId, id));
+    await db.delete(schema.chatMessages).where(eq(schema.chatMessages.planId, id));
     await db.delete(schema.plans).where(and(eq(schema.plans.id, id), ownerFilter));
     return NextResponse.json({ ok: true, id });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal menghapus sesi.") },
+      { status: 500 }
+    );
   }
 }

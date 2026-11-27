@@ -3,6 +3,7 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { getDbClient } from "@/lib/db";
 import { PROVIDERS } from "@/lib/ai/providers";
+import { formatSafeServerError } from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -17,7 +18,7 @@ export async function GET() {
 
     return NextResponse.json({
       ok: true,
-      version: "2.0.0-phase1",
+      version: "2.0.0",
       db: "connected",
       bridges: {
         workerMjs: workerExists,
@@ -26,7 +27,9 @@ export async function GET() {
       providers: Object.keys(PROVIDERS)
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Pemeriksaan kesehatan server gagal.") },
+      { status: 500 }
+    );
   }
 }

@@ -1,15 +1,18 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getCurrentUser, getGuestId, resolveServerSavedKey } from "@/lib/auth";
 import { getDb, schema } from "@/lib/db";
 import {
   appendChatMessage,
+  buildPlanOwnerFilter,
   listPlanChatMessages,
   listPlanRevisions,
   snapshotPlanRevision,
   verifyOwnedPlan
 } from "@/lib/plan-history";
+import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
+import { getClientIp } from "@/lib/security";
 import { runAiJsonStage } from "@/lib/plan-engine/ai-runner";
 import {
   parseBriefDoc,
@@ -56,6 +59,13 @@ const RefineRequestSchema = z.object({
 
 export async function POST(req: Request) {
   try {
+    const rl = await checkRateLimitPersistent(`plan-refine:${getClientIp(req)}`, 30, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: `Terlalu banyak permintaan revisi. Coba lagi dalam ${rl.retryAfterSec} detik.` },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
     const raw = await req.json();
     const parsed = RefineRequestSchema.safeParse(raw);
     if (!parsed.success) {
@@ -123,7 +133,8 @@ export async function POST(req: Request) {
         apiKey: resolvedKey,
         model: input.model,
         reasoningEffort: input.reasoningEffort,
-        jsonMode: true
+        jsonMode: true,
+        signal: req.signal
       });
       usage = aiRes.usage;
       latencyMs = aiRes.latencyMs;
@@ -149,6 +160,14 @@ export async function POST(req: Request) {
     let revisions = ownedPlan ? await listPlanRevisions(ownedPlan.id) : [];
 
     if (ownedPlan) {
+      let prevHealth = null;
+      if (ownedPlan.healthJson) {
+        try {
+          prevHealth = JSON.parse(ownedPlan.healthJson);
+        } catch {
+          prevHealth = null;
+        }
+      }
       // Snapshot BEFORE state automatically so user always has 1-click Rollback
       revisionId = await snapshotPlanRevision(
         ownedPlan.id,
@@ -161,10 +180,11 @@ export async function POST(req: Request) {
           prd: bundle.prd || null,
           roadmap: bundle.roadmap || null,
           tasks: bundle.tasks || null,
-          health: ownedPlan.healthJson ? JSON.parse(ownedPlan.healthJson) : null
+          health: prevHealth
         }
       );
 
+      const ownerFilter = buildPlanOwnerFilter(user?.id || null, guestId);
       const db = await getDb();
       await db
         .update(schema.plans)
@@ -178,7 +198,7 @@ export async function POST(req: Request) {
           healthJson: JSON.stringify(result.health),
           updatedAt: new Date()
         })
-        .where(eq(schema.plans.id, ownedPlan.id));
+        .where(ownerFilter ? and(eq(schema.plans.id, ownedPlan.id), ownerFilter) : eq(schema.plans.id, ownedPlan.id));
 
       await appendChatMessage(ownedPlan.id, "user", input.message);
       await appendChatMessage(ownedPlan.id, "assistant", result.reply, {
@@ -216,6 +236,9 @@ export async function POST(req: Request) {
       latencyMs
     });
   } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return NextResponse.json({ ok: false, error: "Revisi dihentikan oleh pengguna." }, { status: 499 });
+    }
     const message = err instanceof Error ? err.message : String(err);
     return NextResponse.json({ ok: false, error: message }, { status: 502 });
   }

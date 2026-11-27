@@ -2,13 +2,13 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser, getGuestId } from "@/lib/auth";
 import { getDb, schema } from "@/lib/db";
-import { verifyOwnedPlan } from "@/lib/plan-history";
-import { isLocalFsBridgeAllowed, validateSafeProjectPath } from "@/lib/security";
+import { buildPlanOwnerFilter, verifyOwnedPlan } from "@/lib/plan-history";
+import { formatSafeServerError, isLocalFsBridgeAllowed, validateSafeProjectPath } from "@/lib/security";
 import {
   buildKickoffPromptV2,
   buildMcpSnippetV2,
@@ -250,6 +250,7 @@ export async function POST(req: Request) {
       const guestId = user ? null : await getGuestId();
       const owned = await verifyOwnedPlan(input.planId, user?.id || null, guestId);
       if (owned) {
+        const ownerFilter = buildPlanOwnerFilter(user?.id || null, guestId);
         const db = await getDb();
         await db
           .update(schema.plans)
@@ -264,7 +265,7 @@ export async function POST(req: Request) {
               : {}),
             updatedAt: new Date()
           })
-          .where(eq(schema.plans.id, owned.id));
+          .where(ownerFilter ? and(eq(schema.plans.id, owned.id), ownerFilter) : eq(schema.plans.id, owned.id));
       }
     }
 
@@ -284,7 +285,9 @@ export async function POST(req: Request) {
       cliOutput
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal menghubungkan folder proyek lokal.") },
+      { status: 500 }
+    );
   }
 }

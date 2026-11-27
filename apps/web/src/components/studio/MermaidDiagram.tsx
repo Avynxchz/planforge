@@ -13,15 +13,9 @@ import {
   ZoomIn,
   ZoomOut
 } from "lucide-react";
+import { sanitizeSvgMarkup } from "@/lib/svg-sanitize";
 import { useTransientFlag } from "@/lib/use-transient-flag";
 import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
-
-function sanitizeSvgMarkup(svg: string): string {
-  return String(svg || "")
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/javascript:/gi, "");
-}
 
 let lastMermaidTone: "day" | "night" | null = null;
 let renderQueue: Promise<unknown> = Promise.resolve();

@@ -19,7 +19,12 @@ import {
 import type { PlanBundle, TaskItem } from "@/lib/plan-engine/schema";
 import { isScaffoldTask } from "@/lib/plan-engine/worker-contract";
 import { detectLiveMcpWorkerProcess } from "@/lib/plan-engine/worker-diagnostics";
-import { isLocalFsBridgeAllowed, validateSafeProjectPath } from "@/lib/security";
+import {
+  formatSafeServerError,
+  isLocalFsBridgeAllowed,
+  safeReadJsonFile,
+  validateSafeProjectPath
+} from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -95,10 +100,14 @@ export async function POST(req: Request) {
       );
     }
 
-    const diskPlan = JSON.parse(fs.readFileSync(planFile, "utf8")) as DiskPlanWithMeta;
-    const diskState: DiskStateExtended = fs.existsSync(stateFile)
-      ? (JSON.parse(fs.readFileSync(stateFile, "utf8")) as DiskStateExtended)
-      : {};
+    const diskPlan = safeReadJsonFile<DiskPlanWithMeta | null>(planFile, null);
+    if (!diskPlan) {
+      return NextResponse.json(
+        { ok: false, error: "File .planforge/plan.json sedang ditulis atau rusak. Coba ulangi sesaat lagi." },
+        { status: 409 }
+      );
+    }
+    const diskState = safeReadJsonFile<DiskStateExtended>(stateFile, {});
     const tasks: TaskItem[] = Array.isArray(diskPlan?.tasks?.tasks) ? diskPlan.tasks!.tasks : [];
     const ledgerTasks = diskState.tasks || {};
 
@@ -257,7 +266,9 @@ export async function POST(req: Request) {
       }
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal memulihkan sesi proyek lokal.") },
+      { status: 500 }
+    );
   }
 }

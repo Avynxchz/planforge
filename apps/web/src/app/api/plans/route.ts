@@ -5,6 +5,7 @@ import { getCurrentUser, getOrCreateGuestId } from "@/lib/auth";
 import { generateId } from "@/lib/crypto";
 import { getDb, schema } from "@/lib/db";
 import { buildPlanOwnerFilter } from "@/lib/plan-history";
+import { formatSafeServerError } from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -99,8 +100,10 @@ export async function GET() {
 
     return NextResponse.json({ ok: true, sessions });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal memuat daftar sesi proyek.") },
+      { status: 500 }
+    );
   }
 }
 
@@ -163,7 +166,9 @@ export async function POST(req: Request) {
       }
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal membuat sesi proyek baru.") },
+      { status: 500 }
+    );
   }
 }

@@ -6,7 +6,7 @@ import {
   parseWebChatBundleText
 } from "@/lib/plan-engine/webchat-bridge";
 import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
-import { getClientIp } from "@/lib/security";
+import { formatSafeServerError, getClientIp } from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -93,7 +93,9 @@ export async function POST(req: Request) {
       stats: result.stats
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal memproses impor hasil Web Chat.") },
+      { status: 500 }
+    );
   }
 }

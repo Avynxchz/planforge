@@ -18,6 +18,8 @@ import {
 import { buildStagePrompt, type TaskChunkFocus } from "@/lib/plan-engine/prompts";
 import type { DomainSelection, PlanBundle, PlanConfig, StarterBlueprintId, TaskItem } from "@/lib/plan-engine/schema";
 import { ensureWorkerReadyPlan } from "@/lib/plan-engine/worker-contract";
+import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
+import { getClientIp } from "@/lib/security";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -56,6 +58,13 @@ const GenerateRequestSchema = z.object({
 
 export async function POST(req: Request) {
   try {
+    const rl = await checkRateLimitPersistent(`plan-generate:${getClientIp(req)}`, 40, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: `Terlalu banyak permintaan generate. Coba lagi dalam ${rl.retryAfterSec} detik.` },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
     const raw = await req.json();
     const parsed = GenerateRequestSchema.safeParse(raw);
     if (!parsed.success) {

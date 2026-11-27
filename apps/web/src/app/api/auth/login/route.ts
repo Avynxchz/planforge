@@ -5,7 +5,7 @@ import { createUserSession, setSessionCookie } from "@/lib/auth";
 import { verifyPassword } from "@/lib/crypto";
 import { getDb, schema } from "@/lib/db";
 import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
-import { getClientIp } from "@/lib/security";
+import { formatSafeServerError, getClientIp } from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -44,7 +44,9 @@ export async function POST(req: Request) {
       user: { id: user.id, email: user.email, name: user.name, role: user.role }
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: formatSafeServerError(err, "Gagal memproses login. Coba lagi sesaat lagi.") },
+      { status: 500 }
+    );
   }
 }
