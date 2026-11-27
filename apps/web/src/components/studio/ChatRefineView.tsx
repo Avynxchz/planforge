@@ -1,20 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowUp,
   ArrowUpRight,
   BookmarkPlus,
   CheckCircle2,
+  FileText,
   GitBranch,
   History,
   KeyRound,
-  MessageSquarePlus,
+  ListChecks,
   RotateCcw,
-  Send,
+  ShieldCheck,
   Sparkles
 } from "lucide-react";
 import type { PrdDoc } from "@/lib/plan-engine/schema";
 import type { ChatMessageItem, RevisionItem, StudioTab } from "../types";
+import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
 
 function formatTimeWib(iso: string): string {
   try {
@@ -29,13 +32,26 @@ function formatTimeWib(iso: string): string {
   }
 }
 
-export function ChatRefineView({
+const SYNC_DISCS: Array<{ key: string; label: string; icon: typeof FileText }> = [
+  { key: "prd", label: "PRD", icon: FileText },
+  { key: "roadmap", label: "Roadmap", icon: GitBranch },
+  { key: "tasks", label: "Tasks", icon: ListChecks },
+  { key: "health", label: "Health", icon: ShieldCheck }
+];
+
+/**
+ * [C6] Chat & Revision Workspace — inspired by uberdesigner agent-thinking & kiln-workspace.
+ * Liquid-glass chat card with pearl orb & 4 sync discs while thinking, 3-tile Patch Summary
+ * receipt cards, pill input bar with circular send arrow, and vertical Version Timeline rail.
+ */
+export const ChatRefineView = memo(function ChatRefineView({
   prd,
   modelLabel,
   messages,
   revisions,
   sending,
   restoringId,
+  surfaceTone = "night",
   onSendMessage,
   onRestoreRevision,
   onSaveManualSnapshot,
@@ -48,12 +64,16 @@ export function ChatRefineView({
   revisions: RevisionItem[];
   sending: boolean;
   restoringId: string | null;
+  surfaceTone?: StudioSurfaceTone;
   onSendMessage: (message: string) => void;
   onRestoreRevision: (revisionId: string) => void;
   onSaveManualSnapshot: () => void;
   onOpenByok: () => void;
   onJumpTab: (tab: StudioTab) => void;
 }) {
+  const isDay = surfaceTone === "day";
+  const isNight = surfaceTone === "night";
+
   const [draft, setDraft] = useState("");
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -84,18 +104,59 @@ export function ChatRefineView({
     onSendMessage(clean);
   }
 
+  // Dual-Theme Surface Tokens (60 FPS zero heavy backdrop-filter)
+  const cardCls = isDay
+    ? "pf-kiln-card-day text-[#0f172a]"
+    : isNight
+      ? "pf-kiln-card-night text-white"
+      : "glass-panel text-white";
+  const dividerCls = isDay ? "border-[#0f172a]/[0.075]" : "border-white/[0.075]";
+  const headingCls = isDay ? "text-[#0f172a]" : "text-white";
+  const mutedCls = isDay ? "text-[#475569]" : "text-slate-400";
+  const subtleCls = isDay ? "text-[#64748b]" : "text-slate-500";
+  const pillBtnCls = isDay
+    ? "border-slate-200 bg-white text-[#334155] hover:border-slate-300 hover:bg-slate-50 hover:text-[#0f172a]"
+    : "border-white/14 bg-white/[0.05] text-slate-200 hover:border-white/25 hover:bg-white/[0.11] hover:text-white";
+
   return (
-    <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_330px]">
-      {/* Left: Interactive Chat Refinement Thread */}
-      <div className="glass-panel flex min-h-[460px] flex-col overflow-hidden rounded-2xl lg:max-h-[76vh] lg:min-h-[590px]">
-        {/* Top Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      {/* Left: Agent-Thinking Liquid-Glass Chat Workspace */}
+      <section
+        className={`relative flex min-h-[480px] flex-col overflow-hidden rounded-[24px] lg:max-h-[76vh] lg:min-h-[600px] ${cardCls}`}
+      >
+        {/* Subtle top atmospheric wash (zero-blur radial gradient) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-44"
+          style={{
+            background: isDay
+              ? "radial-gradient(ellipse 64% 85% at 50% 0%, rgba(59, 130, 246, 0.08), transparent 72%)"
+              : "radial-gradient(ellipse 64% 85% at 50% 0%, rgba(255, 255, 255, 0.065), transparent 72%)"
+          }}
+        />
+
+        {/* Minimalist Agent-Thinking Header Bar */}
+        <div
+          className={`relative z-10 flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3.5 ${dividerCls}`}
+        >
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-400/30 bg-teal-500/12 px-2.5 py-0.5 font-mono text-[10.5px] text-teal-300">
-              <GitBranch className="h-3 w-3" />
-              Auto-Sync Cascade: AKTIF
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-medium ${
+                isDay
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : "border-emerald-400/30 bg-emerald-500/12 text-emerald-300"
+              }`}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span>Auto-Sync Cascade</span>
             </span>
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10.5px] text-[#a5a8b8]">
+            <span
+              className={`rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] ${
+                isDay
+                  ? "border-slate-200 bg-slate-50 text-[#475569]"
+                  : "border-white/10 bg-white/[0.04] text-slate-300"
+              }`}
+            >
               storage: {prd.storage_mode}
             </span>
           </div>
@@ -103,39 +164,92 @@ export function ChatRefineView({
           <button
             type="button"
             onClick={onOpenByok}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-[11px] text-[#cfd4e6] transition hover:bg-white/10 hover:text-white"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] transition ${pillBtnCls}`}
           >
-            <KeyRound className="h-3 w-3 text-[var(--accent)]" />
+            <KeyRound className={`h-3 w-3 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
             <span className="max-w-[170px] truncate">{modelLabel}</span>
           </button>
         </div>
 
-        {/* Message List */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-4">
+        {/* Message Thread */}
+        <div className="relative z-10 flex-1 space-y-4 overflow-y-auto px-5 py-5">
           {messages.length === 0 ? (
-            <div className="mx-auto flex max-w-lg flex-col items-center py-8 text-center">
-              <div className="mb-3 grid h-11 w-11 place-items-center rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]">
-                <MessageSquarePlus className="h-5 w-5" />
+            /* Centered Agent-Thinking Welcome Orb + 2x2 Quick Prompts */
+            <div className="mx-auto flex max-w-xl flex-col items-center py-6 text-center">
+              <div className="relative mb-5 grid h-16 w-16 place-items-center" aria-hidden="true">
+                <span
+                  className={`absolute inset-0 rounded-full border ${
+                    isDay ? "border-blue-200/80" : "border-white/14"
+                  }`}
+                />
+                <span
+                  className={`absolute inset-2 rounded-full border border-dashed ${
+                    isDay ? "border-blue-300/70" : "border-white/20"
+                  }`}
+                />
+                <span
+                  className={`relative h-9 w-9 rounded-full ${
+                    isDay ? "pf-pearl-orb-day" : "pf-pearl-orb-night"
+                  }`}
+                />
               </div>
-              <h3 className="text-base font-semibold text-white">Revisi Rencana Lewat Chat</h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-[#a5a8b8]">
+
+              <h3 className={`font-display text-lg font-bold tracking-tight ${headingCls}`}>
+                Revisi Rencana Lewat Chat
+              </h3>
+              <p className={`mt-2 max-w-md text-xs leading-relaxed ${mutedCls}`}>
                 Minta tambah/hapus fitur, ubah arsitektur ke{" "}
-                <code className="rounded bg-white/10 px-1 py-0.5 text-white">localStorage</code>{" "}
+                <code
+                  className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+                    isDay ? "bg-slate-100 text-[#0f172a]" : "bg-white/10 text-white"
+                  }`}
+                >
+                  localStorage
+                </code>{" "}
                 tanpa backend, atau rapikan scope.{" "}
-                <strong className="text-white">Cascade Auto-Sync</strong> otomatis menyelaraskan PRD,
-                Roadmap, dan Tasks sekaligus menyimpan snapshot revisi sebelum berubah.
+                <strong className={headingCls}>Cascade Auto-Sync</strong> menyelaraskan PRD, Roadmap,
+                Tasks &amp; Health sekaligus mencadangkan snapshot otomatis.
               </p>
 
-              <div className="mt-5 grid w-full grid-cols-1 gap-2 text-left sm:grid-cols-2">
+              {/* 4 Sync Target Pills */}
+              <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+                {SYNC_DISCS.map((d) => {
+                  const Icon = d.icon;
+                  return (
+                    <span
+                      key={d.key}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] ${
+                        isDay
+                          ? "border-slate-200 bg-slate-50 text-[#475569]"
+                          : "border-white/10 bg-white/[0.04] text-slate-300"
+                      }`}
+                    >
+                      <Icon className="h-2.5 w-2.5" />
+                      <span>{d.label}</span>
+                    </span>
+                  );
+                })}
+              </div>
+
+              {/* 2x2 Quick Refinement Cards */}
+              <div className="mt-6 grid w-full grid-cols-1 gap-2.5 text-left sm:grid-cols-2">
                 {quickPrompts.map((prompt, idx) => (
                   <button
                     key={idx}
                     type="button"
                     disabled={sending}
                     onClick={() => onSendMessage(prompt)}
-                    className="group flex items-start gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs text-[#cfd4e6] transition hover:border-[var(--accent-border)] hover:bg-white/[0.07] hover:text-white disabled:opacity-45"
+                    className={`group flex items-start gap-2.5 rounded-2xl border p-3.5 text-xs transition disabled:opacity-45 ${
+                      isDay
+                        ? "border-slate-200/90 bg-slate-50/75 text-[#334155] hover:border-blue-300 hover:bg-white hover:text-[#0f172a]"
+                        : "border-white/[0.09] bg-white/[0.025] text-slate-300 hover:border-white/25 hover:bg-white/[0.06] hover:text-white"
+                    }`}
                   >
-                    <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                    <Sparkles
+                      className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                        isDay ? "text-[#2563eb]" : "text-slate-300 group-hover:text-white"
+                      }`}
+                    />
                     <span className="leading-snug">{prompt}</span>
                   </button>
                 ))}
@@ -145,12 +259,15 @@ export function ChatRefineView({
             messages.map((msg) => {
               if (msg.role === "system") {
                 return (
-                  <div
-                    key={msg.id}
-                    className="flex items-center justify-center gap-2 py-1 text-center text-[11px] text-[#8d92a6]"
-                  >
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1">
-                      <History className="h-3 w-3 text-[var(--teal)]" />
+                  <div key={msg.id} className="flex items-center justify-center py-1 text-center text-[11px]">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[10.5px] ${
+                        isDay
+                          ? "border-slate-200 bg-slate-50 text-[#475569]"
+                          : "border-white/10 bg-white/[0.04] text-slate-400"
+                      }`}
+                    >
+                      <History className={`h-3 w-3 ${isDay ? "text-[#2563eb]" : "text-emerald-300"}`} />
                       <span>{msg.content}</span>
                     </span>
                   </div>
@@ -161,20 +278,81 @@ export function ChatRefineView({
               return (
                 <div key={msg.id} className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}>
                   <div
-                    className={`max-w-[88%] rounded-2xl px-4 py-3 text-xs leading-relaxed ${
+                    className={`max-w-[88%] rounded-[20px] px-4 py-3 text-xs leading-relaxed ${
                       isUser
-                        ? "border border-[var(--accent-border)] bg-[var(--accent-soft)] text-white"
-                        : "border border-white/10 bg-[#121524]/92 text-[#e1e5f5]"
+                        ? isDay
+                          ? "bg-[#0f172a] text-white shadow-sm"
+                          : "bg-white font-medium text-[#090b10] shadow-[0_6px_22px_rgba(255,255,255,0.12)]"
+                        : isDay
+                          ? "border border-slate-200/95 bg-slate-50/85 text-[#1e293b]"
+                          : "border border-white/[0.10] bg-white/[0.04] text-slate-100"
                     }`}
                   >
+                    {!isUser && (
+                      <div className="mb-1.5 flex items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className={`h-3.5 w-3.5 rounded-full ${
+                            isDay ? "pf-pearl-orb-day" : "pf-pearl-orb-night"
+                          }`}
+                        />
+                        <span className={`font-mono text-[10px] font-semibold uppercase tracking-wider ${subtleCls}`}>
+                          Arsitek PlanForge
+                        </span>
+                      </div>
+                    )}
+
                     <p className="whitespace-pre-wrap">{msg.content}</p>
 
-                    {/* Cascade Auto-Sync Receipt Card */}
+                    {/* Agent-Thinking 3-Tile Cascade Auto-Sync Receipt Card */}
                     {!isUser && msg.patchSummary && (
-                      <div className="mt-3 rounded-xl border border-white/10 bg-black/30 p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div
+                        className={`mt-3.5 overflow-hidden rounded-2xl border ${
+                          isDay ? "border-slate-200 bg-white" : "border-white/10 bg-[#090b11]"
+                        }`}
+                      >
+                        {/* 3-Tile Stat Strip */}
+                        <div className={`grid grid-cols-3 divide-x border-b ${dividerCls}`}>
+                          <div className="px-3 py-2.5">
+                            <span className={`block font-mono text-[9.5px] uppercase ${subtleCls}`}>
+                              Patch
+                            </span>
+                            <strong className={`mt-0.5 block font-mono text-sm tabular-nums ${headingCls}`}>
+                              {msg.patchSummary.appliedPatches}
+                            </strong>
+                          </div>
+                          <div className={`px-3 py-2.5 ${dividerCls}`}>
+                            <span className={`block font-mono text-[9.5px] uppercase ${subtleCls}`}>
+                              Skor Health
+                            </span>
+                            <strong
+                              className={`mt-0.5 block font-mono text-sm tabular-nums ${
+                                isDay ? "text-emerald-700" : "text-emerald-300"
+                              }`}
+                            >
+                              {msg.patchSummary.beforeScore != null && msg.patchSummary.afterScore != null
+                                ? `${msg.patchSummary.beforeScore} -> ${msg.patchSummary.afterScore}`
+                                : msg.patchSummary.afterScore ?? "—"}
+                            </strong>
+                          </div>
+                          <div className={`px-3 py-2.5 ${dividerCls}`}>
+                            <span className={`block font-mono text-[9.5px] uppercase ${subtleCls}`}>
+                              Tersinkron
+                            </span>
+                            <strong className={`mt-0.5 block font-mono text-sm tabular-nums ${headingCls}`}>
+                              {msg.patchSummary.changedStages.length} tahap
+                            </strong>
+                          </div>
+                        </div>
+
+                        {/* Jump Stage Pills + Sync Log */}
+                        <div className="p-3">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-emerald-300">
+                            <span
+                              className={`inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase ${
+                                isDay ? "text-emerald-700" : "text-emerald-300"
+                              }`}
+                            >
                               <CheckCircle2 className="h-3 w-3" />
                               Auto-Sync
                             </span>
@@ -187,7 +365,7 @@ export function ChatRefineView({
                                   key={st}
                                   type="button"
                                   onClick={() => onJumpTab(validTab)}
-                                  className="inline-flex items-center gap-0.5 rounded-md border border-white/12 bg-white/[0.06] px-2 py-0.5 font-mono text-[10px] uppercase text-[#cfd4e6] transition hover:border-[var(--accent-border)] hover:text-white"
+                                  className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase transition ${pillBtnCls}`}
                                 >
                                   <span>{st}</span>
                                   <ArrowUpRight className="h-2.5 w-2.5" />
@@ -196,27 +374,25 @@ export function ChatRefineView({
                             })}
                           </div>
 
-                          {msg.patchSummary.afterScore != null && (
-                            <span className="font-mono text-[10.5px] text-emerald-300">
-                              Health {msg.patchSummary.afterScore}
-                            </span>
+                          {msg.patchSummary.syncLog.length > 0 && (
+                            <ul className={`mt-2.5 space-y-1 border-t pt-2 text-[11px] ${dividerCls} ${mutedCls}`}>
+                              {msg.patchSummary.syncLog.map((line, i) => (
+                                <li key={i} className="flex items-start gap-1.5">
+                                  <span
+                                    className={`mt-1.5 h-1 w-1 shrink-0 rounded-full ${
+                                      isDay ? "bg-[#2563eb]" : "bg-emerald-400"
+                                    }`}
+                                  />
+                                  <span>{line}</span>
+                                </li>
+                              ))}
+                            </ul>
                           )}
                         </div>
-
-                        {msg.patchSummary.syncLog.length > 0 && (
-                          <ul className="mt-2 space-y-1 border-t border-white/8 pt-2 text-[11px] text-[#a5a8b8]">
-                            {msg.patchSummary.syncLog.map((line, i) => (
-                              <li key={i} className="flex items-start gap-1.5">
-                                <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[var(--teal)]" />
-                                <span>{line}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
                       </div>
                     )}
                   </div>
-                  <span className="mt-1 px-1 font-mono text-[10px] text-[#6e7285]">
+                  <span className={`mt-1 px-1.5 font-mono text-[10px] ${subtleCls}`}>
                     {isUser ? "Kamu" : "Arsitek PlanForge"} · {formatTimeWib(msg.createdAt)}
                   </span>
                 </div>
@@ -224,23 +400,95 @@ export function ChatRefineView({
             })
           )}
 
+          {/* Active Thinking State: Agent-Thinking Pearl Orb + 4 Sync Discs + Shimmer */}
           {sending && (
-            <div className="rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3.5 text-xs">
-              <div className="mb-2 flex items-center gap-2 font-medium text-white">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--accent)]" />
-                <span>Menyusun revisi &amp; menyelaraskan PRD &lt;-&gt; Roadmap &lt;-&gt; Tasks...</span>
+            <div
+              className={`rounded-2xl border p-4 ${
+                isDay
+                  ? "border-blue-200 bg-blue-50/75"
+                  : "border-white/14 bg-white/[0.04]"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5">
+                  <div className="relative grid h-10 w-10 shrink-0 place-items-center" aria-hidden="true">
+                    <span
+                      className={`pf-orbit-spin absolute inset-0 rounded-full border ${
+                        isDay ? "border-[#2563eb]/30" : "border-white/20"
+                      }`}
+                    >
+                      <span
+                        className={`absolute -top-0.5 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full ${
+                          isDay ? "bg-[#2563eb]" : "bg-white"
+                        }`}
+                      />
+                    </span>
+                    <span
+                      className={`relative h-6 w-6 rounded-full ${
+                        isDay ? "pf-pearl-orb-day" : "pf-pearl-orb-night"
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <strong
+                      className={`block text-xs font-semibold ${
+                        isDay ? "pf-text-shimmer-day" : "pf-text-shimmer-night"
+                      }`}
+                    >
+                      Menyusun revisi &amp; menyelaraskan dokumen proyek...
+                    </strong>
+                    <span className={`font-mono text-[10.5px] ${subtleCls}`}>
+                      Cascade Auto-Sync + Auto-Snapshot aktif
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {SYNC_DISCS.map((d) => {
+                    const Icon = d.icon;
+                    return (
+                      <span
+                        key={d.key}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
+                          isDay
+                            ? "border-blue-200 bg-white text-[#1d4ed8]"
+                            : "border-white/16 bg-white/10 text-white"
+                        }`}
+                      >
+                        <Icon className="h-2.5 w-2.5" />
+                        <span>{d.label}</span>
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
-                <div className="pf-shimmer-bar h-full w-2/3 rounded-full" />
+
+              <div
+                className={`relative mt-3 h-1 w-full overflow-hidden rounded-full ${
+                  isDay ? "bg-blue-200/70" : "bg-white/10"
+                }`}
+              >
+                <div className="pf-shimmer-bar absolute inset-y-0 left-0 w-2/5 rounded-full" />
               </div>
             </div>
           )}
+
           <div ref={endRef} />
         </div>
 
-        {/* Bottom Composer */}
-        <div className="border-t border-white/10 bg-[#0d0f18]/80 p-3">
-          <div className="flex items-end gap-2 rounded-2xl border border-white/12 bg-white/[0.04] p-2 focus-within:border-[var(--accent-border)]">
+        {/* Bottom Agent-Thinking Pill Composer Bar */}
+        <div
+          className={`relative z-10 border-t p-3.5 ${dividerCls} ${
+            isDay ? "bg-slate-50/75" : "bg-[#090b11]"
+          }`}
+        >
+          <div
+            className={`flex items-end gap-2 rounded-[22px] border p-2 pl-3.5 transition ${
+              isDay
+                ? "border-slate-200/95 bg-white focus-within:border-[#2563eb]"
+                : "border-white/[0.12] bg-white/[0.04] focus-within:border-white/30"
+            }`}
+          >
             <textarea
               rows={2}
               value={draft}
@@ -252,32 +500,49 @@ export function ChatRefineView({
                   handleSubmit();
                 }
               }}
-              placeholder="Contoh: Ubah jadi client-side localStorage tanpa backend, atau Tambahkan fitur Export PDF..."
-              className="max-h-32 min-h-[42px] flex-1 resize-none border-0 bg-transparent px-2 py-1 text-xs text-white placeholder-[#6e7285] outline-none"
+              placeholder="Tulis revisi rencana — mis. Ubah jadi client-side localStorage, atau Tambahkan fitur Export PDF..."
+              className={`max-h-32 min-h-[42px] flex-1 resize-none border-0 bg-transparent py-1 text-xs leading-relaxed outline-none ${
+                isDay
+                  ? "text-[#0f172a] placeholder-slate-400"
+                  : "text-white placeholder-slate-500"
+              }`}
             />
             <button
               type="button"
               disabled={sending || !draft.trim()}
               onClick={handleSubmit}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-white px-3.5 text-xs font-semibold text-[#0e0f15] transition hover:bg-[#e3e6f2] disabled:opacity-40"
+              title="Kirim revisi (Enter)"
+              aria-label="Kirim revisi"
+              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-40 ${
+                draft.trim()
+                  ? isDay
+                    ? "bg-[#0f172a] text-white hover:bg-[#1e293b]"
+                    : "bg-white text-[#090b10] shadow-[0_0_20px_rgba(255,255,255,0.28)] hover:bg-slate-100"
+                  : isDay
+                    ? "bg-slate-200 text-slate-500"
+                    : "border border-white/14 bg-white/[0.08] text-slate-400"
+              }`}
             >
-              <Send className="h-3.5 w-3.5" />
-              <span>Kirim</span>
+              <ArrowUp className="h-4 w-4" />
             </button>
           </div>
-          <p className="mt-1.5 px-1 text-[10.5px] text-[#6e7285]">
+          <p className={`mt-1.5 px-1.5 text-[10.5px] ${subtleCls}`}>
             Setiap revisi otomatis mencadangkan versi sebelumnya ke Riwayat Revisi (1-klik Pulihkan).
           </p>
         </div>
-      </div>
+      </section>
 
-      {/* Right: Revision History Timeline */}
-      <aside className="glass-panel flex max-h-[76vh] flex-col overflow-hidden rounded-2xl">
-        <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+      {/* Right: Kiln / Ferro Vertical Version Timeline */}
+      <aside className={`flex max-h-[76vh] flex-col overflow-hidden rounded-[24px] ${cardCls}`}>
+        <div className={`flex items-center justify-between gap-2 border-b px-5 py-3.5 ${dividerCls}`}>
           <div className="flex items-center gap-2">
-            <History className="h-4 w-4 text-[var(--accent)]" />
-            <h3 className="text-xs font-semibold text-white">Riwayat Revisi</h3>
-            <span className="rounded-full bg-white/[0.08] px-2 py-0.5 font-mono text-[10px] text-[#cfd4e6]">
+            <History className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
+            <h3 className={`text-xs font-semibold ${headingCls}`}>Riwayat Revisi</h3>
+            <span
+              className={`rounded-full px-2 py-0.5 font-mono text-[10px] tabular-nums ${
+                isDay ? "bg-slate-100 text-[#475569]" : "bg-white/[0.08] text-slate-300"
+              }`}
+            >
               {revisions.length}
             </span>
           </div>
@@ -286,66 +551,131 @@ export function ChatRefineView({
             disabled={sending || Boolean(restoringId)}
             onClick={onSaveManualSnapshot}
             title="Simpan snapshot manual sebelum bereksperimen"
-            className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.05] px-2 py-1 text-[11px] text-[#cfd4e6] transition hover:bg-white/12 hover:text-white disabled:opacity-45"
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-45 ${pillBtnCls}`}
           >
-            <BookmarkPlus className="h-3 w-3 text-[var(--teal)]" />
+            <BookmarkPlus className={`h-3 w-3 ${isDay ? "text-[#2563eb]" : "text-emerald-300"}`} />
             <span>Snapshot</span>
           </button>
         </div>
 
-        <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">
+        <div className="flex-1 overflow-y-auto p-4">
           {revisions.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/10 p-5 text-center text-xs text-[#6e7285]">
-              Belum ada snapshot revisi. Snapshot otomatis dibuat setiap kali kamu merevisi rencana lewat chat atau klik tombol Snapshot di atas.
+            <div
+              className={`rounded-2xl border border-dashed p-5 text-center text-xs leading-relaxed ${
+                isDay ? "border-slate-200 text-slate-500" : "border-white/10 text-slate-500"
+              }`}
+            >
+              Belum ada snapshot revisi. Snapshot otomatis dibuat setiap kali kamu merevisi rencana lewat
+              chat atau klik tombol <strong className={headingCls}>Snapshot</strong> di atas.
             </div>
           ) : (
-            revisions.map((rev, idx) => {
-              const isRestoring = restoringId === rev.id;
-              return (
-                <div
-                  key={rev.id}
-                  className="rounded-xl border border-white/10 bg-white/[0.025] p-3 text-xs transition hover:border-white/20"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-mono text-[10px] text-[var(--accent)]">
-                      REV #{revisions.length - idx}
-                    </span>
-                    <span className="font-mono text-[10px] text-[#6e7285]">
-                      {formatTimeWib(rev.createdAt)}
-                    </span>
-                  </div>
-                  <p className="mt-1 line-clamp-2 font-medium text-white">{rev.note}</p>
+            <div className="relative space-y-3 pl-4">
+              {/* Vertical Timeline Rail */}
+              <span
+                aria-hidden="true"
+                className={`absolute bottom-3 left-[5px] top-3 w-px ${
+                  isDay ? "bg-slate-200" : "bg-white/12"
+                }`}
+              />
 
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-[#a5a8b8]">
-                    <span className="rounded bg-white/[0.05] px-1.5 py-0.5">
-                      {rev.featuresCount} fitur
-                    </span>
-                    <span className="rounded bg-white/[0.05] px-1.5 py-0.5">
-                      {rev.tasksCount} task
-                    </span>
-                    <span className="rounded bg-white/[0.05] px-1.5 py-0.5">{rev.storageMode}</span>
-                    {rev.score != null && (
-                      <span className="rounded bg-emerald-500/12 px-1.5 py-0.5 text-emerald-300">
-                        skor {rev.score}
-                      </span>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={sending || Boolean(restoringId)}
-                    onClick={() => onRestoreRevision(rev.id)}
-                    className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-medium text-[#cfd4e6] transition hover:border-[var(--accent-border)] hover:bg-white/10 hover:text-white disabled:opacity-45"
+              {revisions.map((rev, idx) => {
+                const isRestoring = restoringId === rev.id;
+                const isLatest = idx === 0;
+                return (
+                  <div
+                    key={rev.id}
+                    className={`relative rounded-2xl border p-3.5 text-xs transition ${
+                      isDay
+                        ? "border-slate-200/90 bg-slate-50/70 hover:border-blue-300 hover:bg-white"
+                        : "border-white/[0.09] bg-white/[0.025] hover:border-white/22 hover:bg-white/[0.045]"
+                    }`}
                   >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>{isRestoring ? "Memulihkan..." : "Pulihkan Versi Ini"}</span>
-                  </button>
-                </div>
-              );
-            })
+                    {/* Timeline Node Dot */}
+                    <span
+                      aria-hidden="true"
+                      className={`absolute -left-[15px] top-4 h-2.5 w-2.5 rounded-full border-2 ${
+                        isLatest
+                          ? isDay
+                            ? "border-white bg-[#2563eb]"
+                            : "border-[#0c0e14] bg-emerald-400"
+                          : isDay
+                            ? "border-white bg-slate-300"
+                            : "border-[#0c0e14] bg-slate-600"
+                      }`}
+                    />
+
+                    <div className="flex items-start justify-between gap-2">
+                      <span
+                        className={`font-mono text-[10px] font-semibold ${
+                          isLatest
+                            ? isDay
+                              ? "text-[#2563eb]"
+                              : "text-emerald-300"
+                            : subtleCls
+                        }`}
+                      >
+                        REV #{revisions.length - idx}
+                      </span>
+                      <span className={`font-mono text-[10px] ${subtleCls}`}>
+                        {formatTimeWib(rev.createdAt)}
+                      </span>
+                    </div>
+
+                    <p className={`mt-1 line-clamp-2 font-medium leading-snug ${headingCls}`}>
+                      {rev.note}
+                    </p>
+
+                    <div className={`mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[10px] ${mutedCls}`}>
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 ${
+                          isDay ? "bg-slate-200/70" : "bg-white/[0.06]"
+                        }`}
+                      >
+                        {rev.featuresCount} fitur
+                      </span>
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 ${
+                          isDay ? "bg-slate-200/70" : "bg-white/[0.06]"
+                        }`}
+                      >
+                        {rev.tasksCount} task
+                      </span>
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 ${
+                          isDay ? "bg-slate-200/70" : "bg-white/[0.06]"
+                        }`}
+                      >
+                        {rev.storageMode}
+                      </span>
+                      {rev.score != null && (
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 font-semibold ${
+                            isDay
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-emerald-500/15 text-emerald-300"
+                          }`}
+                        >
+                          skor {rev.score}
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={sending || Boolean(restoringId)}
+                      onClick={() => onRestoreRevision(rev.id)}
+                      className={`mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-medium transition disabled:opacity-45 ${pillBtnCls}`}
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>{isRestoring ? "Memulihkan..." : "Pulihkan Versi Ini"}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       </aside>
     </div>
   );
-}
+});

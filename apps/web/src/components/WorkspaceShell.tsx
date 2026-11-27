@@ -1219,7 +1219,8 @@ export function WorkspaceShell() {
       (studioTab === "brief" ||
         studioTab === "roadmap" ||
         studioTab === "tasks" ||
-        studioTab === "health"));
+        studioTab === "health" ||
+        studioTab === "chat"));
   const surfaceTone: StudioSurfaceTone =
     theme === "night" ? "night" : isDaySurfaceReady ? "day" : "twilight";
 
@@ -1667,6 +1668,7 @@ export function WorkspaceShell() {
                             revisions={revisions}
                             sending={refining}
                             restoringId={restoringRevId}
+                            surfaceTone={surfaceTone}
                             onSendMessage={(msg) => void handleSendRefine(msg)}
                             onRestoreRevision={(revId) => void handleRestoreRevision(revId)}
                             onSaveManualSnapshot={() => void handleManualSnapshot()}
@@ -1677,10 +1679,11 @@ export function WorkspaceShell() {
                             onJumpTab={(t) => setStudioTab(t)}
                           />
                         ) : (
-                          <div className="glass-panel rounded-2xl p-6">
+                          <div className={emptyWrapperCls}>
                             <EmptyStageView
                               label="Bangun PRD dulu sebelum revisi chat"
                               desc="Setelah PRD dan rencana awal tersedia, kamu bisa merevisi fitur, tech stack, atau storage mode lewat Chat dengan Auto-Sync Cascade & Riwayat Revisi."
+                              surfaceTone={surfaceTone}
                               onRun={() => {
                                 const st = getNextMissingStage(plan);
                                 void runPipelineFrom(st, plan, byok, st !== "clarify");
