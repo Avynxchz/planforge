@@ -32,10 +32,12 @@ import {
   type ModelCatalogItem,
   type ProviderId
 } from "@/lib/ai/providers";
+import type { PlanForgeTheme } from "@/lib/theme-context";
 import type { AuthUser, ByokConfig, ReasoningEffort, StageKey } from "./types";
 
 interface ByokModalProps {
   open: boolean;
+  theme?: PlanForgeTheme;
   initialStage?: StageKey;
   user: AuthUser | null;
   config: ByokConfig;
@@ -66,6 +68,7 @@ function supportsExtendedReasoning(modelId: string): boolean {
 
 export function ByokModal({
   open,
+  theme = "night",
   initialStage = "clarify",
   user,
   config,
@@ -73,6 +76,7 @@ export function ByokModal({
   onClose,
   onToast
 }: ByokModalProps) {
+  const isDay = theme === "day";
   const [activeStage, setActiveStage] = useState<StageKey>(initialStage);
   const [showKey, setShowKey] = useState(false);
 
@@ -698,9 +702,21 @@ export function ByokModal({
   const scanPct =
     scanProgress.total > 0 ? Math.round((scanProgress.done / scanProgress.total) * 100) : 0;
 
+  const inputCls = isDay
+    ? "rounded-xl border border-[#0f172a]/[0.11] bg-white text-[#0f172a] placeholder-[#94a3b8] outline-none focus:border-[#2563eb] disabled:opacity-50"
+    : "rounded-xl border border-white/12 bg-[#080a0f] text-white placeholder-slate-500 outline-none focus:border-white/30 disabled:opacity-50";
+  const primaryBtnCls = isDay
+    ? "bg-[#0f172a] text-white hover:bg-[#1e293b]"
+    : "bg-white text-[#090b10] hover:bg-slate-100";
+  const secondaryBtnCls = isDay
+    ? "border-[#0f172a]/[0.11] bg-white text-[#334155] hover:bg-[#f8fafc] hover:text-[#0f172a]"
+    : "border-white/14 bg-white/[0.06] text-white hover:bg-white/12";
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${
+        isDay ? "bg-[#0f172a]/35" : "bg-black/75"
+      }`}
       onClick={() => {
         onChange({ ...configRef.current, apiKey: keyDraft, baseUrl: baseUrlDraft });
         onClose();
@@ -710,21 +726,44 @@ export function ByokModal({
         role="dialog"
         aria-modal="true"
         aria-label="BYOK dan Model Studio"
-        className="glass-strong flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl"
+        className={`flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-[24px] border shadow-2xl ${
+          isDay
+            ? "border-[#0f172a]/[0.10] bg-white"
+            : "border-white/12 bg-[#0c0e14]"
+        }`}
+        style={{ contain: "layout style" }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-white/10 px-6 py-4">
+        <div
+          className={`flex items-start justify-between gap-3 border-b px-6 py-4 ${
+            isDay ? "border-[#0f172a]/[0.08]" : "border-white/[0.08]"
+          }`}
+        >
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold text-white">BYOK &amp; Model Studio</h2>
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+              <h2
+                className={`font-display text-base font-bold tracking-[-0.015em] ${
+                  isDay ? "text-[#0f172a]" : "text-white"
+                }`}
+              >
+                BYOK &amp; Model Studio
+              </h2>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                  isDay
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+                }`}
+              >
                 <ShieldCheck className="h-3 w-3" />
-                Anti-CORS Proxy + Radar Scanner
+                <span>Anti-CORS Proxy + Radar Scanner</span>
               </span>
             </div>
-            <p className="mt-0.5 text-xs text-[#a5a8b8]">
-              Scan cepat 16 model unggulan atau klik <strong className="text-white">Scan Semua</strong> untuk memindai seluruh katalog chat secara bertahap.
+            <p className={`mt-0.5 text-xs ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
+              Scan cepat 16 model unggulan atau klik{" "}
+              <strong className={isDay ? "text-[#0f172a]" : "text-white"}>Scan Semua</strong> untuk
+              memindai seluruh katalog chat secara bertahap.
             </p>
           </div>
           <button
@@ -734,7 +773,11 @@ export function ByokModal({
               onClose();
             }}
             aria-label="Tutup BYOK Studio"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#a5a8b8] hover:bg-white/10 hover:text-white"
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition ${
+              isDay
+                ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#64748b] hover:text-[#0f172a]"
+                : "border-white/10 bg-white/[0.04] text-slate-400 hover:text-white"
+            }`}
           >
             <X className="h-4 w-4" />
           </button>
@@ -743,14 +786,26 @@ export function ByokModal({
         {/* Body */}
         <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
           {/* Provider & Key Panel */}
-          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+          <section
+            className={`rounded-2xl border p-4 ${
+              isDay
+                ? "border-[#0f172a]/[0.08] bg-[#f8fafc]"
+                : "border-white/10 bg-white/[0.025]"
+            }`}
+          >
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block">
-                <span className="mb-1 block text-xs text-[#a5a8b8]">Provider AI</span>
+                <span
+                  className={`mb-1 block font-mono text-[10px] uppercase tracking-[0.08em] ${
+                    isDay ? "text-[#475569]" : "text-slate-400"
+                  }`}
+                >
+                  Provider AI
+                </span>
                 <select
                   value={config.provider}
                   onChange={(e) => updateProvider(e.target.value as ProviderId)}
-                  className="w-full rounded-xl border border-white/12 bg-[#0a0b11]/90 px-3 py-2 text-sm text-white outline-none focus:border-white/30"
+                  className={`w-full px-3 py-2 text-sm ${inputCls}`}
                 >
                   {Object.values(PROVIDERS).map((p) => (
                     <option key={p.id} value={p.id}>
@@ -761,7 +816,13 @@ export function ByokModal({
               </label>
 
               <label className="block">
-                <span className="mb-1 block text-xs text-[#a5a8b8]">Base URL</span>
+                <span
+                  className={`mb-1 block font-mono text-[10px] uppercase tracking-[0.08em] ${
+                    isDay ? "text-[#475569]" : "text-slate-400"
+                  }`}
+                >
+                  Base URL
+                </span>
                 <input
                   type="text"
                   value={baseUrlDraft}
@@ -771,16 +832,26 @@ export function ByokModal({
                     syncDraftToParent(keyDraft, val, false);
                   }}
                   disabled={config.provider === "demo"}
-                  className="w-full rounded-xl border border-white/12 bg-[#0a0b11]/90 px-3 py-2 font-mono text-xs text-white outline-none focus:border-white/30 disabled:opacity-50"
+                  className={`w-full px-3 py-2 font-mono text-xs ${inputCls}`}
                 />
               </label>
             </div>
 
             <div className="mt-3">
               <div className="mb-1 flex items-center justify-between gap-2">
-                <span className="text-xs text-[#a5a8b8]">API Key</span>
+                <span
+                  className={`font-mono text-[10px] uppercase tracking-[0.08em] ${
+                    isDay ? "text-[#475569]" : "text-slate-400"
+                  }`}
+                >
+                  API Key
+                </span>
                 {savedHint && (
-                  <span className="font-mono text-[11px] text-emerald-300">
+                  <span
+                    className={`font-mono text-[11px] ${
+                      isDay ? "text-emerald-700" : "text-emerald-300"
+                    }`}
+                  >
                     Tersimpan di Vault: {savedHint}
                   </span>
                 )}
@@ -796,14 +867,22 @@ export function ByokModal({
                       setKeyDraft(val);
                       syncDraftToParent(val, baseUrlDraft, true);
                     }}
-                    placeholder={savedHint ? `Tersimpan (${savedHint}) — isi hanya jika ingin ganti` : profile.placeholder}
-                    className="w-full rounded-xl border border-white/12 bg-[#0a0b11]/90 py-2 pl-3 pr-9 font-mono text-xs text-white outline-none focus:border-white/30 disabled:opacity-50"
+                    placeholder={
+                      savedHint
+                        ? `Tersimpan (${savedHint}) — isi hanya jika ingin ganti`
+                        : profile.placeholder
+                    }
+                    className={`w-full py-2 pl-3 pr-9 font-mono text-xs ${inputCls}`}
                   />
                   <button
                     type="button"
                     onClick={() => setShowKey((s) => !s)}
                     aria-label="Tampilkan API key"
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#a5a8b8] hover:bg-white/10 hover:text-white"
+                    className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 ${
+                      isDay
+                        ? "text-[#64748b] hover:bg-[#e2e8f0]/60 hover:text-[#0f172a]"
+                        : "text-slate-400 hover:bg-white/10 hover:text-white"
+                    }`}
                   >
                     {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </button>
@@ -813,9 +892,13 @@ export function ByokModal({
                   type="button"
                   onClick={() => void handleLoadModels()}
                   disabled={loadingModels || config.provider === "demo"}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-semibold text-[#0e0f15] transition hover:bg-[#e3e6f2] disabled:opacity-50"
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition disabled:opacity-50 ${primaryBtnCls}`}
                 >
-                  {loadingModels ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                  {loadingModels ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
                   <span>Hubungkan &amp; Scan</span>
                 </button>
 
@@ -823,9 +906,13 @@ export function ByokModal({
                   type="button"
                   onClick={() => void handleTestModel()}
                   disabled={testingModel}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/14 bg-white/[0.07] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-white/14 disabled:opacity-50"
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition disabled:opacity-50 ${secondaryBtnCls}`}
                 >
-                  {testingModel ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+                  {testingModel ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Zap className="h-3.5 w-3.5" />
+                  )}
                   <span>Test 1 Model</span>
                 </button>
 
@@ -835,9 +922,17 @@ export function ByokModal({
                     onClick={() => void handleSaveVault()}
                     disabled={savingVault || !keyDraft.trim()}
                     title="Simpan terenkripsi AES-256-GCM di server"
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-2 text-xs font-medium text-[var(--accent)] transition hover:brightness-110 disabled:opacity-40"
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition disabled:opacity-40 ${
+                      isDay
+                        ? "border-blue-200 bg-blue-50 text-[#1d4ed8] hover:bg-blue-100"
+                        : "border-sky-400/35 bg-sky-500/12 text-sky-300 hover:bg-sky-500/20"
+                    }`}
                   >
-                    {savingVault ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />}
+                    {savingVault ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Lock className="h-3.5 w-3.5" />
+                    )}
                     <span>Simpan Vault</span>
                   </button>
                 )}
@@ -845,15 +940,25 @@ export function ByokModal({
             </div>
 
             {hasProviderMismatch && detectedKeyProvider && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200">
+              <div
+                className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  isDay
+                    ? "border-amber-300 bg-amber-50 text-amber-900"
+                    : "border-amber-400/35 bg-amber-500/12 text-amber-200"
+                }`}
+              >
                 <span>
-                  Key ini terdeteksi milik <strong className="text-white">{PROVIDERS[detectedKeyProvider].label}</strong>, sedangkan dropdown masih di{" "}
-                  <strong className="text-white">{profile.label}</strong>.
+                  Key ini terdeteksi milik{" "}
+                  <strong className={isDay ? "text-[#0f172a]" : "text-white"}>
+                    {PROVIDERS[detectedKeyProvider].label}
+                  </strong>
+                  , sedangkan dropdown masih di{" "}
+                  <strong className={isDay ? "text-[#0f172a]" : "text-white"}>{profile.label}</strong>.
                 </span>
                 <button
                   type="button"
                   onClick={() => updateProvider(detectedKeyProvider, true)}
-                  className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0e0f15] hover:bg-[#e3e6f2]"
+                  className={`rounded-full px-3 py-1 text-[11px] font-semibold ${primaryBtnCls}`}
                 >
                   Pindah ke {PROVIDERS[detectedKeyProvider].label}
                 </button>
@@ -864,18 +969,24 @@ export function ByokModal({
               <div
                 className={`flex items-start gap-2 rounded-xl border px-3 py-2 font-mono text-[11.5px] leading-relaxed ${
                   modelState === "err"
-                    ? "border-red-400/35 bg-red-500/10 text-red-200"
+                    ? isDay
+                      ? "border-rose-200 bg-rose-50 text-rose-700"
+                      : "border-rose-400/35 bg-rose-500/10 text-rose-200"
                     : modelState === "ok"
-                      ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
-                      : "border-white/10 bg-white/[0.03] text-[#a5a8b8]"
+                      ? isDay
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        : "border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
+                      : isDay
+                        ? "border-[#0f172a]/[0.08] bg-white text-[#475569]"
+                        : "border-white/10 bg-white/[0.03] text-slate-400"
                 }`}
               >
                 <span
                   className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
                     modelState === "err"
-                      ? "bg-red-400"
+                      ? "bg-rose-500"
                       : config.verified
-                        ? "bg-emerald-400"
+                        ? "bg-emerald-500"
                         : "bg-amber-400"
                   }`}
                 />
@@ -884,12 +995,20 @@ export function ByokModal({
               <div
                 className={`flex items-start gap-2 rounded-xl border px-3 py-2 font-mono text-[11.5px] leading-relaxed ${
                   testState === "ok"
-                    ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
+                    ? isDay
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
                     : testState === "err"
-                      ? "border-red-400/35 bg-red-400/10 text-red-200"
+                      ? isDay
+                        ? "border-rose-200 bg-rose-50 text-rose-700"
+                        : "border-rose-400/35 bg-rose-400/10 text-rose-200"
                       : testState === "testing"
-                        ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                        : "border-white/10 bg-white/[0.03] text-[#a5a8b8]"
+                        ? isDay
+                          ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
+                          : "border-sky-400/35 bg-sky-500/10 text-sky-300"
+                        : isDay
+                          ? "border-[#0f172a]/[0.08] bg-white text-[#475569]"
+                          : "border-white/10 bg-white/[0.03] text-slate-400"
                 }`}
               >
                 <span className="break-words">{testText}</span>
@@ -901,23 +1020,49 @@ export function ByokModal({
           <section>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-white">Pemetaan model &amp; radar ketersediaan</h3>
-                <p className="text-xs text-[#6e7285]">
-                  Model yang <span className="text-emerald-300">Aktif</span> otomatis naik ke paling atas; yang <span className="text-rose-300">Tidak bisa</span> ditandai alasannya.
+                <h3 className={`text-sm font-semibold ${isDay ? "text-[#0f172a]" : "text-white"}`}>
+                  Pemetaan model &amp; radar ketersediaan
+                </h3>
+                <p className={`text-xs ${isDay ? "text-[#64748b]" : "text-slate-400"}`}>
+                  Model yang{" "}
+                  <span className={isDay ? "font-semibold text-emerald-700" : "text-emerald-300"}>
+                    Aktif
+                  </span>{" "}
+                  otomatis naik ke paling atas; yang{" "}
+                  <span className={isDay ? "font-semibold text-rose-700" : "text-rose-300"}>
+                    Tidak bisa
+                  </span>{" "}
+                  ditandai alasannya.
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-[10.5px] uppercase tracking-wider text-[#6e7285]">Effort</span>
-                <div className="inline-flex gap-0.5 rounded-full border border-white/10 bg-white/5 p-0.5">
+                <span
+                  className={`font-mono text-[10px] uppercase tracking-wider ${
+                    isDay ? "text-[#64748b]" : "text-slate-500"
+                  }`}
+                >
+                  Effort
+                </span>
+                <div
+                  className={`inline-flex gap-0.5 rounded-full border p-0.5 ${
+                    isDay
+                      ? "border-[#0f172a]/[0.09] bg-[#f1f5f9]"
+                      : "border-white/10 bg-white/[0.04]"
+                  }`}
+                >
                   {efforts.map((ef) => (
                     <button
                       key={ef}
                       type="button"
                       onClick={() => onChange({ ...configRef.current, reasoningEffort: ef })}
-                      className={`rounded-full px-2.5 py-1 text-[11.5px] capitalize transition ${
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium capitalize transition ${
                         config.reasoningEffort === ef
-                          ? "border border-[var(--accent-border)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]"
-                          : "text-[#a5a8b8] hover:text-white"
+                          ? isDay
+                            ? "bg-[#0f172a] text-white"
+                            : "bg-white text-[#090b10]"
+                          : isDay
+                            ? "text-[#475569] hover:text-[#0f172a]"
+                            : "text-slate-400 hover:text-white"
                       }`}
                     >
                       {ef === "xhigh" ? "XHigh" : ef}
@@ -927,7 +1072,7 @@ export function ByokModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-[256px_minmax(0,1fr)]">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-[248px_minmax(0,1fr)]">
               {/* Left: 5 Stage Cards */}
               <div className="space-y-1.5">
                 {STAGES.map((st) => {
@@ -941,26 +1086,44 @@ export function ByokModal({
                       onClick={() => setActiveStage(st.key)}
                       className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition ${
                         sel
-                          ? "border-[var(--accent-border)] bg-[var(--accent-soft)]"
-                          : "border-white/10 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.06]"
+                          ? isDay
+                            ? "border-[#2563eb] bg-blue-50/75"
+                            : "border-emerald-400/45 bg-emerald-500/10"
+                          : isDay
+                            ? "border-[#0f172a]/[0.09] bg-[#f8fafc] hover:bg-white"
+                            : "border-white/10 bg-white/[0.025] hover:border-white/20"
                       }`}
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[10.5px] uppercase tracking-wider text-[#6e7285]">
+                          <span
+                            className={`font-mono text-[10px] uppercase tracking-wider ${
+                              isDay ? "text-[#64748b]" : "text-slate-500"
+                            }`}
+                          >
                             {st.label}
                           </span>
                           {p?.state === "ok" && (
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" title="Model aktif" />
+                            <span
+                              className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                              title="Model aktif"
+                            />
                           )}
                           {p?.state === "err" && (
-                            <span className="h-1.5 w-1.5 rounded-full bg-rose-400" title={p.reason || "Gagal"} />
+                            <span
+                              className="h-1.5 w-1.5 rounded-full bg-rose-500"
+                              title={p.reason || "Gagal"}
+                            />
                           )}
                           {p?.state === "pending" && (
-                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
                           )}
                         </div>
-                        <span className="block truncate text-xs font-semibold text-white">
+                        <span
+                          className={`block truncate text-xs font-semibold ${
+                            isDay ? "text-[#0f172a]" : "text-white"
+                          }`}
+                        >
                           {config.provider === "demo"
                             ? "DEMO OFFLINE"
                             : mid
@@ -969,8 +1132,14 @@ export function ByokModal({
                         </span>
                       </div>
                       <span
-                        className={`shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-medium ${
-                          sel ? "bg-[var(--accent)] text-[#0e0f15]" : "bg-white/8 text-[#a5a8b8]"
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                          sel
+                            ? isDay
+                              ? "bg-[#0f172a] text-white"
+                              : "bg-white text-[#090b10]"
+                            : isDay
+                              ? "bg-white text-[#475569]"
+                              : "bg-white/[0.06] text-slate-400"
                         }`}
                       >
                         Pilih
@@ -985,41 +1154,57 @@ export function ByokModal({
                 {config.provider !== "demo" && (
                   <div
                     className={`relative overflow-hidden rounded-2xl border p-3.5 transition ${
-                      scanning
-                        ? "border-[var(--accent-border)] bg-gradient-to-br from-[#161a30] via-[#111424] to-[#0d141c]"
-                        : "border-white/10 bg-white/[0.03]"
+                      isDay
+                        ? "border-[#0f172a]/[0.09] bg-[#f8fafc]"
+                        : "border-white/10 bg-white/[0.025]"
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2.5">
                       <div className="flex items-center gap-3">
-                        {/* GPU-Composited Radar Pulse Emblem */}
-                        <div className="relative grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-white/12 bg-[#0b0d17]">
+                        <div
+                          className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${
+                            isDay
+                              ? "border-[#0f172a]/[0.09] bg-white"
+                              : "border-white/12 bg-[#080a0f]"
+                          }`}
+                        >
                           {scanning && (
                             <>
-                              <span className="pf-pulse-ring pointer-events-none absolute inset-1 rounded-full border border-[var(--accent)]" />
+                              <span
+                                className={`pf-pulse-ring pointer-events-none absolute inset-1 rounded-full border ${
+                                  isDay ? "border-[#2563eb]" : "border-emerald-400"
+                                }`}
+                              />
                               <span
                                 className="pf-radar-sweep pointer-events-none absolute inset-0 rounded-xl"
                                 style={{
-                                  background:
-                                    "conic-gradient(from 0deg, transparent 60%, rgba(94,234,212,0.5) 100%)"
+                                  background: isDay
+                                    ? "conic-gradient(from 0deg, transparent 60%, rgba(37,99,235,0.45) 100%)"
+                                    : "conic-gradient(from 0deg, transparent 60%, rgba(52,211,153,0.5) 100%)"
                                 }}
                               />
                             </>
                           )}
                           <Radar
                             className={`relative z-10 h-4 w-4 ${
-                              scanning ? "text-[var(--teal)]" : "text-[var(--accent)]"
+                              isDay ? "text-[#2563eb]" : "text-emerald-400"
                             }`}
                           />
                         </div>
 
                         <div>
                           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                            <strong className="text-white">
+                            <strong className={isDay ? "text-[#0f172a]" : "text-white"}>
                               {scanning ? scanModeLabel : "Radar Ketersediaan Model"}
                             </strong>
                             {scanning && (
-                              <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent)]">
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
+                                  isDay
+                                    ? "bg-blue-50 text-[#1d4ed8]"
+                                    : "bg-sky-500/15 text-sky-300"
+                                }`}
+                              >
                                 {scanProgress.done}/{scanProgress.total} ({scanPct}%)
                                 {scanProgress.totalBatches > 1
                                   ? ` · Batch ${scanProgress.batch}/${scanProgress.totalBatches}`
@@ -1028,16 +1213,31 @@ export function ByokModal({
                             )}
                           </div>
 
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
-                            <span className="rounded-full border border-emerald-400/25 bg-emerald-500/12 px-2 py-0.5 text-emerald-300">
-                              ✓ {probeStats.ok} Aktif
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                            <span
+                              className={`rounded-full border px-2 py-0.5 ${
+                                isDay
+                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                  : "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
+                              }`}
+                            >
+                              Aktif: {probeStats.ok}
                             </span>
-                            <span className="rounded-full border border-rose-400/25 bg-rose-500/10 px-2 py-0.5 text-rose-300">
-                              ✕ {probeStats.err} Gagal
+                            <span
+                              className={`rounded-full border px-2 py-0.5 ${
+                                isDay
+                                  ? "border-rose-200 bg-rose-50 text-rose-700"
+                                  : "border-rose-400/25 bg-rose-500/10 text-rose-300"
+                              }`}
+                            >
+                              Gagal: {probeStats.err}
                             </span>
                             {probeStats.fastestModel && (
-                              <span className="text-[#8d92a6]">
-                                Tercepat: <strong className="text-white">{probeStats.fastestMs} ms</strong>
+                              <span className={isDay ? "text-[#64748b]" : "text-slate-400"}>
+                                Tercepat:{" "}
+                                <strong className={isDay ? "text-[#0f172a]" : "text-white"}>
+                                  {probeStats.fastestMs} ms
+                                </strong>
                               </span>
                             )}
                           </div>
@@ -1054,7 +1254,11 @@ export function ByokModal({
                                 `Semua tahap dipasang ke ${formatModelName(probeStats.fastestModel)} (${probeStats.fastestMs} ms)`
                               );
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/25"
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                              isDay
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                                : "border-emerald-400/30 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                            }`}
                           >
                             <Sparkles className="h-3 w-3" />
                             <span>Pakai Tercepat</span>
@@ -1065,7 +1269,7 @@ export function ByokModal({
                           <button
                             type="button"
                             onClick={stopScan}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-400/35 bg-rose-500/20 px-3 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/30"
+                            className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-500"
                           >
                             <Square className="h-3 w-3 fill-current" />
                             <span>Stop Scan</span>
@@ -1075,16 +1279,16 @@ export function ByokModal({
                             <button
                               type="button"
                               onClick={handleScanVisible}
-                              className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.06] px-2.5 py-1.5 text-[11px] text-[#cfd4e6] transition hover:bg-white/14 hover:text-white"
+                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-medium transition ${secondaryBtnCls}`}
                             >
-                              <Radar className="h-3 w-3 text-[var(--accent)]" />
+                              <Radar className="h-3 w-3" />
                               <span>Scan Tampil</span>
                             </button>
                             <button
                               type="button"
                               onClick={handleScanAllModels}
                               title="Pindai seluruh model chat di katalog secara bertahap (aman dari rate-limit)"
-                              className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#0e0f15] transition hover:bg-[#e3e6f2]"
+                              className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold transition ${primaryBtnCls}`}
                             >
                               <ScanSearch className="h-3 w-3" />
                               <span>Scan Semua ({allChatCount})</span>
@@ -1094,12 +1298,15 @@ export function ByokModal({
                       </div>
                     </div>
 
-                    {/* Live Progress Bar + Currently Pinging Ticker Chips */}
                     {scanning && (
                       <div className="mt-3 space-y-2">
-                        <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className={`relative h-1.5 w-full overflow-hidden rounded-full ${
+                            isDay ? "bg-[#e2e8f0]" : "bg-white/10"
+                          }`}
+                        >
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-emerald-400 transition-[width] duration-300"
+                            className="h-full rounded-full bg-gradient-to-r from-[#2563eb] to-emerald-400 transition-[width] duration-300"
                             style={{ width: `${Math.max(4, scanPct)}%` }}
                           />
                           <div className="pf-shimmer-bar pointer-events-none absolute inset-y-0 left-0 w-1/3" />
@@ -1107,15 +1314,23 @@ export function ByokModal({
 
                         {currentlyTesting.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-[10px] uppercase tracking-wider text-[#8d92a6]">
+                            <span
+                              className={`font-mono text-[10px] uppercase tracking-wider ${
+                                isDay ? "text-[#64748b]" : "text-slate-400"
+                              }`}
+                            >
                               Sedang ping:
                             </span>
                             {currentlyTesting.map((m) => (
                               <span
                                 key={m}
-                                className="inline-flex items-center gap-1 rounded-md border border-[var(--accent-border)] bg-black/40 px-2 py-0.5 font-mono text-[10px] text-[#e1e5f5]"
+                                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] ${
+                                  isDay
+                                    ? "border-blue-200 bg-white text-[#0f172a]"
+                                    : "border-white/12 bg-black/40 text-slate-200"
+                                }`}
                               >
-                                <span className="h-1.5 w-1.5 rounded-full bg-[var(--teal)]" />
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                                 <span className="max-w-[140px] truncate">{formatModelName(m)}</span>
                               </span>
                             ))}
@@ -1125,7 +1340,13 @@ export function ByokModal({
                     )}
 
                     {scanNotice && (
-                      <p className="mt-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                      <p
+                        className={`mt-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                          isDay
+                            ? "border-amber-200 bg-amber-50 text-amber-900"
+                            : "border-amber-400/25 bg-amber-500/10 text-amber-200"
+                        }`}
+                      >
                         {scanNotice}
                       </p>
                     )}
@@ -1135,17 +1356,27 @@ export function ByokModal({
                 {/* Search + Status Filter Tabs + Free Checkbox */}
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative min-w-[180px] flex-1">
-                    <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#6e7285]" />
+                    <Search
+                      className={`pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 ${
+                        isDay ? "text-[#64748b]" : "text-slate-500"
+                      }`}
+                    />
                     <input
                       type="text"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
                       placeholder={`Cari model untuk ${activeStage} (deepseek, qwen, claude, nemotron)...`}
-                      className="w-full rounded-xl border border-white/12 bg-[#0a0b11]/90 py-2 pl-8 pr-3 text-xs text-white outline-none focus:border-white/30"
+                      className={`w-full py-2 pl-8 pr-3 text-xs ${inputCls}`}
                     />
                   </div>
 
-                  <div className="inline-flex rounded-xl border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
+                  <div
+                    className={`inline-flex rounded-full border p-0.5 text-[11px] ${
+                      isDay
+                        ? "border-[#0f172a]/[0.09] bg-[#f1f5f9]"
+                        : "border-white/10 bg-white/[0.04]"
+                    }`}
+                  >
                     {(
                       [
                         { id: "all", label: "Semua" },
@@ -1157,14 +1388,14 @@ export function ByokModal({
                         key={t.id}
                         type="button"
                         onClick={() => setStatusFilter(t.id)}
-                        className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                        className={`rounded-full px-2.5 py-1 font-medium transition ${
                           statusFilter === t.id
-                            ? t.id === "active"
-                              ? "bg-emerald-500/20 text-emerald-200"
-                              : t.id === "failed"
-                                ? "bg-rose-500/20 text-rose-200"
-                                : "bg-white/14 text-white"
-                            : "text-[#8d92a6] hover:text-white"
+                            ? isDay
+                              ? "bg-[#0f172a] text-white"
+                              : "bg-white text-[#090b10]"
+                            : isDay
+                              ? "text-[#475569] hover:text-[#0f172a]"
+                              : "text-slate-400 hover:text-white"
                         }`}
                       >
                         {t.label}
@@ -1172,24 +1403,39 @@ export function ByokModal({
                     ))}
                   </div>
 
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-[#a5a8b8]">
+                  <label
+                    className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs ${
+                      isDay
+                        ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#334155]"
+                        : "border-white/10 bg-white/[0.04] text-slate-300"
+                    }`}
+                  >
                     <input
                       type="checkbox"
                       checked={freeOnly}
+                      style={{ colorScheme: isDay ? "light" : "dark" }}
                       onChange={(e) => setFreeOnly(e.target.checked)}
-                      className="accent-[var(--accent)]"
+                      className={isDay ? "accent-[#2563eb]" : "accent-emerald-400"}
                     />
                     <span>Gratis</span>
                   </label>
                 </div>
 
-                {/* Lightweight Model List (capped DOM for zero lag) */}
+                {/* Lightweight Model List */}
                 <div
-                  className="max-h-64 overflow-y-auto rounded-xl border border-white/10 bg-[#0a0b11]/85 p-1.5"
+                  className={`max-h-64 overflow-y-auto rounded-2xl border p-1.5 ${
+                    isDay
+                      ? "border-[#0f172a]/[0.09] bg-[#f8fafc]"
+                      : "border-white/10 bg-[#080a0f]"
+                  }`}
                   style={{ contain: "content" }}
                 >
                   {displayedModels.length === 0 ? (
-                    <p className="p-4 text-center font-mono text-xs text-[#6e7285]">
+                    <p
+                      className={`p-4 text-center font-mono text-xs ${
+                        isDay ? "text-[#64748b]" : "text-slate-500"
+                      }`}
+                    >
                       {statusFilter === "active"
                         ? 'Belum ada model berstatus Aktif di filter ini. Klik "Hubungkan & Scan" atau "Scan Semua".'
                         : statusFilter === "failed"
@@ -1206,52 +1452,98 @@ export function ByokModal({
                           <div
                             key={m.id}
                             onClick={(e) => assignModel(m.id, e.ctrlKey || e.metaKey)}
-                            className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                            className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
                               isCur
-                                ? "bg-[var(--accent-soft)] ring-1 ring-inset ring-[var(--accent-border)]"
+                                ? isDay
+                                  ? "bg-blue-50 ring-1 ring-inset ring-blue-300"
+                                  : "bg-emerald-500/12 ring-1 ring-inset ring-emerald-400/35"
                                 : isFailed
-                                  ? "opacity-70 hover:bg-white/[0.04] hover:opacity-100"
-                                  : "hover:bg-white/[0.07]"
+                                  ? "opacity-70 hover:opacity-100"
+                                  : isDay
+                                    ? "hover:bg-white"
+                                    : "hover:bg-white/[0.05]"
                             }`}
                           >
                             <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-white">
+                              <div
+                                className={`flex flex-wrap items-center gap-1.5 text-xs font-semibold ${
+                                  isDay ? "text-[#0f172a]" : "text-white"
+                                }`}
+                              >
                                 <span className="truncate">{m.name}</span>
                                 {m.free && (
-                                  <span className="rounded bg-emerald-400/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                                      isDay
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : "bg-emerald-400/15 text-emerald-300"
+                                    }`}
+                                  >
                                     FREE
                                   </span>
                                 )}
                                 {m.contextLength && (
-                                  <span className="font-mono text-[10px] font-normal text-[#6e7285]">
+                                  <span
+                                    className={`font-mono text-[10px] font-normal ${
+                                      isDay ? "text-[#64748b]" : "text-slate-500"
+                                    }`}
+                                  >
                                     {Math.round(m.contextLength / 1000)}K
                                   </span>
                                 )}
                               </div>
-                              <span className="block truncate font-mono text-[10.5px] text-[#6e7285]">{m.id}</span>
+                              <span
+                                className={`block truncate font-mono text-[10.5px] ${
+                                  isDay ? "text-[#64748b]" : "text-slate-500"
+                                }`}
+                              >
+                                {m.id}
+                              </span>
                             </div>
 
                             <div className="flex shrink-0 items-center gap-1.5">
                               {probe?.state === "ok" ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
+                                    isDay
+                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                      : "border-emerald-400/30 bg-emerald-500/15 text-emerald-300"
+                                  }`}
+                                >
                                   <CheckCircle2 className="h-3 w-3" />
                                   <span>Aktif · {probe.latencyMs} ms</span>
                                 </span>
                               ) : probe?.state === "err" ? (
                                 <span
                                   title={probe.reason}
-                                  className="inline-flex max-w-[190px] items-center gap-1 rounded-full border border-rose-400/30 bg-rose-500/12 px-2 py-0.5 font-mono text-[10px] text-rose-300"
+                                  className={`inline-flex max-w-[190px] items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
+                                    isDay
+                                      ? "border-rose-200 bg-rose-50 text-rose-700"
+                                      : "border-rose-400/30 bg-rose-500/12 text-rose-300"
+                                  }`}
                                 >
                                   <XCircle className="h-3 w-3 shrink-0" />
                                   <span className="truncate">{probe.reason || "Tidak bisa"}</span>
                                 </span>
                               ) : probe?.state === "pending" ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
+                                    isDay
+                                      ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
+                                      : "border-sky-400/30 bg-sky-500/12 text-sky-300"
+                                  }`}
+                                >
                                   <Loader2 className="h-3 w-3 animate-spin" />
                                   <span>Cek...</span>
                                 </span>
                               ) : (
-                                <span className="font-mono text-[10px] text-[#6e7285]">Belum dicek</span>
+                                <span
+                                  className={`font-mono text-[10px] ${
+                                    isDay ? "text-[#94a3b8]" : "text-slate-600"
+                                  }`}
+                                >
+                                  Belum dicek
+                                </span>
                               )}
 
                               {config.provider !== "demo" && (
@@ -1262,7 +1554,11 @@ export function ByokModal({
                                     e.stopPropagation();
                                     void handleTestModel(m.id);
                                   }}
-                                  className="rounded-lg p-1 text-[#6e7285] opacity-70 transition hover:bg-white/10 hover:text-white group-hover:opacity-100"
+                                  className={`rounded-lg p-1 opacity-70 transition group-hover:opacity-100 ${
+                                    isDay
+                                      ? "text-[#475569] hover:bg-[#e2e8f0]/70 hover:text-[#0f172a]"
+                                      : "text-slate-400 hover:bg-white/10 hover:text-white"
+                                  }`}
                                 >
                                   <Zap className="h-3.5 w-3.5" />
                                 </button>
@@ -1276,9 +1572,10 @@ export function ByokModal({
                         <button
                           type="button"
                           onClick={() => setVisibleLimit((v) => v + 60)}
-                          className="mt-1.5 w-full rounded-lg border border-white/10 bg-white/[0.04] py-1.5 text-center font-mono text-[11px] text-[#a5a8b8] hover:bg-white/10 hover:text-white"
+                          className={`mt-1.5 w-full rounded-xl border py-1.5 text-center font-mono text-[11px] ${secondaryBtnCls}`}
                         >
-                          Tampilkan lebih banyak ({matchedModels.length - displayedModels.length} tersisa)
+                          Tampilkan lebih banyak ({matchedModels.length - displayedModels.length}{" "}
+                          tersisa)
                         </button>
                       )}
                     </>
@@ -1291,19 +1588,19 @@ export function ByokModal({
                     value={manualModel}
                     onChange={(e) => setManualModel(e.target.value)}
                     placeholder="Atau tempel ID model manual, mis. nvidia/llama-3.3-nemotron-super-49b-v1"
-                    className="min-w-[200px] flex-1 rounded-xl border border-white/12 bg-[#0a0b11]/90 px-3 py-1.5 font-mono text-xs text-white outline-none focus:border-white/30"
+                    className={`min-w-[200px] flex-1 px-3 py-1.5 font-mono text-xs ${inputCls}`}
                   />
                   <button
                     type="button"
                     onClick={() => assignModel(manualModel, false)}
-                    className="rounded-xl border border-white/12 bg-white/8 px-3 py-1.5 text-xs text-white hover:bg-white/14"
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-medium ${secondaryBtnCls}`}
                   >
                     Pasang
                   </button>
                   <button
                     type="button"
                     onClick={() => assignModel(manualModel || activeModel, true)}
-                    className="rounded-xl border border-white/12 bg-white/8 px-3 py-1.5 text-xs text-white hover:bg-white/14"
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-medium ${secondaryBtnCls}`}
                   >
                     Semua tahap
                   </button>
@@ -1314,8 +1611,16 @@ export function ByokModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-white/[0.02] px-6 py-3">
-          <span className="font-mono text-xs text-[#a5a8b8]">
+        <div
+          className={`flex items-center justify-between gap-2 border-t px-6 py-3 ${
+            isDay
+              ? "border-[#0f172a]/[0.08] bg-[#f8fafc]"
+              : "border-white/[0.08] bg-[#080a0f]"
+          }`}
+        >
+          <span
+            className={`font-mono text-xs ${isDay ? "text-[#475569]" : "text-slate-400"}`}
+          >
             {profile.label} · effort {config.reasoningEffort.toUpperCase()}
           </span>
           <button
@@ -1324,7 +1629,7 @@ export function ByokModal({
               onChange({ ...configRef.current, apiKey: keyDraft, baseUrl: baseUrlDraft });
               onClose();
             }}
-            className="rounded-xl bg-white px-4 py-1.5 text-xs font-semibold text-[#0e0f15] hover:bg-[#e3e6f2]"
+            className={`rounded-full px-5 py-1.5 text-xs font-semibold transition ${primaryBtnCls}`}
           >
             Selesai
           </button>

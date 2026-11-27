@@ -13,6 +13,7 @@ import {
   X
 } from "lucide-react";
 import { formatModelName } from "@/lib/ai/providers";
+import type { PlanForgeTheme } from "@/lib/theme-context";
 import type { ActivePlanRecord, ByokConfig, StageKey } from "../types";
 import type { StudioSurfaceTone } from "./WorkspaceHeader";
 
@@ -69,9 +70,7 @@ export function PipelineProgressCard({
 
   const cardCls = isDay
     ? "pf-kiln-card-day text-[#0f172a]"
-    : isNight
-      ? "pf-composer-aurora text-white"
-      : "glass-panel border-[var(--accent-border)] bg-[#0f172c]/92 text-white";
+    : "pf-kiln-card-night text-white";
 
   return (
     <section
@@ -250,32 +249,44 @@ export function PipelineProgressCard({
 
 export function CommandPaletteModal({
   open,
+  theme = "night",
   query,
   items,
   onQueryChange,
   onClose
 }: {
   open: boolean;
+  theme?: PlanForgeTheme;
   query: string;
   items: CommandPaletteItem[];
   onQueryChange: (q: string) => void;
   onClose: () => void;
 }) {
   if (!open) return null;
+  const isDay = theme === "day";
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${
+        isDay ? "bg-[#0f172a]/35" : "bg-black/75"
+      }`}
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Command Palette"
-        className="glass-strong w-full max-w-lg overflow-hidden rounded-2xl"
+        className={`w-full max-w-lg overflow-hidden rounded-[22px] border shadow-2xl ${
+          isDay ? "border-[#0f172a]/[0.10] bg-white" : "border-white/12 bg-[#0c0e14]"
+        }`}
+        style={{ contain: "layout style" }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2.5 border-b border-white/10 px-4 py-3 text-[#6e7285]">
+        <div
+          className={`flex items-center gap-2.5 border-b px-4 py-3 ${
+            isDay ? "border-[#0f172a]/[0.08] text-[#64748b]" : "border-white/10 text-slate-500"
+          }`}
+        >
           <Search className="h-4 w-4" />
           <input
             type="text"
@@ -283,9 +294,17 @@ export function CommandPaletteModal({
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             placeholder="Cari sesi proyek, menu, atau aksi..."
-            className="flex-1 border-0 bg-transparent text-sm text-white outline-none"
+            className={`flex-1 border-0 bg-transparent text-sm outline-none ${
+              isDay ? "text-[#0f172a] placeholder-[#94a3b8]" : "text-white placeholder-slate-500"
+            }`}
           />
-          <kbd className="font-mono text-[10.5px]">ESC</kbd>
+          <kbd
+            className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] ${
+              isDay ? "border-[#0f172a]/[0.10] bg-[#f8fafc] text-[#64748b]" : "border-white/10 bg-white/[0.04] text-slate-400"
+            }`}
+          >
+            ESC
+          </kbd>
         </div>
         <div className="max-h-80 overflow-y-auto p-1.5">
           {items.map((it) => (
@@ -296,10 +315,20 @@ export function CommandPaletteModal({
                 onClose();
                 it.run();
               }}
-              className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs text-[#a5a8b8] transition hover:bg-white/8 hover:text-white"
+              className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
+                isDay
+                  ? "text-[#334155] hover:bg-[#f1f5f9] hover:text-[#0f172a]"
+                  : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
+              }`}
             >
               <span>{it.label}</span>
-              <span className="font-mono text-[10.5px] text-[#6e7285]">{it.tag}</span>
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
+                  isDay ? "bg-[#f1f5f9] text-[#64748b]" : "bg-white/[0.04] text-slate-500"
+                }`}
+              >
+                {it.tag}
+              </span>
             </button>
           ))}
         </div>
@@ -308,59 +337,102 @@ export function CommandPaletteModal({
   );
 }
 
-export function GuideDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function GuideDrawer({
+  open,
+  theme = "night",
+  onClose
+}: {
+  open: boolean;
+  theme?: PlanForgeTheme;
+  onClose: () => void;
+}) {
   if (!open) return null;
+  const isDay = theme === "day";
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/65"
+      className={`fixed inset-0 z-50 flex justify-end ${
+        isDay ? "bg-[#0f172a]/30" : "bg-black/68"
+      }`}
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Panduan Cepat PlanForge v2"
-        className="glass-strong flex h-full w-[min(380px,92vw)] flex-col gap-3 overflow-y-auto p-5"
+        className={`flex h-full w-[min(390px,92vw)] flex-col gap-3 overflow-y-auto border-l p-5 shadow-2xl ${
+          isDay ? "border-[#0f172a]/[0.10] bg-white" : "border-white/12 bg-[#0c0e14]"
+        }`}
+        style={{ contain: "layout style" }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-white">Alur Cepat PlanForge v2</h2>
+          <h2
+            className={`font-display text-base font-bold ${
+              isDay ? "text-[#0f172a]" : "text-white"
+            }`}
+          >
+            Alur Cepat PlanForge v2
+          </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup panduan"
-            className="rounded-lg p-1.5 text-[#a5a8b8] hover:bg-white/10 hover:text-white"
+            className={`rounded-full border p-1.5 transition ${
+              isDay
+                ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#64748b] hover:text-[#0f172a]"
+                : "border-white/10 bg-white/[0.04] text-slate-400 hover:text-white"
+            }`}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 text-xs text-[#a5a8b8]">
-          <span className="mb-1.5 inline-block rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--accent)]">
-            1. Ide &amp; Jalur Model
-          </span>
-          <p>
-            Tulis ide di New Plan, pilih Domain Pack &amp; Starter Blueprint (opsional), lalu pilih jalur{" "}
-            <strong className="text-white">Web Chat Gratis</strong> atau{" "}
-            <strong className="text-white">BYOK API Key</strong> (0 CORS lewat Backend Proxy).
-          </p>
-        </div>
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 text-xs text-[#a5a8b8]">
-          <span className="mb-1.5 inline-block rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--accent)]">
-            2. Discovery &amp; Plan Studio
-          </span>
-          <p>
-            Jawab 5 pertanyaan singkat, lalu tinjau Brief, PRD + API Contract, Roadmap, Tasks, dan Smart Health v2.
-          </p>
-        </div>
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 text-xs text-[#a5a8b8]">
-          <span className="mb-1.5 inline-block rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--accent)]">
-            3. Connect MCP &amp; Multi-Session
-          </span>
-          <p>
-            Setiap proyek terisolasi per akun atau sesi browser di database SQLite/LibSQL. Hubungkan ke IDE agent via
-            Connect Hub dan pantau progres langsung di Execution Monitor.
-          </p>
-        </div>
+
+        {[
+          {
+            badge: "1. Ide & Jalur Model",
+            body: (
+              <>
+                Tulis ide di New Plan, pilih Domain Pack &amp; Starter Blueprint (opsional), lalu
+                pilih jalur{" "}
+                <strong className={isDay ? "text-[#0f172a]" : "text-white"}>
+                  Web Chat Gratis
+                </strong>{" "}
+                atau{" "}
+                <strong className={isDay ? "text-[#0f172a]" : "text-white"}>BYOK API Key</strong>{" "}
+                (0 CORS lewat Backend Proxy).
+              </>
+            )
+          },
+          {
+            badge: "2. Discovery & Plan Studio",
+            body: "Jawab 5 pertanyaan singkat, lalu tinjau Brief, PRD 8 Seksi + API Contract, Roadmap, Tasks, dan Smart Health v2. Semua bisa diedit langsung secara inline."
+          },
+          {
+            badge: "3. Connect MCP & Multi-Session",
+            body: "Setiap proyek terisolasi per akun atau sesi browser di database SQLite/LibSQL. Hubungkan ke IDE agent via Connect Hub dan pantau progres langsung di Execution Monitor."
+          }
+        ].map((step) => (
+          <div
+            key={step.badge}
+            className={`rounded-2xl border p-4 text-xs leading-relaxed ${
+              isDay
+                ? "border-[#0f172a]/[0.08] bg-[#f8fafc] text-[#475569]"
+                : "border-white/[0.08] bg-white/[0.03] text-slate-400"
+            }`}
+          >
+            <span
+              className={`mb-2 inline-block rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                isDay
+                  ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
+                  : "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
+              }`}
+            >
+              {step.badge}
+            </span>
+            <p>{step.body}</p>
+          </div>
+        ))}
       </div>
     </div>
   );

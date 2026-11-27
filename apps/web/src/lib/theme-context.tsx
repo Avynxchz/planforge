@@ -26,10 +26,17 @@ const ThemeContext = createContext<ThemeContextValue>({
   toggleTheme: () => {}
 });
 
-function applyThemeToDocument(theme: PlanForgeTheme) {
+function applyThemeToDocument(theme: PlanForgeTheme, atomic = false) {
   if (typeof document === "undefined") return;
-  document.documentElement.dataset.theme = theme;
-  document.documentElement.classList.toggle("dark", theme === "night");
+  const root = document.documentElement;
+  if (atomic) root.classList.add("pf-theme-switching");
+  root.dataset.theme = theme;
+  root.classList.toggle("dark", theme === "night");
+  if (atomic && typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => root.classList.remove("pf-theme-switching"));
+    });
+  }
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
@@ -51,7 +58,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setTheme = useCallback((next: PlanForgeTheme) => {
     setThemeState(next);
-    applyThemeToDocument(next);
+    applyThemeToDocument(next, true);
     try {
       localStorage.setItem(THEME_STORAGE_KEY, next);
     } catch {
@@ -62,7 +69,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const toggleTheme = useCallback(() => {
     setThemeState((prev) => {
       const next: PlanForgeTheme = prev === "day" ? "night" : "day";
-      applyThemeToDocument(next);
+      applyThemeToDocument(next, true);
       try {
         localStorage.setItem(THEME_STORAGE_KEY, next);
       } catch {
