@@ -134,7 +134,10 @@ export function HomeComposer({
   const [starterMenuOpen, setStarterMenuOpen] = useState(false);
 
   useEffect(() => {
-    const id = setInterval(() => setHlIdx((i) => (i + 1) % HEADLINES.length), 6000);
+    const id = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setHlIdx((i) => (i + 1) % HEADLINES.length);
+    }, 6000);
     return () => clearInterval(id);
   }, []);
 

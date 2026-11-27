@@ -76,11 +76,13 @@ export const StudioSpotlightTabs = memo(function StudioSpotlightTabs({
     const rail = railRef.current;
     const btn = btnRefs.current[activeTab];
     if (!rail || !btn) return;
-    setIndicator({
-      left: btn.offsetLeft,
-      width: btn.offsetWidth,
-      ready: true
-    });
+    const nextLeft = btn.offsetLeft;
+    const nextWidth = btn.offsetWidth;
+    setIndicator((prev) =>
+      prev.ready && prev.left === nextLeft && prev.width === nextWidth
+        ? prev
+        : { left: nextLeft, width: nextWidth, ready: true }
+    );
   }, [activeTab]);
 
   useLayoutEffect(() => {
@@ -92,7 +94,7 @@ export const StudioSpotlightTabs = memo(function StudioSpotlightTabs({
     if (!rail) return;
     const ro = new ResizeObserver(() => measureActive());
     ro.observe(rail);
-    window.addEventListener("resize", measureActive);
+    window.addEventListener("resize", measureActive, { passive: true });
     return () => {
       ro.disconnect();
       window.removeEventListener("resize", measureActive);

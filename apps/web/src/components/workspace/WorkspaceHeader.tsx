@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { ArrowRight, HelpCircle, KeyRound, Moon, PanelLeftOpen, Play, Square, Sun } from "lucide-react";
 import { PROVIDERS } from "@/lib/ai/providers";
 import type { BriefDoc, PlanStageKey } from "@/lib/plan-engine/schema";
@@ -11,7 +12,7 @@ import {
   hasUnansweredDiscovery
 } from "./workspace-helpers";
 
-export function FloatingTopControls({
+export const FloatingTopControls = memo(function FloatingTopControls({
   isDaylight = false,
   theme = "day",
   byok,
@@ -112,7 +113,7 @@ export function FloatingTopControls({
       </div>
     </header>
   );
-}
+});
 
 export type StudioSurfaceTone = "day" | "night";
 

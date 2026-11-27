@@ -1225,25 +1225,70 @@ export function WorkspaceShell() {
   const isDaySurfaceReady = true;
   const surfaceTone: StudioSurfaceTone = theme === "night" ? "night" : "day";
 
-  const studioTabs: SpotlightTabItem[] = [
-    { id: "brief", label: "Brief", done: Boolean(plan.brief), stage: "clarify" },
-    { id: "prd", label: "PRD", done: Boolean(plan.prd), stage: "prd" },
-    { id: "roadmap", label: "Roadmap", done: Boolean(plan.roadmap), stage: "roadmap" },
-    { id: "tasks", label: "Tasks", done: Boolean(plan.tasks?.tasks.length), stage: "tasks" },
-    {
-      id: "health",
-      label: "Health",
-      done: Boolean(plan.health?.ready),
-      warn: Boolean(plan.health && !plan.health.ready),
-      stage: "audit"
-    },
-    {
-      id: "chat",
-      label: revisions.length > 0 ? `Chat & Revisi (${revisions.length})` : "Chat & Revisi",
-      done: chatMessages.length > 0,
-      stage: "prd"
-    }
-  ];
+  const studioTabs: SpotlightTabItem[] = useMemo(
+    () => [
+      { id: "brief", label: "Brief", done: Boolean(plan.brief), stage: "clarify" },
+      { id: "prd", label: "PRD", done: Boolean(plan.prd), stage: "prd" },
+      { id: "roadmap", label: "Roadmap", done: Boolean(plan.roadmap), stage: "roadmap" },
+      { id: "tasks", label: "Tasks", done: Boolean(plan.tasks?.tasks.length), stage: "tasks" },
+      {
+        id: "health",
+        label: "Health",
+        done: Boolean(plan.health?.ready),
+        warn: Boolean(plan.health && !plan.health.ready),
+        stage: "audit"
+      },
+      {
+        id: "chat",
+        label: revisions.length > 0 ? `Chat & Revisi (${revisions.length})` : "Chat & Revisi",
+        done: chatMessages.length > 0,
+        stage: "prd"
+      }
+    ],
+    [plan.brief, plan.prd, plan.roadmap, plan.tasks, plan.health, revisions.length, chatMessages.length]
+  );
+
+  // Stabilize callbacks for memoized Sidebar & FloatingTopControls so typing in HomeComposer
+  // or 1s pipeline elapsed ticks never cascade re-renders into the persistent chrome.
+  const shellActionRef = useRef({
+    handleNewPlan,
+    handleSelectSession,
+    handleDeleteSession,
+    handleLogout
+  });
+  shellActionRef.current = {
+    handleNewPlan,
+    handleSelectSession,
+    handleDeleteSession,
+    handleLogout
+  };
+
+  const onToggleCollapse = useCallback(() => setSideCollapsed((c) => !c), []);
+  const onCloseMobileSidebar = useCallback(() => setMobileSideOpen(false), []);
+  const onOpenCmdkPalette = useCallback(() => {
+    setCmdkQuery("");
+    setCmdkOpen(true);
+  }, []);
+  const onSidebarNewPlan = useCallback(() => {
+    void shellActionRef.current.handleNewPlan();
+  }, []);
+  const onSidebarNavigate = useCallback((dest: NavSection) => setNav(dest), []);
+  const onSidebarSelectSession = useCallback((id: string) => {
+    void shellActionRef.current.handleSelectSession(id);
+  }, []);
+  const onSidebarDeleteSession = useCallback((id: string) => {
+    shellActionRef.current.handleDeleteSession(id);
+  }, []);
+  const onOpenByokModal = useCallback(() => setByokOpen(true), []);
+  const onOpenAuthModal = useCallback(() => setAuthOpen(true), []);
+  const onSidebarLogout = useCallback(() => {
+    void shellActionRef.current.handleLogout();
+  }, []);
+  const onOpenGuideDrawer = useCallback(() => setGuideOpen(true), []);
+  const onOpenResponsiveSidebar = useCallback(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 1024) setMobileSideOpen(true);
+    else setSideCollapsed(false);
+  }, []);
 
   const studioActionLabel =
     studioTab === "health"
@@ -1275,20 +1320,17 @@ export function WorkspaceShell() {
         activeDoneTaskCount={activeDoneTaskCount}
         byok={byok}
         running={Boolean(runningStage)}
-        onCollapse={() => setSideCollapsed((c) => !c)}
-        onCloseMobile={() => setMobileSideOpen(false)}
-        onOpenCmdk={() => {
-          setCmdkQuery("");
-          setCmdkOpen(true);
-        }}
-        onNewPlan={() => void handleNewPlan()}
-        onNavigate={(dest) => setNav(dest)}
-        onSelectSession={(id) => void handleSelectSession(id)}
-        onDeleteSession={(id) => void handleDeleteSession(id)}
-        onOpenByok={() => setByokOpen(true)}
-        onOpenAuth={() => setAuthOpen(true)}
-        onLogout={() => void handleLogout()}
-        onOpenGuide={() => setGuideOpen(true)}
+        onCollapse={onToggleCollapse}
+        onCloseMobile={onCloseMobileSidebar}
+        onOpenCmdk={onOpenCmdkPalette}
+        onNewPlan={onSidebarNewPlan}
+        onNavigate={onSidebarNavigate}
+        onSelectSession={onSidebarSelectSession}
+        onDeleteSession={onSidebarDeleteSession}
+        onOpenByok={onOpenByokModal}
+        onOpenAuth={onOpenAuthModal}
+        onLogout={onSidebarLogout}
+        onOpenGuide={onOpenGuideDrawer}
       />
 
       {/* Main Content Stage */}
@@ -1299,12 +1341,9 @@ export function WorkspaceShell() {
           theme={theme}
           byok={byok}
           onToggleTheme={toggleTheme}
-          onOpenByok={() => setByokOpen(true)}
-          onOpenSidebar={() => {
-            if (window.innerWidth < 1024) setMobileSideOpen(true);
-            else setSideCollapsed(false);
-          }}
-          onOpenGuide={() => setGuideOpen(true)}
+          onOpenByok={onOpenByokModal}
+          onOpenSidebar={onOpenResponsiveSidebar}
+          onOpenGuide={onOpenGuideDrawer}
         />
 
         <main className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
