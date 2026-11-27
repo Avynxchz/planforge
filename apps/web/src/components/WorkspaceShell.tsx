@@ -1214,6 +1214,7 @@ export function WorkspaceShell() {
   // Progressive Dual-Theme Studio Activation: screens upgraded to true Day + Night surfaces
   const isDaySurfaceReady =
     nav === "home" ||
+    nav === "monitor" ||
     (nav === "studio" &&
       !pendingDiscovery &&
       (studioTab === "brief" ||
@@ -1364,7 +1365,7 @@ export function WorkspaceShell() {
           ) : (
             <div
               className={`mx-auto w-full px-3.5 pb-16 pt-14 sm:px-5 ${
-                nav === "studio" ? "max-w-[1380px]" : "max-w-5xl"
+                nav === "studio" || nav === "monitor" ? "max-w-[1380px]" : "max-w-5xl"
               }`}
             >
               <WorkspaceHeader
@@ -1717,6 +1718,7 @@ export function WorkspaceShell() {
               {nav === "monitor" && (
                 <MonitorHubView
                   plan={plan}
+                  surfaceTone={surfaceTone}
                   onOpenConnect={() => setNav("connect")}
                   onOpenTask={(taskId) => {
                     setFocusTaskId(taskId);
