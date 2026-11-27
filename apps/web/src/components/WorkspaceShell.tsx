@@ -11,7 +11,7 @@ import {
 import { CURATED_MODELS, formatModelName, PROVIDERS, type ProviderId } from "@/lib/ai/providers";
 import { defaultGatesConfig, type ConnectMetaV2, type GatesConfigV2 } from "@/lib/plan-engine/connect-bundle";
 import { applyDiscoveryAnswersV2 } from "@/lib/plan-engine/normalize";
-import type { BriefDoc, HealthIssue, HealthReport, PlanStageKey, RoadmapDoc, TaskItem, TasksDoc } from "@/lib/plan-engine/schema";
+import type { BriefDoc, HealthIssue, HealthReport, PlanStageKey, PrdDoc, RoadmapDoc, TaskItem, TasksDoc } from "@/lib/plan-engine/schema";
 import type { StarterBlueprint } from "@/lib/plan-engine/starters";
 import { usePlanForgeTheme } from "@/lib/theme-context";
 import { AtmoCanvas } from "./AtmoCanvas";
@@ -833,6 +833,33 @@ export function WorkspaceShell() {
     showToast(`${taskId} -> ${nextStatus}`);
   }
 
+  async function syncHealthSilently(next: ActivePlanRecord) {
+    if (!next.prd && !next.roadmap && !next.tasks) return;
+    try {
+      const res = await fetch("/api/plan/health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          starterId: next.starterId,
+          docs: {
+            brief: next.brief,
+            prd: next.prd,
+            roadmap: next.roadmap,
+            tasks: next.tasks
+          }
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.ok && data.health) {
+        const synced: ActivePlanRecord = { ...next, health: data.health };
+        setPlan(synced);
+        void savePlanToDb(synced);
+      }
+    } catch {
+      // non-blocking health sync
+    }
+  }
+
   async function handleSaveBrief(nextBrief: BriefDoc) {
     const nextTitle =
       nextBrief.project_name.trim() && nextBrief.project_name.trim() !== "Proyek Baru"
@@ -846,33 +873,23 @@ export function WorkspaceShell() {
     setPlan(next);
     await savePlanToDb(next);
     showToast("Perubahan Brief tersimpan ke database.");
+    void syncHealthSilently(next);
+  }
 
-    // Silently refresh Smart Health v2 (0 tokens) if downstream docs already exist
-    if (next.prd || next.roadmap || next.tasks) {
-      try {
-        const res = await fetch("/api/plan/health", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            starterId: next.starterId,
-            docs: {
-              brief: next.brief,
-              prd: next.prd,
-              roadmap: next.roadmap,
-              tasks: next.tasks
-            }
-          })
-        });
-        const data = await res.json();
-        if (res.ok && data.ok && data.health) {
-          const synced: ActivePlanRecord = { ...next, health: data.health };
-          setPlan(synced);
-          void savePlanToDb(synced);
-        }
-      } catch {
-        // non-blocking health sync
-      }
-    }
+  async function handleSavePrd(nextPrd: PrdDoc) {
+    const nextTitle =
+      nextPrd.project_name.trim() && nextPrd.project_name.trim() !== "Proyek Baru"
+        ? nextPrd.project_name.trim()
+        : plan.title;
+    const next: ActivePlanRecord = {
+      ...plan,
+      title: nextTitle,
+      prd: nextPrd
+    };
+    setPlan(next);
+    await savePlanToDb(next);
+    showToast("Perubahan PRD tersimpan & Health diperbarui.");
+    void syncHealthSilently(next);
   }
 
   async function handleSaveTask(updatedTask: TaskItem) {
@@ -1216,13 +1233,7 @@ export function WorkspaceShell() {
     nav === "home" ||
     nav === "connect" ||
     nav === "monitor" ||
-    (nav === "studio" &&
-      !pendingDiscovery &&
-      (studioTab === "brief" ||
-        studioTab === "roadmap" ||
-        studioTab === "tasks" ||
-        studioTab === "health" ||
-        studioTab === "chat"));
+    (nav === "studio" && !pendingDiscovery);
   const surfaceTone: StudioSurfaceTone =
     theme === "night" ? "night" : isDaySurfaceReady ? "day" : "twilight";
 
@@ -1540,17 +1551,21 @@ export function WorkspaceShell() {
                         (plan.prd ? (
                           <PrdStudioView
                             prd={plan.prd}
+                            tasksDoc={plan.tasks}
+                            surfaceTone={surfaceTone}
                             onJumpToRoadmap={(featName) => {
                               setFocusFeature(featName || null);
                               setStudioTab("roadmap");
                             }}
+                            onSavePrd={(nextPrd) => void handleSavePrd(nextPrd)}
                             onToast={showToast}
                           />
                         ) : (
-                          <div className="glass-panel rounded-2xl p-6">
+                          <div className={emptyWrapperCls}>
                             <EmptyStageView
                               label="PRD belum dibuat"
                               desc="Dokumen spesifikasi produk lengkap dengan Sticky Daftar Isi, diagram Mermaid Sequence/ERD, API contracts, dan folder tree akan tampil di sini."
+                              surfaceTone={surfaceTone}
                               onRun={() => {
                                 const st = getNextMissingStage(plan);
                                 void runPipelineFrom(st, plan, byok, st !== "clarify");
