@@ -875,6 +875,42 @@ export function WorkspaceShell() {
     }
   }
 
+  async function handleSaveTask(updatedTask: TaskItem) {
+    if (!plan.tasks) return;
+    const nextTasks = plan.tasks.tasks.map((t) => (t.id === updatedTask.id ? updatedTask : t));
+    const next: ActivePlanRecord = {
+      ...plan,
+      tasks: { ...plan.tasks, tasks: nextTasks }
+    };
+    setPlan(next);
+    await savePlanToDb(next);
+    showToast(`Perubahan ${updatedTask.id} tersimpan ke database.`);
+
+    try {
+      const res = await fetch("/api/plan/health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          starterId: next.starterId,
+          docs: {
+            brief: next.brief,
+            prd: next.prd,
+            roadmap: next.roadmap,
+            tasks: next.tasks
+          }
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.ok && data.health) {
+        const synced: ActivePlanRecord = { ...next, health: data.health };
+        setPlan(synced);
+        void savePlanToDb(synced);
+      }
+    } catch {
+      // non-blocking health sync
+    }
+  }
+
   function handleJumpHealthIssue(issue: HealthIssue) {
     if (issue.stage === "tasks") {
       setFocusTaskId(issue.targetId || null);
@@ -1139,7 +1175,10 @@ export function WorkspaceShell() {
 
   // Progressive Dual-Theme Studio Activation: screens upgraded to true Day + Night surfaces
   const isDaySurfaceReady =
-    nav === "home" || (nav === "studio" && studioTab === "brief" && !pendingDiscovery);
+    nav === "home" ||
+    (nav === "studio" &&
+      !pendingDiscovery &&
+      (studioTab === "brief" || studioTab === "tasks" || studioTab === "health"));
   const surfaceTone: StudioSurfaceTone =
     theme === "night" ? "night" : isDaySurfaceReady ? "day" : "twilight";
 
@@ -1513,6 +1552,7 @@ export function WorkspaceShell() {
                             tasksDoc={plan.tasks}
                             prd={plan.prd}
                             targetAgent={plan.targetAgent}
+                            surfaceTone={surfaceTone}
                             initialFocusTaskId={focusTaskId}
                             ledgerSync={plan.connectMeta?.projectDir ? ledgerSync : null}
                             onSyncFromDisk={
@@ -1521,13 +1561,15 @@ export function WorkspaceShell() {
                                 : undefined
                             }
                             onUpdateTaskStatus={handleUpdateTaskStatus}
+                            onSaveTask={(t) => void handleSaveTask(t)}
                             onToast={showToast}
                           />
                         ) : (
-                          <div className="glass-panel rounded-2xl p-6">
+                          <div className={emptyWrapperCls}>
                             <EmptyStageView
                               label="Daftar task belum dibuat"
                               desc="Papan Kanban & List View (T-001 dst) lengkap dengan status persisten, perintah verifikasi, dan Copyable Prompt agen akan tampil di sini."
+                              surfaceTone={surfaceTone}
                               onRun={() => {
                                 const st = getNextMissingStage(plan);
                                 void runPipelineFrom(st, plan, byok, st !== "clarify");
@@ -1545,6 +1587,7 @@ export function WorkspaceShell() {
                           <HealthStudioView
                             health={plan.health}
                             running={Boolean(runningStage)}
+                            surfaceTone={surfaceTone}
                             onAutoRepair={() => void handleAutoRepair()}
                             onReevaluate={() => void handleReevaluateHealth()}
                             onPickAuditModel={() => {
@@ -1554,10 +1597,11 @@ export function WorkspaceShell() {
                             onJumpIssue={handleJumpHealthIssue}
                           />
                         ) : (
-                          <div className="glass-panel rounded-2xl p-6">
+                          <div className={emptyWrapperCls}>
                             <EmptyStageView
                               label="Belum ada laporan Health"
                               desc="Smart Health v2 akan otomatis mengevaluasi kelengkapan & sinkronisasi setelah rencana dibuat."
+                              surfaceTone={surfaceTone}
                               onRun={() => {
                                 const st = getNextMissingStage(plan);
                                 void runPipelineFrom(st, plan, byok, st !== "clarify");

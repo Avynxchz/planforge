@@ -943,9 +943,16 @@ export const BriefStudioView = memo(function BriefStudioView({
   );
 });
 
-export function HealthStudioView({
+/**
+ * [C5] Health Studio View — inspired by uberdesigner arc-charge & kiln-workspace/ferro.
+ * Lightweight 60 FPS SVG horizontal energy beam (4 score color tiers: crimson -> amber ->
+ * sky blue -> calm mint-white at 100%), giant architectural score readout, 24-tick scale,
+ * 6 real KPI counters, and full Day / Night dual-theme harmonization.
+ */
+export const HealthStudioView = memo(function HealthStudioView({
   health,
   running,
+  surfaceTone = "night",
   onAutoRepair,
   onReevaluate,
   onPickAuditModel,
@@ -953,24 +960,81 @@ export function HealthStudioView({
 }: {
   health: HealthReport;
   running: boolean;
+  surfaceTone?: StudioSurfaceTone;
   onAutoRepair: () => void;
   onReevaluate: () => void;
   onPickAuditModel: () => void;
   onJumpIssue: (issue: HealthIssue) => void;
 }) {
-  const scoreColor =
-    health.score >= 85
-      ? "text-emerald-300"
-      : health.score >= 60
-        ? "text-amber-300"
-        : "text-rose-300";
+  const isDay = surfaceTone === "day";
+  const isNight = surfaceTone === "night";
 
-  const barColor =
-    health.score >= 85
-      ? "bg-emerald-400"
-      : health.score >= 60
-        ? "bg-amber-400"
-        : "bg-rose-400";
+  const clampedScore = Math.max(0, Math.min(100, Math.round(health.score)));
+  const isFullMint = clampedScore >= 95;
+  const isSky = clampedScore >= 80 && clampedScore < 95;
+  const isAmber = clampedScore >= 55 && clampedScore < 80;
+
+  // 4-Tier Arc-Charge Palette (adaptive Day / Night)
+  const tier = isFullMint
+    ? {
+        label: "OPTIMAL · SIAP EKSEKUSI",
+        scoreCls: isDay ? "text-emerald-700" : "text-[#b9f5df]",
+        strokeMain: isDay ? "#059669" : "#b9f5df",
+        strokeGlow: isDay ? "rgba(16, 185, 129, 0.35)" : "rgba(110, 231, 183, 0.55)",
+        ambientRadial: isDay ? "rgba(16, 185, 129, 0.14)" : "rgba(110, 231, 183, 0.18)",
+        tickActive: isDay ? "bg-emerald-600" : "bg-[#b9f5df]",
+        pillCls: isDay
+          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+          : "border-emerald-400/30 bg-emerald-500/12 text-[#b9f5df]"
+      }
+    : isSky
+      ? {
+          label: "STABIL · HAMPIR SEMPURNA",
+          scoreCls: isDay ? "text-[#1d4ed8]" : "text-sky-300",
+          strokeMain: isDay ? "#2563eb" : "#7dd3fc",
+          strokeGlow: isDay ? "rgba(37, 99, 235, 0.32)" : "rgba(96, 165, 250, 0.55)",
+          ambientRadial: isDay ? "rgba(59, 130, 246, 0.13)" : "rgba(96, 165, 250, 0.18)",
+          tickActive: isDay ? "bg-[#2563eb]" : "bg-sky-300",
+          pillCls: isDay
+            ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
+            : "border-sky-400/30 bg-sky-500/12 text-sky-300"
+        }
+      : isAmber
+        ? {
+            label: "PERLU OPTIMASI",
+            scoreCls: isDay ? "text-amber-700" : "text-amber-300",
+            strokeMain: isDay ? "#d97706" : "#fbbf24",
+            strokeGlow: isDay ? "rgba(217, 119, 6, 0.32)" : "rgba(251, 191, 36, 0.5)",
+            ambientRadial: isDay ? "rgba(245, 158, 11, 0.13)" : "rgba(251, 191, 36, 0.16)",
+            tickActive: isDay ? "bg-amber-500" : "bg-amber-300",
+            pillCls: isDay
+              ? "border-amber-200 bg-amber-50 text-amber-700"
+              : "border-amber-400/30 bg-amber-500/12 text-amber-300"
+          }
+        : {
+            label: "ADA BLOCKER KRITIS",
+            scoreCls: isDay ? "text-rose-700" : "text-rose-300",
+            strokeMain: isDay ? "#e11d48" : "#fb7185",
+            strokeGlow: isDay ? "rgba(225, 29, 72, 0.32)" : "rgba(251, 113, 133, 0.5)",
+            ambientRadial: isDay ? "rgba(244, 63, 94, 0.12)" : "rgba(244, 63, 94, 0.16)",
+            tickActive: isDay ? "bg-rose-600" : "bg-rose-400",
+            pillCls: isDay
+              ? "border-rose-200 bg-rose-50 text-rose-700"
+              : "border-rose-400/30 bg-rose-500/12 text-rose-300"
+          };
+
+  const cardCls = isDay
+    ? "pf-kiln-card-day text-[#0f172a]"
+    : isNight
+      ? "pf-kiln-card-night text-white"
+      : "glass-panel text-white";
+  const dividerCls = isDay ? "border-[#0f172a]/[0.075]" : "border-white/[0.075]";
+  const headingCls = isDay ? "text-[#0f172a]" : "text-white";
+  const mutedCls = isDay ? "text-[#475569]" : "text-slate-400";
+  const subtleCls = isDay ? "text-[#64748b]" : "text-slate-500";
+  const btnCls = isDay
+    ? "border-slate-200 bg-white text-[#334155] hover:border-slate-300 hover:bg-slate-50 hover:text-[#0f172a]"
+    : "border-white/14 bg-white/[0.05] text-slate-200 hover:border-white/25 hover:bg-white/[0.11] hover:text-white";
 
   const stats = [
     { label: "Fitur", val: health.stats.features },
@@ -981,92 +1045,267 @@ export function HealthStudioView({
     { label: "Entitas", val: health.stats.entities }
   ];
 
+  // Lightweight deterministic SVG electric arc path (calms to straight beam at >= 95%)
+  const beamEndX = Math.max(24, Math.round((clampedScore / 100) * 1000));
+  const buildArcPath = (endX: number, calm: boolean): string => {
+    if (calm) return `M 12 24 L ${Math.max(12, endX - 12)} 24`;
+    const steps = 14;
+    const pts: string[] = ["M 12 24"];
+    const offsets = [-3.5, 4.2, -5.0, 2.8, -4.4, 5.2, -2.6, 4.0, -4.8, 3.2, -3.0, 2.2, -1.6, 0];
+    for (let i = 1; i <= steps; i++) {
+      const x = Math.round(12 + ((Math.max(24, endX - 12) - 12) * i) / steps);
+      const y = i === steps ? 24 : 24 + (offsets[(i - 1) % offsets.length] || 0);
+      pts.push(`L ${x} ${y.toFixed(1)}`);
+    }
+    return pts.join(" ");
+  };
+  const arcPath = buildArcPath(beamEndX, isFullMint);
+  const totalTicks = 24;
+  const activeTicks = Math.round((clampedScore / 100) * totalTicks);
+
   return (
-    <div className="space-y-5">
-      {/* Hero Health Score Panel */}
-      <div className="glass-panel rounded-2xl p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="grid h-16 w-16 place-items-center rounded-2xl border border-white/12 bg-white/[0.04]">
-              <span className={`font-mono text-2xl font-bold ${scoreColor}`}>{health.score}</span>
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                {health.ready ? (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                ) : (
-                  <AlertTriangle className="h-4 w-4 text-rose-400" />
-                )}
-                <h2 className="text-base font-semibold text-white">{health.label}</h2>
+    <div className="space-y-4">
+      {/* Arc-Charge Hero Health Stage */}
+      <section className={`relative overflow-hidden rounded-[22px] ${cardCls}`}>
+        {/* Zero-blur pure radial ambient charge wash positioned at beam tip */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: `radial-gradient(ellipse 48% 65% at ${Math.max(18, Math.min(88, clampedScore))}% 52%, ${tier.ambientRadial} 0%, transparent 72%)`
+          }}
+        />
+
+        <div className="relative z-10 p-6">
+          {/* Header Row: Score Title + Quick Diagnostic Actions */}
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider ${tier.pillCls}`}
+                >
+                  {health.ready ? (
+                    <CheckCircle2 className="h-3 w-3" />
+                  ) : (
+                    <AlertTriangle className="h-3 w-3" />
+                  )}
+                  <span>{tier.label}</span>
+                </span>
+                <span className={`font-mono text-[11px] ${subtleCls}`}>Smart Health v2</span>
               </div>
-              <p className="mt-1 text-xs text-[#a5a8b8]">
-                <strong className={health.blockers.length ? "text-rose-300" : "text-emerald-300"}>
+
+              <h2 className={`font-display mt-2.5 text-lg font-bold tracking-tight ${headingCls}`}>
+                {health.label}
+              </h2>
+              <p className={`mt-1 text-xs ${mutedCls}`}>
+                <strong
+                  className={
+                    health.blockers.length
+                      ? isDay
+                        ? "text-rose-700"
+                        : "text-rose-300"
+                      : isDay
+                        ? "text-emerald-700"
+                        : "text-emerald-300"
+                  }
+                >
                   {health.blockers.length} Blocker
                 </strong>{" "}
                 ·{" "}
-                <strong className="text-amber-300">{health.suggestions.length} Saran optimasi</strong>{" "}
-                (saran tidak menahan Connect)
+                <strong className={isDay ? "text-amber-700" : "text-amber-300"}>
+                  {health.suggestions.length} Saran optimasi
+                </strong>{" "}
+                <span className={subtleCls}>(saran tidak menahan Connect)</span>
               </p>
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={running}
-              onClick={onReevaluate}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] px-3 text-xs text-[#cfd4e6] transition hover:bg-white/12 hover:text-white disabled:opacity-45"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>Cek Ulang (0 Token)</span>
-            </button>
-            <button
-              type="button"
-              onClick={onPickAuditModel}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] px-3 text-xs text-[#cfd4e6] transition hover:bg-white/12 hover:text-white"
-            >
-              <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>Model Audit</span>
-            </button>
-            {(health.blockers.length > 0 || health.suggestions.length > 0) && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={running}
-                onClick={onAutoRepair}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-[#0e0f15] transition hover:bg-[#e3e6f2] disabled:opacity-45"
+                onClick={onReevaluate}
+                className={`inline-flex h-8.5 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition disabled:opacity-45 ${btnCls}`}
               >
-                <Wrench className="h-3.5 w-3.5" />
-                <span>1-Klik Auto-Repair</span>
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Cek Ulang (0 Token)</span>
               </button>
-            )}
+              <button
+                type="button"
+                onClick={onPickAuditModel}
+                className={`inline-flex h-8.5 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition ${btnCls}`}
+              >
+                <KeyRound className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
+                <span>Model Audit</span>
+              </button>
+              {(health.blockers.length > 0 || health.suggestions.length > 0) && (
+                <button
+                  type="button"
+                  disabled={running}
+                  onClick={onAutoRepair}
+                  className={`inline-flex h-8.5 items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition disabled:opacity-45 ${
+                    isDay
+                      ? "bg-[#0f172a] text-white shadow-sm hover:bg-[#1e293b]"
+                      : "bg-white text-[#090b10] shadow-[0_6px_20px_rgba(255,255,255,0.16)] hover:bg-slate-100"
+                  }`}
+                >
+                  <Wrench className="h-3.5 w-3.5" />
+                  <span>1-Klik Auto-Repair</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Arc-Charge Centerpiece: Giant Architectural Number + Horizontal Energy Filament */}
+          <div className="mt-6 flex flex-col gap-4 md:flex-row md:items-center md:gap-7">
+            <div className="flex shrink-0 items-baseline gap-1.5">
+              <span
+                className={`font-display text-[56px] font-bold leading-none tabular-nums tracking-[-0.045em] sm:text-[64px] ${tier.scoreCls}`}
+              >
+                {clampedScore}
+              </span>
+              <span className={`font-mono text-sm font-medium ${subtleCls}`}>/ 100</span>
+            </div>
+
+            <div className="min-w-0 flex-1">
+              {/* SVG Energy Arc Between Two Contacts */}
+              <div className="relative h-12 w-full">
+                <svg
+                  viewBox="0 0 1000 48"
+                  preserveAspectRatio="none"
+                  className="h-full w-full overflow-visible"
+                  aria-hidden="true"
+                >
+                  {/* Uncharged baseline wire between left & right contacts */}
+                  <line
+                    x1="12"
+                    y1="24"
+                    x2="988"
+                    y2="24"
+                    stroke={isDay ? "rgba(15, 23, 42, 0.10)" : "rgba(255, 255, 255, 0.10)"}
+                    strokeWidth="1.5"
+                  />
+                  {/* Soft wide anamorphic halo stroke */}
+                  <path
+                    d={arcPath}
+                    fill="none"
+                    stroke={tier.strokeGlow}
+                    strokeWidth={isFullMint ? "8" : "6.5"}
+                    strokeLinecap="round"
+                  />
+                  {/* Razor-sharp inner beam core */}
+                  <path
+                    d={arcPath}
+                    fill="none"
+                    stroke={tier.strokeMain}
+                    strokeWidth={isFullMint ? "2.4" : "2.2"}
+                    strokeLinecap="round"
+                  />
+                  {/* Left & Right Contact Terminals */}
+                  <circle cx="12" cy="24" r="4" fill={tier.strokeMain} />
+                  <circle
+                    cx="988"
+                    cy="24"
+                    r="3.5"
+                    fill={
+                      isFullMint
+                        ? tier.strokeMain
+                        : isDay
+                          ? "rgba(15, 23, 42, 0.22)"
+                          : "rgba(255, 255, 255, 0.22)"
+                    }
+                  />
+                  {/* Luminous Charge Tip Spark */}
+                  <circle
+                    cx={Math.max(12, beamEndX - 12)}
+                    cy="24"
+                    r="5.5"
+                    fill={isDay ? "#ffffff" : "#ffffff"}
+                    stroke={tier.strokeMain}
+                    strokeWidth="2.5"
+                  />
+                </svg>
+              </div>
+
+              {/* 24-Tick Arc-Charge / Kiln Level Scale */}
+              <div
+                className="mt-1 flex items-end justify-between gap-1"
+                role="progressbar"
+                aria-valuenow={clampedScore}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label={`Skor kesehatan rencana ${clampedScore} dari 100`}
+              >
+                {Array.from({ length: totalTicks }).map((_, idx) => {
+                  const filled = idx < activeTicks;
+                  const isMajor = idx % 6 === 0 || idx === totalTicks - 1;
+                  return (
+                    <span
+                      key={idx}
+                      className={`w-[2px] rounded-full transition-colors ${
+                        isMajor ? "h-3.5" : "h-2"
+                      } ${
+                        filled
+                          ? tier.tickActive
+                          : isDay
+                            ? "bg-slate-200"
+                            : "bg-white/14"
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className={`mt-1.5 flex items-center justify-between font-mono text-[10px] ${subtleCls}`}>
+                <span>0 · DRAFT</span>
+                <span>60 · VALID</span>
+                <span>85 · SIAP</span>
+                <span>100 · OPTIMAL</span>
+              </div>
+            </div>
           </div>
         </div>
 
-        <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-          <div
-            className={`h-full rounded-full transition-all duration-300 ${barColor}`}
-            style={{ width: `${Math.max(4, Math.min(100, health.score))}%` }}
-          />
-        </div>
-
-        {/* 6 KPI Pills */}
-        <div className="mt-4 grid grid-cols-3 gap-2.5 sm:grid-cols-6">
-          {stats.map((st) => (
-            <div key={st.label} className="rounded-xl border border-white/8 bg-white/[0.025] px-3 py-2 text-center">
-              <span className="block font-mono text-base font-semibold text-white">{st.val}</span>
-              <span className="font-mono text-[10px] uppercase text-[#8d92a6]">{st.label}</span>
+        {/* 6 Real Tabular KPI Counters (Kiln Hairline Footer Strip) */}
+        <div
+          className={`relative z-10 grid grid-cols-3 border-t sm:grid-cols-6 ${dividerCls} ${
+            isDay ? "bg-slate-50/70" : "bg-white/[0.02]"
+          }`}
+        >
+          {stats.map((st, idx) => (
+            <div
+              key={st.label}
+              className={`px-4 py-3 text-center ${
+                idx > 0 ? `border-l ${dividerCls}` : ""
+              } ${idx >= 3 ? `border-t sm:border-t-0 ${dividerCls}` : ""}`}
+            >
+              <span className={`block font-mono text-lg font-semibold tabular-nums ${headingCls}`}>
+                {st.val}
+              </span>
+              <span className={`font-mono text-[10px] uppercase tracking-wider ${subtleCls}`}>
+                {st.label}
+              </span>
             </div>
           ))}
         </div>
-      </div>
+      </section>
 
       {/* Clean Ready Banner */}
       {health.blockers.length === 0 && (
-        <div className="flex items-center gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 px-5 py-4 text-xs text-emerald-200">
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
+        <div
+          className={`flex items-center gap-3 rounded-2xl border px-5 py-4 text-xs ${
+            isDay
+              ? "border-emerald-200 bg-emerald-50/90 text-emerald-900"
+              : "border-emerald-400/25 bg-emerald-500/[0.09] text-emerald-200"
+          }`}
+        >
+          <CheckCircle2
+            className={`h-5 w-5 shrink-0 ${isDay ? "text-emerald-600" : "text-emerald-400"}`}
+          />
           <div>
-            <strong className="block text-sm text-white">0 Blocker — Rencana Siap Dieksekusi!</strong>
-            <span>
+            <strong className={`block text-sm ${isDay ? "text-emerald-950" : "text-white"}`}>
+              0 Blocker — Rencana Siap Dieksekusi!
+            </strong>
+            <span className={isDay ? "text-emerald-800" : "text-emerald-200/90"}>
               Semua referensi fitur, requirement, milestone, task, dan storage mode sudah sinkron tanpa cacat struktural.
             </span>
           </div>
@@ -1075,61 +1314,108 @@ export function HealthStudioView({
 
       {/* Blockers Section */}
       {health.blockers.length > 0 && (
-        <div className="glass-panel rounded-2xl p-5">
-          <h3 className="mb-3 font-mono text-xs uppercase tracking-wider text-rose-300">
-            Blocker Wajib Beres Sebelum Connect ({health.blockers.length})
-          </h3>
-          <div className="space-y-2.5">
+        <section className={`overflow-hidden rounded-[22px] ${cardCls}`}>
+          <div className={`flex items-center justify-between border-b px-6 py-4 ${dividerCls}`}>
+            <h3
+              className={`font-mono text-[11px] font-semibold uppercase tracking-[0.14em] ${
+                isDay ? "text-rose-700" : "text-rose-300"
+              }`}
+            >
+              Blocker Wajib Beres Sebelum Connect
+            </h3>
+            <span className={`font-mono text-[11px] tabular-nums ${subtleCls}`}>
+              {health.blockers.length} blocker
+            </span>
+          </div>
+          <div className="space-y-2.5 p-5">
             {health.blockers.map((issue) => (
-              <IssueCard key={issue.id} issue={issue} onJump={() => onJumpIssue(issue)} />
+              <IssueCard
+                key={issue.id}
+                issue={issue}
+                surfaceTone={surfaceTone}
+                onJump={() => onJumpIssue(issue)}
+              />
             ))}
           </div>
-        </div>
+        </section>
       )}
 
       {/* Suggestions Section */}
       {health.suggestions.length > 0 && (
-        <div className="glass-panel rounded-2xl p-5">
-          <h3 className="mb-3 font-mono text-xs uppercase tracking-wider text-amber-300">
-            Saran Optimasi Opsional ({health.suggestions.length})
-          </h3>
-          <div className="space-y-2.5">
+        <section className={`overflow-hidden rounded-[22px] ${cardCls}`}>
+          <div className={`flex items-center justify-between border-b px-6 py-4 ${dividerCls}`}>
+            <h3
+              className={`font-mono text-[11px] font-semibold uppercase tracking-[0.14em] ${
+                isDay ? "text-amber-700" : "text-amber-300"
+              }`}
+            >
+              Saran Optimasi Opsional
+            </h3>
+            <span className={`font-mono text-[11px] tabular-nums ${subtleCls}`}>
+              {health.suggestions.length} saran
+            </span>
+          </div>
+          <div className="space-y-2.5 p-5">
             {health.suggestions.map((issue) => (
-              <IssueCard key={issue.id} issue={issue} onJump={() => onJumpIssue(issue)} />
+              <IssueCard
+                key={issue.id}
+                issue={issue}
+                surfaceTone={surfaceTone}
+                onJump={() => onJumpIssue(issue)}
+              />
             ))}
           </div>
-        </div>
+        </section>
       )}
     </div>
   );
-}
+});
 
 function IssueCard({
   issue,
+  surfaceTone = "night",
   onJump
 }: {
   issue: HealthIssue;
+  surfaceTone?: StudioSurfaceTone;
   onJump: () => void;
 }) {
+  const isDay = surfaceTone === "day";
   const isBlocker = issue.severity === "blocker";
   return (
     <div
-      className={`rounded-xl border p-3.5 text-xs ${
+      className={`rounded-xl border p-4 text-xs ${
         isBlocker
-          ? "border-rose-400/25 bg-rose-500/[0.08]"
-          : "border-amber-400/20 bg-amber-500/[0.05]"
+          ? isDay
+            ? "border-rose-200 bg-rose-50/70"
+            : "border-rose-400/25 bg-rose-500/[0.08]"
+          : isDay
+            ? "border-amber-200 bg-amber-50/70"
+            : "border-amber-400/20 bg-amber-500/[0.06]"
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span
             className={`rounded-md px-2 py-0.5 font-mono text-[10.5px] font-semibold ${
-              isBlocker ? "bg-rose-500/20 text-rose-200" : "bg-amber-500/20 text-amber-200"
+              isBlocker
+                ? isDay
+                  ? "bg-rose-100 text-rose-800"
+                  : "bg-rose-500/20 text-rose-200"
+                : isDay
+                  ? "bg-amber-100 text-amber-800"
+                  : "bg-amber-500/20 text-amber-200"
             }`}
           >
             {issue.code}
           </span>
-          <span className="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[10px] uppercase text-[#a5a8b8]">
+          <span
+            className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase ${
+              isDay
+                ? "border-slate-200 bg-white text-[#475569]"
+                : "border-white/10 bg-white/[0.05] text-slate-300"
+            }`}
+          >
             {issue.stage}
             {issue.targetId ? ` · ${issue.targetId}` : ""}
           </span>
@@ -1138,17 +1424,24 @@ function IssueCard({
         <button
           type="button"
           onClick={onJump}
-          className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1 text-[11px] text-[#cfd4e6] transition hover:bg-white/12 hover:text-white"
+          className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-medium transition ${
+            isDay
+              ? "border-slate-200 bg-white text-[#334155] hover:border-slate-300 hover:text-[#0f172a]"
+              : "border-white/14 bg-white/[0.05] text-slate-200 hover:bg-white/12 hover:text-white"
+          }`}
         >
           <span>Inspeksi</span>
           <ArrowUpRight className="h-3 w-3" />
         </button>
       </div>
 
-      <p className="mt-2 text-white">{issue.message}</p>
+      <p className={`mt-2.5 leading-relaxed ${isDay ? "text-[#0f172a]" : "text-white"}`}>
+        {issue.message}
+      </p>
       {issue.fixHint && (
-        <p className="mt-1 text-[11.5px] text-[#a5a8b8]">
-          <strong className="text-[#cfd4e6]">Saran perbaikan:</strong> {issue.fixHint}
+        <p className={`mt-1.5 text-[11.5px] leading-relaxed ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
+          <strong className={isDay ? "text-[#1e293b]" : "text-slate-200"}>Saran perbaikan:</strong>{" "}
+          {issue.fixHint}
         </p>
       )}
     </div>
