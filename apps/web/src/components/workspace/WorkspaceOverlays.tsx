@@ -55,7 +55,6 @@ export function PipelineProgressCard({
   surfaceTone?: StudioSurfaceTone;
 }) {
   const isDay = surfaceTone === "day";
-  const isNight = surfaceTone === "night";
 
   const doneCount =
     (plan.brief ? 1 : 0) +

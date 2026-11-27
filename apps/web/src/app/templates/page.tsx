@@ -12,7 +12,7 @@ export default function TemplatesCatalogPage() {
 
   return (
     <div className="relative min-h-screen w-full overflow-x-hidden">
-      <AtmoCanvas mode="workspace" theme={theme} daySurfaceReady />
+      <AtmoCanvas mode="workspace" theme={theme} />
       <main className="relative z-10 mx-auto max-w-[1380px] px-5 py-10">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>

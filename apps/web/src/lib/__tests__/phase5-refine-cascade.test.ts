@@ -94,7 +94,6 @@ test("phase5 db history: persists chat messages, saves revisions, and performs n
     const {
       appendChatMessage,
       listPlanChatMessages,
-      listPlanRevisions,
       restorePlanRevision,
       snapshotPlanRevision
     } = await import("../plan-history.ts");

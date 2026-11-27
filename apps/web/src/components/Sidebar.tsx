@@ -142,55 +142,30 @@ export const Sidebar = memo(function Sidebar({
     ? isHome
       ? "pf-sidebar-day-home text-[#0f172a]"
       : "pf-sidebar-day-studio text-[#0f172a]"
-    : isNight
-      ? isHome
-        ? "pf-sidebar-night-home text-[#f8fafc]"
-        : "pf-sidebar-night text-[#f8fafc]"
-      : "pf-sidebar-twilight text-[#f1f5f9]";
+    : isHome
+      ? "pf-sidebar-night-home text-[#f8fafc]"
+      : "pf-sidebar-night text-[#f8fafc]";
 
-  const dividerCls = isDay
-    ? "border-[#0f172a]/[0.075]"
-    : isNight
-      ? "border-white/[0.075]"
-      : "border-white/[0.09]";
-
-  const sectionLabelCls = isDay
-    ? "text-[#64748b]"
-    : isNight
-      ? "text-slate-500"
-      : "text-[#7d93b8]";
-
+  const dividerCls = isDay ? "border-[#0f172a]/[0.075]" : "border-white/[0.075]";
+  const sectionLabelCls = isDay ? "text-[#64748b]" : "text-slate-500";
   const itemIdleCls = isDay
     ? "text-[#334155] hover:bg-slate-900/[0.045] hover:text-[#0f172a]"
-    : isNight
-      ? "text-slate-300 hover:bg-white/[0.05] hover:text-white"
-      : "text-[#cbd5e1] hover:bg-white/[0.06] hover:text-white";
-
-  const iconIdleCls = isDay ? "text-[#475569]" : isNight ? "text-slate-400" : "text-[#8ea5cc]";
-
+    : "text-slate-300 hover:bg-white/[0.05] hover:text-white";
+  const iconIdleCls = isDay ? "text-[#475569]" : "text-slate-400";
   const itemActiveCls = isDay
     ? "bg-[#2563eb]/[0.10] font-semibold text-[#1d4ed8] shadow-[inset_2.5px_0_0_#2563eb]"
-    : isNight
-      ? "bg-white/[0.09] font-medium text-white shadow-[inset_2.5px_0_0_#ffffff]"
-      : "bg-white/[0.11] font-medium text-white shadow-[inset_2.5px_0_0_#60a5fa]";
-
+    : "bg-white/[0.09] font-medium text-white shadow-[inset_2.5px_0_0_#ffffff]";
   const searchCls = isDay
     ? "border-[#0f172a]/[0.09] bg-slate-900/[0.03] text-[#475569] hover:border-[#0f172a]/[0.16] hover:bg-white hover:text-[#0f172a]"
-    : isNight
-      ? "border-white/[0.09] bg-white/[0.04] text-slate-400 hover:border-white/[0.18] hover:bg-white/[0.07] hover:text-white"
-      : "border-white/[0.11] bg-white/[0.05] text-[#94a3b8] hover:border-white/20 hover:bg-white/[0.08] hover:text-white";
+    : "border-white/[0.09] bg-white/[0.04] text-slate-400 hover:border-white/[0.18] hover:bg-white/[0.07] hover:text-white";
 
   const newPlanBtnCls = isHome
     ? isDay
       ? "border-[#2563eb]/35 bg-[#2563eb] text-white shadow-[0_6px_16px_rgba(37,99,235,0.24)] hover:bg-[#1d4ed8]"
-      : isNight
-        ? "border-white/25 bg-white text-[#090b10] shadow-[0_6px_18px_rgba(255,255,255,0.14)] hover:bg-slate-100"
-        : "border-sky-400/40 bg-[#2563eb] text-white hover:bg-[#1d4ed8]"
+      : "border-white/25 bg-white text-[#090b10] shadow-[0_6px_18px_rgba(255,255,255,0.14)] hover:bg-slate-100"
     : isDay
       ? "border-[#0f172a]/[0.10] bg-white text-[#0f172a] hover:border-[#0f172a]/[0.18] hover:bg-slate-50"
-      : isNight
-        ? "border-white/[0.11] bg-white/[0.05] text-slate-100 hover:border-white/[0.22] hover:bg-white/[0.09]"
-        : "border-white/[0.12] bg-white/[0.06] text-white hover:border-white/24 hover:bg-white/[0.11]";
+      : "border-white/[0.11] bg-white/[0.05] text-slate-100 hover:border-white/[0.22] hover:bg-white/[0.09]";
 
   return (
     <>

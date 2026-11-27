@@ -155,7 +155,6 @@ export const TasksBoardView = memo(function TasksBoardView({
   onToast?: (msg: string) => void;
 }) {
   const isDay = surfaceTone === "day";
-  const isNight = surfaceTone === "night";
 
   const [viewMode, setViewMode] = useState<"list" | "kanban">("list");
   const [query, setQuery] = useState("");
@@ -262,11 +261,7 @@ export const TasksBoardView = memo(function TasksBoardView({
   }
 
   // Semantic Dual-Theme Surface Tokens (0 heavy backdrop-filter!)
-  const cardCls = isDay
-    ? "pf-kiln-card-day text-[#0f172a]"
-    : isNight
-      ? "pf-kiln-card-night text-white"
-      : "glass-panel text-white";
+  const cardCls = isDay ? "pf-kiln-card-day text-[#0f172a]" : "pf-kiln-card-night text-white";
   const dividerCls = isDay ? "border-[#0f172a]/[0.075]" : "border-white/[0.075]";
   const divideYCls = isDay ? "divide-[#0f172a]/[0.07]" : "divide-white/[0.07]";
   const headingCls = isDay ? "text-[#0f172a]" : "text-white";

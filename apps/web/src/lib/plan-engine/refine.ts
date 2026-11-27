@@ -7,7 +7,6 @@ import type {
   HealthReport,
   PlanBundle,
   PlanConfig,
-  PrdDoc,
   StarterBlueprintId,
   StorageMode,
   TaskItem

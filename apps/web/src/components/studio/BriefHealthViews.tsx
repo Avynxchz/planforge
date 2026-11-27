@@ -52,7 +52,6 @@ export const BriefStudioView = memo(function BriefStudioView({
   onSaveBrief?: (next: BriefDoc) => void;
 }) {
   const isDay = surfaceTone === "day";
-  const isNight = surfaceTone === "night";
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<BriefDoc>(brief);
 
@@ -78,11 +77,7 @@ export const BriefStudioView = memo(function BriefStudioView({
   const totalTicks = 24;
   const activeTicks = Math.max(1, Math.round((completenessPct / 100) * totalTicks));
 
-  const cardCls = isDay
-    ? "pf-kiln-card-day text-[#0f172a]"
-    : isNight
-      ? "pf-kiln-card-night text-white"
-      : "glass-panel text-white";
+  const cardCls = isDay ? "pf-kiln-card-day text-[#0f172a]" : "pf-kiln-card-night text-white";
   const dividerCls = isDay ? "border-[#0f172a]/[0.075]" : "border-white/[0.075]";
   const divideYCls = isDay ? "divide-[#0f172a]/[0.07]" : "divide-white/[0.07]";
   const mutedCls = isDay ? "text-[#475569]" : "text-slate-400";
@@ -967,7 +962,6 @@ export const HealthStudioView = memo(function HealthStudioView({
   onJumpIssue: (issue: HealthIssue) => void;
 }) {
   const isDay = surfaceTone === "day";
-  const isNight = surfaceTone === "night";
 
   const clampedScore = Math.max(0, Math.min(100, Math.round(health.score)));
   const isFullMint = clampedScore >= 95;
@@ -1023,11 +1017,7 @@ export const HealthStudioView = memo(function HealthStudioView({
               : "border-rose-400/30 bg-rose-500/12 text-rose-300"
           };
 
-  const cardCls = isDay
-    ? "pf-kiln-card-day text-[#0f172a]"
-    : isNight
-      ? "pf-kiln-card-night text-white"
-      : "glass-panel text-white";
+  const cardCls = isDay ? "pf-kiln-card-day text-[#0f172a]" : "pf-kiln-card-night text-white";
   const dividerCls = isDay ? "border-[#0f172a]/[0.075]" : "border-white/[0.075]";
   const headingCls = isDay ? "text-[#0f172a]" : "text-white";
   const mutedCls = isDay ? "text-[#475569]" : "text-slate-400";

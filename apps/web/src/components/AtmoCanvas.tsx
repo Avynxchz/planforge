@@ -6,8 +6,6 @@ import type { PlanForgeTheme } from "@/lib/theme-context";
 interface AtmoCanvasProps {
   mode: "home" | "generating" | "workspace";
   theme?: PlanForgeTheme;
-  daySurfaceReady?: boolean;
-  paused?: boolean;
 }
 
 /**
@@ -19,12 +17,10 @@ interface AtmoCanvasProps {
  */
 export const AtmoCanvas = memo(function AtmoCanvas({
   mode,
-  theme = "day",
-  daySurfaceReady = false
+  theme = "day"
 }: AtmoCanvasProps) {
   const isHome = mode === "home";
   const isNight = theme === "night";
-  const isDayStudio = !isHome && !isNight && daySurfaceReady;
 
   return (
     <div
@@ -40,13 +36,11 @@ export const AtmoCanvas = memo(function AtmoCanvas({
             ? "linear-gradient(180deg, #040508 0%, #070911 55%, #0a0e1a 100%)"
             : isHome
               ? "linear-gradient(180deg, #4f94f5 0%, #6eabfa 48%, #9acafa 82%, #cbe4fe 100%)"
-              : isDayStudio
-                ? "linear-gradient(180deg, #eef4ff 0%, #f5f8fe 44%, #f8fafc 100%)"
-                : "linear-gradient(180deg, #0b152c 0%, #091124 55%, #070d1c 100%)"
+              : "linear-gradient(180deg, #eef4ff 0%, #f5f8fe 44%, #f8fafc 100%)"
         }}
       />
 
-      {/* Home-only High-Res Sky & Cloud Backdrops (static -> cached once in GPU VRAM!) */}
+      {/* Home-only High-Res Sky & Cloud Backdrops (active theme eager/high-priority, inactive lazy) */}
       {isHome && (
         <>
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -54,6 +48,8 @@ export const AtmoCanvas = memo(function AtmoCanvas({
             src="/images/sky-clouds-bg.jpg"
             alt=""
             decoding="async"
+            loading={isNight ? "lazy" : "eager"}
+            fetchPriority={isNight ? "low" : "high"}
             className={`absolute inset-0 h-full w-full object-cover object-bottom transition-opacity duration-500 ${
               isNight ? "pointer-events-none invisible opacity-0" : "visible opacity-100"
             }`}
@@ -63,6 +59,8 @@ export const AtmoCanvas = memo(function AtmoCanvas({
             src="/images/night-clouds-bg.jpg"
             alt=""
             decoding="async"
+            loading={isNight ? "eager" : "lazy"}
+            fetchPriority={isNight ? "high" : "low"}
             className={`absolute inset-0 h-full w-full object-cover object-bottom transition-opacity duration-500 ${
               isNight ? "visible opacity-95" : "pointer-events-none invisible opacity-0"
             }`}
@@ -94,7 +92,7 @@ export const AtmoCanvas = memo(function AtmoCanvas({
         </>
       )}
 
-      {!isHome && isDayStudio && (
+      {!isHome && !isNight && (
         <>
           <div
             className="absolute inset-0"
@@ -107,21 +105,16 @@ export const AtmoCanvas = memo(function AtmoCanvas({
         </>
       )}
 
-      {!isHome && !isDayStudio && (
+      {!isHome && isNight && (
         <>
           <div
             className="absolute inset-0"
             style={{
-              background: isNight
-                ? "radial-gradient(ellipse 68% 36% at 50% 0%, rgba(255, 255, 255, 0.05) 0%, transparent 62%)"
-                : "radial-gradient(ellipse 68% 36% at 50% 0%, rgba(59, 130, 246, 0.09) 0%, transparent 62%)"
+              background:
+                "radial-gradient(ellipse 68% 36% at 50% 0%, rgba(255, 255, 255, 0.05) 0%, transparent 62%)"
             }}
           />
-          <div
-            className={`absolute inset-0 ${
-              isNight ? "pf-aurora-grid opacity-70" : "pf-blueprint-grid opacity-60"
-            }`}
-          />
+          <div className="pf-aurora-grid absolute inset-0 opacity-70" />
         </>
       )}
     </div>

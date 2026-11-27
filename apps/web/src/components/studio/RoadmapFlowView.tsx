@@ -274,7 +274,6 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
   onSaveMilestone?: (updated: MilestoneItem) => void;
 }) {
   const isDay = surfaceTone === "day";
-  const isNight = surfaceTone === "night";
 
   const [viewMode, setViewMode] = useState<"graph" | "timeline">("graph");
   const [selection, setSelection] = useState<SelectionState>(null);
@@ -410,11 +409,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
   }
 
   // Dual-Theme Surface Tokens (0 heavy backdrop-filter!)
-  const cardCls = isDay
-    ? "pf-kiln-card-day text-[#0f172a]"
-    : isNight
-      ? "pf-kiln-card-night text-white"
-      : "glass-panel text-white";
+  const cardCls = isDay ? "pf-kiln-card-day text-[#0f172a]" : "pf-kiln-card-night text-white";
   const dividerCls = isDay ? "border-[#0f172a]/[0.075]" : "border-white/[0.075]";
   const headingCls = isDay ? "text-[#0f172a]" : "text-white";
   const mutedCls = isDay ? "text-[#475569]" : "text-slate-400";

@@ -53,13 +53,6 @@
   --pf-accent-fg: #090a0f;
 }
 
-body[data-scene="sunset"] {
-  --bg-canvas: #160a10;
-  --accent: #f6a98a;
-  --accent-soft: rgba(246, 169, 138, 0.16);
-  --accent-border: rgba(246, 169, 138, 0.38);
-}
-
 html,
 body {
   margin: 0;
@@ -89,32 +82,9 @@ kbd,
   font-variant-numeric: tabular-nums;
 }
 
-.pf-blueprint-grid {
-  background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
-  background-size: 40px 40px;
-  mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 35%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 35%, transparent 100%);
-}
-
 * {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
-}
-
-.glass-panel {
-  background: rgba(16, 18, 28, 0.92);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-specular), 0 12px 32px rgba(0, 0, 0, 0.36);
-  contain: layout style;
-}
-
-.glass-strong {
-  background: rgba(14, 19, 32, 0.97);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: var(--glass-specular), 0 20px 56px rgba(0, 0, 0, 0.62);
-  contain: layout style;
 }
 
 /* Docked Full-Height Sidebar Surfaces (60 FPS lightweight compositing) */
@@ -128,11 +98,6 @@ kbd,
 .pf-sidebar-day-studio {
   background: #ffffff;
   border-right: 1px solid rgba(15, 23, 42, 0.085);
-}
-
-.pf-sidebar-twilight {
-  background: #0c1426;
-  border-right: 1px solid rgba(148, 163, 184, 0.14);
 }
 
 .pf-sidebar-night {
@@ -310,16 +275,6 @@ kbd,
   will-change: transform;
 }
 
-@keyframes pfMistDrift {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(1.6%, -0.8%, 0) scale(1.025); }
-}
-
-.pf-mist-drift {
-  animation: pfMistDrift 22s ease-in-out infinite;
-  will-change: transform;
-}
-
 @keyframes pfShimmer {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(220%); }
@@ -356,7 +311,6 @@ kbd,
   .pf-radar-sweep,
   .pf-pulse-ring,
   .pf-cloud-float,
-  .pf-mist-drift,
   .pf-pearl-orb-night,
   .pf-pearl-orb-day,
   .pf-orbit-spin,

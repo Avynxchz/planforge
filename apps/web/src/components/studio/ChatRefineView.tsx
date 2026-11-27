@@ -72,7 +72,6 @@ export const ChatRefineView = memo(function ChatRefineView({
   onJumpTab: (tab: StudioTab) => void;
 }) {
   const isDay = surfaceTone === "day";
-  const isNight = surfaceTone === "night";
 
   const [draft, setDraft] = useState("");
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -105,11 +104,7 @@ export const ChatRefineView = memo(function ChatRefineView({
   }
 
   // Dual-Theme Surface Tokens (60 FPS zero heavy backdrop-filter)
-  const cardCls = isDay
-    ? "pf-kiln-card-day text-[#0f172a]"
-    : isNight
-      ? "pf-kiln-card-night text-white"
-      : "glass-panel text-white";
+  const cardCls = isDay ? "pf-kiln-card-day text-[#0f172a]" : "pf-kiln-card-night text-white";
   const dividerCls = isDay ? "border-[#0f172a]/[0.075]" : "border-white/[0.075]";
   const headingCls = isDay ? "text-[#0f172a]" : "text-white";
   const mutedCls = isDay ? "text-[#475569]" : "text-slate-400";

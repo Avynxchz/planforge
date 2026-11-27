@@ -8,7 +8,7 @@ import {
   RefreshCw,
   X
 } from "lucide-react";
-import { CURATED_MODELS, formatModelName, PROVIDERS, type ProviderId } from "@/lib/ai/providers";
+import { formatModelName, PROVIDERS, type ProviderId } from "@/lib/ai/providers";
 import { defaultGatesConfig, type ConnectMetaV2, type GatesConfigV2 } from "@/lib/plan-engine/connect-bundle";
 import { applyDiscoveryAnswersV2 } from "@/lib/plan-engine/normalize";
 import type { BriefDoc, HealthIssue, HealthReport, PlanStageKey, PrdDoc, RoadmapDoc, TaskItem, TasksDoc } from "@/lib/plan-engine/schema";
@@ -86,7 +86,6 @@ const TemplatesHubView = dynamic(
   () => import("./hubs/TemplatesHubView").then((m) => m.TemplatesHubView),
   { ssr: false, loading: PanelSkeleton }
 );
-import type { MonitorSnapshot } from "./hubs/MonitorHubView";
 import type { WebChatImportedPayload } from "./WebChatModal";
 import type {
   ActivePlanRecord,
@@ -1260,12 +1259,7 @@ export function WorkspaceShell() {
 
   return (
     <div className="relative flex h-[100dvh] w-full overflow-hidden">
-      <AtmoCanvas
-        mode={atmoMode}
-        theme={theme}
-        daySurfaceReady={isDaySurfaceReady}
-        paused={byokOpen || webChatOpen || authOpen || cmdkOpen || guideOpen}
-      />
+      <AtmoCanvas mode={atmoMode} theme={theme} />
 
       <Sidebar
         collapsed={sideCollapsed}

@@ -114,7 +114,7 @@ export function FloatingTopControls({
   );
 }
 
-export type StudioSurfaceTone = "day" | "night" | "twilight";
+export type StudioSurfaceTone = "day" | "night";
 
 export function WorkspaceHeader({
   nav,
@@ -140,7 +140,6 @@ export function WorkspaceHeader({
   onRunNextStage: (nextStage: PlanStageKey) => void;
 }) {
   const isDay = surfaceTone === "day";
-  const isNight = surfaceTone === "night";
 
   const sectionLabel =
     nav === "studio"
@@ -155,16 +154,14 @@ export function WorkspaceHeader({
 
   const ctaCls = isDay
     ? "inline-flex h-9 items-center gap-1.5 rounded-full bg-[#0f172a] px-4 text-xs font-semibold text-white shadow-[0_8px_20px_rgba(15,23,42,0.18)] transition hover:-translate-y-0.5 hover:bg-[#1e293b]"
-    : isNight
-      ? "inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#090b10] shadow-[0_6px_22px_rgba(255,255,255,0.16)] transition hover:-translate-y-0.5 hover:bg-slate-100"
-      : "inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#0e0f15] transition hover:bg-[#e3e6f2]";
+    : "inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#090b10] shadow-[0_6px_22px_rgba(255,255,255,0.16)] transition hover:-translate-y-0.5 hover:bg-slate-100";
 
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0 flex-1">
         <p
           className={`font-mono text-[11px] font-medium uppercase tracking-[0.14em] ${
-            isDay ? "text-[#2563eb]" : isNight ? "text-slate-400" : "text-[var(--accent)]"
+            isDay ? "text-[#2563eb]" : "text-slate-400"
           }`}
         >
           {sectionLabel}
@@ -178,7 +175,7 @@ export function WorkspaceHeader({
         </h1>
         <p
           className={`mt-1 max-w-2xl truncate text-[13px] ${
-            isDay ? "text-[#475569]" : isNight ? "text-slate-400" : "text-[#a5a8b8]"
+            isDay ? "text-[#475569]" : "text-slate-400"
           }`}
         >
           {plan.prd?.one_liner || plan.brief?.one_liner || plan.idea || "Belum ada ide aktif"}
