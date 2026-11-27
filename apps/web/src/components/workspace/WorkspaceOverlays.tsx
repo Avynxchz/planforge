@@ -1,8 +1,20 @@
 "use client";
 
-import { KeyRound, Play, Search, Sparkles, X } from "lucide-react";
+import {
+  Check,
+  Compass,
+  FileText,
+  GitBranch,
+  KeyRound,
+  ListChecks,
+  Play,
+  Search,
+  Sparkles,
+  X
+} from "lucide-react";
 import { formatModelName } from "@/lib/ai/providers";
 import type { ActivePlanRecord, ByokConfig, StageKey } from "../types";
+import type { StudioSurfaceTone } from "./WorkspaceHeader";
 
 export interface CommandPaletteItem {
   label: string;
@@ -10,90 +22,227 @@ export interface CommandPaletteItem {
   run: () => void;
 }
 
+const PIPELINE_STAGES: Array<{
+  key: "clarify" | "prd" | "roadmap" | "tasks";
+  label: string;
+  icon: typeof Compass;
+}> = [
+  { key: "clarify", label: "Brief", icon: Compass },
+  { key: "prd", label: "PRD", icon: FileText },
+  { key: "roadmap", label: "Roadmap", icon: GitBranch },
+  { key: "tasks", label: "Tasks", icon: ListChecks }
+];
+
+/**
+ * [A3] Agent-Thinking Live Pipeline Card — inspired by uberdesigner agent-thinking.
+ * Features a breathing milky-pearl orb surrounded by dual orbital rings, 4 tactile stage
+ * pearl discs (Brief · PRD · Roadmap · Tasks), shimmering live step text, and elapsed telemetry.
+ */
 export function PipelineProgressCard({
   runningStage,
   runProgressMsg,
   runElapsedSec,
   byok,
-  plan
+  plan,
+  surfaceTone = "night"
 }: {
   runningStage: StageKey;
   runProgressMsg: string;
   runElapsedSec: number;
   byok: ByokConfig;
   plan: ActivePlanRecord;
+  surfaceTone?: StudioSurfaceTone;
 }) {
+  const isDay = surfaceTone === "day";
+  const isNight = surfaceTone === "night";
+
+  const doneCount =
+    (plan.brief ? 1 : 0) +
+    (plan.prd ? 1 : 0) +
+    (plan.roadmap ? 1 : 0) +
+    (plan.tasks?.tasks.length ? 1 : 0);
+  const activeIdx = PIPELINE_STAGES.findIndex((s) => s.key === runningStage);
+  const progressPct = Math.max(
+    14,
+    Math.min(96, Math.round(((Math.max(doneCount, activeIdx >= 0 ? activeIdx : 0) + 0.45) / 4) * 100))
+  );
+
+  const cardCls = isDay
+    ? "pf-kiln-card-day text-[#0f172a]"
+    : isNight
+      ? "pf-composer-aurora text-white"
+      : "glass-panel border-[var(--accent-border)] bg-[#0f172c]/92 text-white";
+
   return (
-    <section className="glass-panel relative mb-4 overflow-hidden rounded-2xl border-[var(--accent-border)] bg-gradient-to-r from-[#151930]/95 via-[#111425]/95 to-[#0d1620]/95 px-4 py-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="relative grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-[var(--accent-border)] bg-[#0b0d17]">
-            <span className="pf-pulse-ring pointer-events-none absolute inset-1 rounded-full border border-[var(--accent)]" />
+    <section
+      aria-label="Status pipeline AI berjalan"
+      className={`relative mb-5 overflow-hidden rounded-[22px] px-5 py-4 transition-colors duration-500 ${cardCls}`}
+    >
+      {/* Subtle internal dot-matrix & top atmospheric wash (Agent-Thinking signature) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background: isDay
+            ? "radial-gradient(ellipse 46% 85% at 14% 50%, rgba(59, 130, 246, 0.09), transparent 72%)"
+            : "radial-gradient(ellipse 46% 85% at 14% 50%, rgba(255, 255, 255, 0.08), transparent 72%)"
+        }}
+      />
+
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+        {/* Left: Milky Pearl Thinking Orb + Dual Orbit Rings + Shimmering Step Status */}
+        <div className="flex min-w-0 flex-1 items-center gap-4">
+          <div className="relative grid h-12 w-12 shrink-0 place-items-center" aria-hidden="true">
+            {/* Outer delicate orbital ring */}
             <span
-              className="pf-radar-sweep pointer-events-none absolute inset-0 rounded-xl"
-              style={{
-                background:
-                  "conic-gradient(from 0deg, transparent 58%, rgba(94,234,212,0.55) 100%)"
-              }}
+              className={`pf-orbit-spin absolute inset-0 rounded-full border ${
+                isDay ? "border-[#2563eb]/22" : "border-white/16"
+              }`}
+            >
+              <span
+                className={`absolute -top-0.5 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full ${
+                  isDay
+                    ? "bg-[#2563eb] shadow-[0_0_8px_rgba(37,99,235,0.65)]"
+                    : "bg-white shadow-[0_0_10px_rgba(255,255,255,0.85)]"
+                }`}
+              />
+            </span>
+            {/* Inner tilted reverse orbital ring */}
+            <span
+              className={`pf-orbit-spin-rev absolute inset-1.5 rounded-full border border-dashed ${
+                isDay ? "border-sky-400/40" : "border-slate-300/25"
+              }`}
             />
-            <Sparkles className="relative z-10 h-4 w-4 text-[var(--teal)]" />
+            {/* Milky Pearl Core Orb */}
+            <span
+              className={`relative h-7 w-7 rounded-full ${
+                isDay ? "pf-pearl-orb-day" : "pf-pearl-orb-night"
+              }`}
+            />
           </div>
 
-          <div>
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <strong className="text-white">
-                {runProgressMsg || "Sedang membangun rencana proyek..."}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <strong
+                className={`truncate text-[13.5px] font-semibold tracking-tight ${
+                  isDay ? "pf-text-shimmer-day" : "pf-text-shimmer-night"
+                }`}
+              >
+                {runProgressMsg || "Sedang merancang arsitektur proyek..."}
               </strong>
-              <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--accent)]">
+              <span
+                className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${
+                  isDay
+                    ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
+                    : "border-white/16 bg-white/10 text-white"
+                }`}
+              >
                 {runningStage}
               </span>
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-[#8d92a6]">
+
+            <div
+              className={`mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] ${
+                isDay ? "text-[#64748b]" : "text-slate-400"
+              }`}
+            >
               <span>
                 Model:{" "}
-                <strong className="text-[#cfd4e6]">
+                <strong className={isDay ? "text-[#0f172a]" : "text-slate-200"}>
                   {byok.provider === "demo"
                     ? "DEMO ENGINE V2"
                     : formatModelName(byok.stageModels[runningStage] || "")}
                 </strong>
               </span>
-              <span>·</span>
-              <span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
                 {String(Math.floor(runElapsedSec / 60)).padStart(2, "0")}:
                 {String(runElapsedSec % 60).padStart(2, "0")}
               </span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{doneCount}/4 tahap selesai</span>
             </div>
           </div>
         </div>
 
-        <div className="hidden items-center gap-1 font-mono text-[10px] sm:flex">
-          {(["clarify", "prd", "roadmap", "tasks"] as const).map((st) => {
-            const isNow = runningStage === st;
+        {/* Right: 4 Tactile Pearl Stage Discs (Brief · PRD · Roadmap · Tasks) */}
+        <div className="hidden items-center gap-1.5 sm:flex" aria-label="Tahapan pipeline">
+          {PIPELINE_STAGES.map((st, idx) => {
+            const Icon = st.icon;
+            const isNow = runningStage === st.key;
             const isDone =
-              (st === "clarify" && Boolean(plan.brief)) ||
-              (st === "prd" && Boolean(plan.prd)) ||
-              (st === "roadmap" && Boolean(plan.roadmap)) ||
-              (st === "tasks" && Boolean(plan.tasks?.tasks.length));
+              (st.key === "clarify" && Boolean(plan.brief)) ||
+              (st.key === "prd" && Boolean(plan.prd)) ||
+              (st.key === "roadmap" && Boolean(plan.roadmap)) ||
+              (st.key === "tasks" && Boolean(plan.tasks?.tasks.length));
+
+            const discCls = isNow
+              ? isDay
+                ? "border-[#2563eb] bg-[#2563eb] text-white shadow-[0_6px_18px_rgba(37,99,235,0.34)]"
+                : "border-white bg-white text-[#090b10] shadow-[0_0_20px_rgba(255,255,255,0.35)]"
+              : isDone
+                ? isDay
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : "border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
+                : isDay
+                  ? "border-slate-200 bg-slate-50 text-slate-400"
+                  : "border-white/10 bg-white/[0.04] text-slate-500";
+
             return (
-              <span
-                key={st}
-                className={`rounded-full border px-2 py-0.5 uppercase ${
-                  isNow
-                    ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-white"
-                    : isDone
-                      ? "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
-                      : "border-white/8 bg-white/[0.03] text-[#6e7285]"
-                }`}
-              >
-                {isDone && !isNow ? `✓ ${st}` : st}
-              </span>
+              <div key={st.key} className="flex items-center gap-1.5">
+                <div
+                  className={`relative inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all duration-300 ${discCls}`}
+                >
+                  {isNow && (
+                    <span
+                      aria-hidden="true"
+                      className={`pf-pulse-ring pointer-events-none absolute -inset-0.5 rounded-full border ${
+                        isDay ? "border-[#2563eb]/55" : "border-white/50"
+                      }`}
+                    />
+                  )}
+                  {isDone && !isNow ? (
+                    <Check className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <Icon className="h-3 w-3 shrink-0" />
+                  )}
+                  <span>{st.label}</span>
+                </div>
+                {idx < PIPELINE_STAGES.length - 1 && (
+                  <span
+                    aria-hidden="true"
+                    className={`h-px w-3 ${
+                      isDone
+                        ? isDay
+                          ? "bg-emerald-300"
+                          : "bg-emerald-400/40"
+                        : isDay
+                          ? "bg-slate-200"
+                          : "bg-white/12"
+                    }`}
+                  />
+                )}
+              </div>
             );
           })}
         </div>
       </div>
 
-      <div className="relative mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-        <div className="pf-shimmer-bar absolute inset-y-0 left-0 w-2/5 rounded-full" />
+      {/* Bottom Precision Shimmer Progress Rail */}
+      <div
+        className={`relative z-10 mt-3.5 h-1 w-full overflow-hidden rounded-full ${
+          isDay ? "bg-slate-200/80" : "bg-white/[0.08]"
+        }`}
+      >
+        <div
+          className={`h-full rounded-full transition-[width] duration-500 ${
+            isDay
+              ? "bg-gradient-to-r from-[#2563eb] via-[#38bdf8] to-[#2563eb]"
+              : "bg-gradient-to-r from-slate-400 via-white to-slate-300"
+          }`}
+          style={{ width: `${progressPct}%` }}
+        />
+        <div className="pf-shimmer-bar absolute inset-y-0 left-0 w-1/3 rounded-full opacity-75" />
       </div>
     </section>
   );
@@ -220,26 +369,46 @@ export function GuideDrawer({ open, onClose }: { open: boolean; onClose: () => v
 export function EmptyStageView({
   label,
   desc,
+  surfaceTone = "night",
   onRun,
   onPickModel
 }: {
   label: string;
   desc: string;
+  surfaceTone?: StudioSurfaceTone;
   onRun: () => void;
   onPickModel: () => void;
 }) {
+  const isDay = surfaceTone === "day";
+  const isNight = surfaceTone === "night";
   return (
-    <div className="mx-auto flex max-w-md flex-col items-center py-10 text-center">
-      <div className="mb-3 grid h-11 w-11 place-items-center rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]">
+    <div className="mx-auto flex max-w-md flex-col items-center py-12 text-center">
+      <div
+        className={`mb-3.5 grid h-12 w-12 place-items-center rounded-2xl border ${
+          isDay
+            ? "border-blue-200 bg-blue-50 text-[#2563eb]"
+            : isNight
+              ? "border-white/15 bg-white/[0.06] text-white"
+              : "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]"
+        }`}
+      >
         <Sparkles className="h-5 w-5" />
       </div>
-      <h2 className="text-base font-semibold text-white">{label}</h2>
-      <p className="mt-1.5 text-xs leading-relaxed text-[#a5a8b8]">{desc}</p>
-      <div className="mt-4 flex flex-wrap justify-center gap-2">
+      <h2 className={`font-display text-base font-bold ${isDay ? "text-[#0f172a]" : "text-white"}`}>
+        {label}
+      </h2>
+      <p className={`mt-1.5 text-xs leading-relaxed ${isDay ? "text-[#64748b]" : "text-slate-400"}`}>
+        {desc}
+      </p>
+      <div className="mt-5 flex flex-wrap justify-center gap-2">
         <button
           type="button"
           onClick={onRun}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-[#0e0f15] hover:bg-[#e3e6f2]"
+          className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition ${
+            isDay
+              ? "bg-[#0f172a] text-white shadow-sm hover:bg-[#1e293b]"
+              : "bg-white text-[#090b10] shadow-[0_6px_20px_rgba(255,255,255,0.14)] hover:bg-slate-100"
+          }`}
         >
           <Play className="h-3.5 w-3.5" />
           <span>Mulai bangun rencana</span>
@@ -247,7 +416,11 @@ export function EmptyStageView({
         <button
           type="button"
           onClick={onPickModel}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-white/14 bg-white/[0.06] px-4 py-2 text-xs font-medium text-white hover:bg-white/12"
+          className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-medium transition ${
+            isDay
+              ? "border-slate-200 bg-white text-[#334155] hover:bg-slate-50 hover:text-[#0f172a]"
+              : "border-white/14 bg-white/[0.06] text-slate-200 hover:bg-white/12 hover:text-white"
+          }`}
         >
           <KeyRound className="h-3.5 w-3.5" />
           <span>Atur model tahap ini</span>

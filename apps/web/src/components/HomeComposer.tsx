@@ -163,8 +163,8 @@ export function HomeComposer({
     ? "border-white/[0.13] bg-white/[0.06] text-slate-200 hover:border-white/28 hover:bg-white/[0.11] hover:text-white"
     : "border-slate-200/90 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-950";
   const menuPanelCls = isNight
-    ? "border-white/15 bg-[#10121a]/96 text-slate-100 shadow-[0_24px_60px_rgba(0,0,0,0.75)] backdrop-blur-2xl"
-    : "border-slate-200/90 bg-white/98 text-[#0f172a] shadow-[0_20px_50px_rgba(15,45,110,0.22)] backdrop-blur-xl";
+    ? "border-white/15 bg-[#10121a] text-slate-100 shadow-[0_20px_52px_rgba(0,0,0,0.72)]"
+    : "border-slate-200/90 bg-white text-[#0f172a] shadow-[0_18px_44px_rgba(15,45,110,0.20)]";
   const menuActiveCls = isNight ? "bg-white/14 font-semibold text-white" : "bg-blue-50 font-semibold text-[#1d4ed8]";
   const menuIdleCls = isNight ? "text-slate-300 hover:bg-white/[0.07] hover:text-white" : "text-slate-700 hover:bg-slate-100";
   const modalInputCls = isNight
@@ -472,7 +472,7 @@ export function HomeComposer({
               }
               className={`rounded-full px-3.5 py-2 text-[12.5px] font-medium transition hover:-translate-y-0.5 ${
                 isNight
-                  ? "bg-white/[0.06] text-slate-200 backdrop-blur-xl ring-1 ring-white/[0.14] shadow-[0_10px_28px_rgba(0,0,0,0.45)] hover:bg-white/[0.12] hover:text-white hover:ring-white/28"
+                  ? "bg-[#12151f]/90 text-slate-200 ring-1 ring-white/[0.14] shadow-[0_8px_24px_rgba(0,0,0,0.42)] hover:bg-[#1a1e2c] hover:text-white hover:ring-white/28"
                   : "bg-white/95 text-[#0f172a] shadow-[0_8px_22px_rgba(18,56,128,0.14)] ring-1 ring-white hover:bg-white hover:shadow-[0_12px_28px_rgba(18,56,128,0.2)]"
               }`}
             >
@@ -495,7 +495,7 @@ export function HomeComposer({
             onClick={() => onQuickDemo("game-3d")}
             className={`rounded-full px-3.5 py-2 text-[12.5px] font-medium transition hover:-translate-y-0.5 ${
               isNight
-                ? "bg-white/[0.06] text-slate-100 backdrop-blur-xl ring-1 ring-white/[0.18] shadow-[0_10px_28px_rgba(0,0,0,0.45)] hover:bg-white/[0.13] hover:ring-white/32"
+                ? "bg-[#12151f]/90 text-slate-100 ring-1 ring-white/[0.18] shadow-[0_8px_24px_rgba(0,0,0,0.42)] hover:bg-[#1a1e2c] hover:ring-white/32"
                 : "bg-white/88 text-[#1d4ed8] shadow-[0_8px_22px_rgba(18,56,128,0.14)] ring-1 ring-white hover:bg-white"
             }`}
           >
@@ -507,8 +507,8 @@ export function HomeComposer({
       {/* Brief & Pipeline Options Overlay Modal (Dual-Theme Harmonized) */}
       {briefModalOpen && (
         <div
-          className={`fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-md ${
-            isNight ? "bg-black/65" : "bg-[#0b152c]/45"
+          className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${
+            isNight ? "bg-black/72" : "bg-[#0b152c]/45"
           }`}
           onClick={() => setBriefModalOpen(false)}
         >
@@ -516,10 +516,10 @@ export function HomeComposer({
             role="dialog"
             aria-modal="true"
             aria-label="Detail brief dan perilaku pipeline"
-            className={`max-h-[88vh] w-full max-w-xl overflow-y-auto rounded-3xl border p-6 backdrop-blur-2xl ${
+            className={`max-h-[88vh] w-full max-w-xl overflow-y-auto rounded-3xl border p-6 ${
               isNight
-                ? "border-white/15 bg-[#10121a]/96 text-slate-100 shadow-[0_28px_72px_rgba(0,0,0,0.75)]"
-                : "border-white/90 bg-white/96 text-[#0f172a] shadow-[0_28px_72px_rgba(15,45,110,0.28)]"
+                ? "border-white/15 bg-[#10121a] text-slate-100 shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
+                : "border-white/90 bg-white text-[#0f172a] shadow-[0_24px_64px_rgba(15,45,110,0.26)]"
             }`}
             onClick={(e) => e.stopPropagation()}
           >

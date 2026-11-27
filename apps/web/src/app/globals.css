@@ -99,81 +99,73 @@ kbd,
 }
 
 .glass-panel {
-  background: rgba(15, 16, 24, 0.78);
-  -webkit-backdrop-filter: blur(12px) saturate(135%);
-  backdrop-filter: blur(12px) saturate(135%);
+  background: rgba(16, 18, 28, 0.92);
   border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-specular), 0 16px 40px rgba(0, 0, 0, 0.42);
+  box-shadow: var(--glass-specular), 0 12px 32px rgba(0, 0, 0, 0.36);
   contain: layout style;
 }
 
 .glass-strong {
-  background: rgba(14, 21, 38, 0.95);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  backdrop-filter: blur(14px) saturate(140%);
+  background: rgba(14, 19, 32, 0.97);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: var(--glass-specular), 0 24px 68px rgba(0, 0, 0, 0.68);
+  box-shadow: var(--glass-specular), 0 20px 56px rgba(0, 0, 0, 0.62);
   contain: layout style;
 }
 
-/* Daylight Sky & Floating Frosted Glass Surfaces */
-.pf-sidebar-day {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.74) 0%, rgba(244, 249, 255, 0.66) 100%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
-  backdrop-filter: blur(26px) saturate(185%);
-  border: 1px solid rgba(255, 255, 255, 0.82);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 24px 56px rgba(18, 56, 128, 0.16),
-    0 4px 16px rgba(18, 56, 128, 0.08);
+/* Docked Full-Height Sidebar Surfaces (60 FPS lightweight compositing) */
+.pf-sidebar-day-home {
+  background: linear-gradient(180deg, rgba(250, 252, 255, 0.86) 0%, rgba(241, 247, 255, 0.82) 100%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border-right: 1px solid rgba(15, 23, 42, 0.085);
+}
+
+.pf-sidebar-day-studio {
+  background: #ffffff;
+  border-right: 1px solid rgba(15, 23, 42, 0.085);
 }
 
 .pf-sidebar-twilight {
-  background: linear-gradient(180deg, rgba(16, 28, 56, 0.84) 0%, rgba(11, 20, 42, 0.88) 100%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  backdrop-filter: blur(24px) saturate(160%);
-  border: 1px solid rgba(147, 197, 253, 0.18);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 24px 56px rgba(4, 10, 26, 0.52);
+  background: #0c1426;
+  border-right: 1px solid rgba(148, 163, 184, 0.14);
 }
 
 .pf-sidebar-night {
-  background: linear-gradient(180deg, rgba(14, 16, 23, 0.82) 0%, rgba(8, 10, 15, 0.90) 100%);
-  -webkit-backdrop-filter: blur(28px) saturate(150%);
-  backdrop-filter: blur(28px) saturate(150%);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 26px 64px rgba(0, 0, 0, 0.68);
+  background: #0a0c11;
+  border-right: 1px solid rgba(255, 255, 255, 0.085);
+}
+
+.pf-sidebar-night-home {
+  background: rgba(10, 12, 17, 0.88);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border-right: 1px solid rgba(255, 255, 255, 0.09);
 }
 
 .pf-composer-white {
   background: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.95);
   box-shadow:
-    0 26px 64px rgba(15, 52, 118, 0.17),
-    0 6px 18px rgba(15, 52, 118, 0.08);
+    0 20px 48px rgba(15, 52, 118, 0.15),
+    0 4px 14px rgba(15, 52, 118, 0.07);
 }
 
-/* Aurora Dashboard Liquid-Glass Night Composer & Silver Beam */
+/* Aurora Dashboard Liquid-Glass Night Composer & Zero-Blur Pure Gradient Silver Beam */
 .pf-composer-aurora {
-  background: linear-gradient(180deg, rgba(22, 24, 31, 0.72) 0%, rgba(11, 13, 18, 0.86) 100%);
-  -webkit-backdrop-filter: blur(28px) saturate(155%);
-  backdrop-filter: blur(28px) saturate(155%);
+  background: linear-gradient(180deg, rgba(20, 22, 30, 0.84) 0%, rgba(11, 13, 19, 0.92) 100%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
-    0 28px 72px rgba(0, 0, 0, 0.72),
-    0 0 48px rgba(215, 226, 245, 0.06);
+    inset 0 1px 0 rgba(255, 255, 255, 0.20),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+    0 24px 60px rgba(0, 0, 0, 0.65);
 }
 
 .pf-aurora-beam {
   background:
-    radial-gradient(ellipse 32% 68% at 50% 16%, rgba(255, 255, 255, 0.34) 0%, rgba(214, 228, 250, 0.14) 38%, rgba(148, 163, 184, 0.04) 68%, transparent 100%),
-    radial-gradient(ellipse 46% 52% at 50% 0%, rgba(255, 255, 255, 0.22) 0%, rgba(203, 213, 225, 0.07) 48%, transparent 85%);
-  filter: blur(28px);
+    radial-gradient(ellipse 30% 62% at 50% 14%, rgba(255, 255, 255, 0.28) 0%, rgba(214, 228, 250, 0.12) 34%, rgba(148, 163, 184, 0.03) 64%, transparent 100%),
+    radial-gradient(ellipse 44% 48% at 50% 0%, rgba(255, 255, 255, 0.18) 0%, rgba(203, 213, 225, 0.05) 48%, transparent 84%);
 }
 
 .pf-aurora-grid {
@@ -183,6 +175,124 @@ kbd,
   background-size: 56px 56px;
   mask-image: radial-gradient(ellipse 76% 64% at 50% 42%, #000 32%, transparent 100%);
   -webkit-mask-image: radial-gradient(ellipse 76% 64% at 50% 42%, #000 32%, transparent 100%);
+}
+
+.pf-day-studio-grid {
+  background-image:
+    linear-gradient(to right, rgba(30, 58, 138, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(30, 58, 138, 0.04) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 84% 72% at 50% 24%, #000 35%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 84% 72% at 50% 24%, #000 35%, transparent 100%);
+}
+
+/* Kiln Editorial 1px Hairline Bento Surfaces (0 backdrop-filter -> 60 FPS scroll!) */
+.pf-kiln-card-day {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.085);
+  box-shadow:
+    0 6px 22px rgba(15, 45, 110, 0.05),
+    0 1px 4px rgba(15, 45, 110, 0.03);
+  contain: layout style;
+}
+
+.pf-kiln-card-night {
+  background: linear-gradient(180deg, #11131b 0%, #0c0e14 100%);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 14px 36px rgba(0, 0, 0, 0.45);
+  contain: layout style;
+}
+
+/* Spotlight Tabs Volumetric Descending Beam */
+.pf-spotlight-cone-night {
+  clip-path: polygon(22% 0%, 78% 0%, 100% 100%, 0% 100%);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.01) 0%,
+    rgba(255, 255, 255, 0.14) 55%,
+    rgba(255, 255, 255, 0.34) 100%
+  );
+  filter: blur(7px);
+}
+
+.pf-spotlight-cone-day {
+  clip-path: polygon(22% 0%, 78% 0%, 100% 100%, 0% 100%);
+  background: linear-gradient(
+    180deg,
+    rgba(37, 99, 235, 0.01) 0%,
+    rgba(59, 130, 246, 0.14) 58%,
+    rgba(37, 99, 235, 0.28) 100%
+  );
+  filter: blur(7px);
+}
+
+/* Agent-Thinking Pearl Orb & Text Shimmer */
+@keyframes pfOrbBreathe {
+  0%, 100% { transform: scale(1); filter: brightness(1); }
+  50% { transform: scale(1.06); filter: brightness(1.12); }
+}
+
+@keyframes pfOrbitSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes pfOrbitSpinRev {
+  0% { transform: rotate(360deg); }
+  100% { transform: rotate(0deg); }
+}
+
+@keyframes pfTextShimmer {
+  0% { background-position: 180% 50%; }
+  100% { background-position: -80% 50%; }
+}
+
+.pf-pearl-orb-night {
+  background: radial-gradient(circle at 34% 28%, #ffffff 0%, #e2e8f0 38%, #94a3b8 72%, #334155 100%);
+  box-shadow:
+    inset -4px -5px 10px rgba(15, 23, 42, 0.45),
+    inset 3px 3px 8px rgba(255, 255, 255, 0.9),
+    0 0 28px rgba(226, 232, 240, 0.38);
+  animation: pfOrbBreathe 2.8s ease-in-out infinite;
+}
+
+.pf-pearl-orb-day {
+  background: radial-gradient(circle at 34% 28%, #ffffff 0%, #dbeafe 42%, #60a5fa 78%, #2563eb 100%);
+  box-shadow:
+    inset -3px -4px 8px rgba(29, 78, 216, 0.35),
+    inset 3px 3px 8px rgba(255, 255, 255, 0.95),
+    0 0 24px rgba(37, 99, 235, 0.32);
+  animation: pfOrbBreathe 2.8s ease-in-out infinite;
+}
+
+.pf-orbit-spin {
+  animation: pfOrbitSpin 5.5s linear infinite;
+  will-change: transform;
+}
+
+.pf-orbit-spin-rev {
+  animation: pfOrbitSpinRev 8.5s linear infinite;
+  will-change: transform;
+}
+
+.pf-text-shimmer-night {
+  background: linear-gradient(90deg, #9ca3af 0%, #ffffff 42%, #9ca3af 84%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: pfTextShimmer 2.6s linear infinite;
+}
+
+.pf-text-shimmer-day {
+  background: linear-gradient(90deg, #334155 0%, #0f172a 32%, #2563eb 50%, #0f172a 68%, #334155 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: pfTextShimmer 2.6s linear infinite;
 }
 
 @keyframes pfCloudFloat {
@@ -241,7 +351,13 @@ kbd,
   .pf-radar-sweep,
   .pf-pulse-ring,
   .pf-cloud-float,
-  .pf-mist-drift { animation: none; }
+  .pf-mist-drift,
+  .pf-pearl-orb-night,
+  .pf-pearl-orb-day,
+  .pf-orbit-spin,
+  .pf-orbit-spin-rev,
+  .pf-text-shimmer-night,
+  .pf-text-shimmer-day { animation: none; }
 }
 
 /* Obsidian Liquid Glass overrides for React Flow & Mermaid */

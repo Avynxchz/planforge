@@ -19,6 +19,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { HomeComposer, type ComposerMode } from "./HomeComposer";
 import { Sidebar } from "./Sidebar";
 import { BriefStudioView, HealthStudioView } from "./studio/BriefHealthViews";
+import { StudioSpotlightTabs, type SpotlightTabItem } from "./studio/StudioSpotlightTabs";
 import { useLiveLedgerSync } from "./workspace/useLiveLedgerSync";
 import {
   BYOK_STORAGE_KEY,
@@ -28,7 +29,11 @@ import {
   hasUnansweredDiscovery,
   makeBlankPlan
 } from "./workspace/workspace-helpers";
-import { FloatingTopControls, WorkspaceHeader } from "./workspace/WorkspaceHeader";
+import {
+  FloatingTopControls,
+  WorkspaceHeader,
+  type StudioSurfaceTone
+} from "./workspace/WorkspaceHeader";
 import {
   CommandPaletteModal,
   EmptyStageView,
@@ -828,6 +833,48 @@ export function WorkspaceShell() {
     showToast(`${taskId} -> ${nextStatus}`);
   }
 
+  async function handleSaveBrief(nextBrief: BriefDoc) {
+    const nextTitle =
+      nextBrief.project_name.trim() && nextBrief.project_name.trim() !== "Proyek Baru"
+        ? nextBrief.project_name.trim()
+        : plan.title;
+    const next: ActivePlanRecord = {
+      ...plan,
+      title: nextTitle,
+      brief: nextBrief
+    };
+    setPlan(next);
+    await savePlanToDb(next);
+    showToast("Perubahan Brief tersimpan ke database.");
+
+    // Silently refresh Smart Health v2 (0 tokens) if downstream docs already exist
+    if (next.prd || next.roadmap || next.tasks) {
+      try {
+        const res = await fetch("/api/plan/health", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            starterId: next.starterId,
+            docs: {
+              brief: next.brief,
+              prd: next.prd,
+              roadmap: next.roadmap,
+              tasks: next.tasks
+            }
+          })
+        });
+        const data = await res.json();
+        if (res.ok && data.ok && data.health) {
+          const synced: ActivePlanRecord = { ...next, health: data.health };
+          setPlan(synced);
+          void savePlanToDb(synced);
+        }
+      } catch {
+        // non-blocking health sync
+      }
+    }
+  }
+
   function handleJumpHealthIssue(issue: HealthIssue) {
     if (issue.stage === "tasks") {
       setFocusTaskId(issue.targetId || null);
@@ -1090,11 +1137,52 @@ export function WorkspaceShell() {
       ? "demo"
       : "byok";
 
+  // Progressive Dual-Theme Studio Activation: screens upgraded to true Day + Night surfaces
+  const isDaySurfaceReady =
+    nav === "home" || (nav === "studio" && studioTab === "brief" && !pendingDiscovery);
+  const surfaceTone: StudioSurfaceTone =
+    theme === "night" ? "night" : isDaySurfaceReady ? "day" : "twilight";
+
+  const studioTabs: SpotlightTabItem[] = [
+    { id: "brief", label: "Brief", done: Boolean(plan.brief), stage: "clarify" },
+    { id: "prd", label: "PRD", done: Boolean(plan.prd), stage: "prd" },
+    { id: "roadmap", label: "Roadmap", done: Boolean(plan.roadmap), stage: "roadmap" },
+    { id: "tasks", label: "Tasks", done: Boolean(plan.tasks?.tasks.length), stage: "tasks" },
+    {
+      id: "health",
+      label: "Health",
+      done: Boolean(plan.health?.ready),
+      warn: Boolean(plan.health && !plan.health.ready),
+      stage: "audit"
+    },
+    {
+      id: "chat",
+      label: revisions.length > 0 ? `Chat & Revisi (${revisions.length})` : "Chat & Revisi",
+      done: chatMessages.length > 0,
+      stage: "prd"
+    }
+  ];
+
+  const studioActionLabel =
+    studioTab === "health"
+      ? "Auto-Repair"
+      : studioTab === "chat"
+        ? "Simpan Snapshot"
+        : "Buat ulang";
+
+  const emptyWrapperCls =
+    surfaceTone === "day"
+      ? "pf-kiln-card-day rounded-[22px] p-6"
+      : surfaceTone === "night"
+        ? "pf-kiln-card-night rounded-[22px] p-6"
+        : "glass-panel rounded-2xl p-6";
+
   return (
     <div className="relative flex h-[100dvh] w-full overflow-hidden">
       <AtmoCanvas
         mode={atmoMode}
         theme={theme}
+        daySurfaceReady={isDaySurfaceReady}
         paused={byokOpen || webChatOpen || authOpen || cmdkOpen || guideOpen}
       />
 
@@ -1103,6 +1191,7 @@ export function WorkspaceShell() {
         mobileOpen={mobileSideOpen}
         nav={nav}
         theme={theme}
+        useDaySurface={isDaySurfaceReady}
         onToggleTheme={toggleTheme}
         user={user}
         sessions={sessions}
@@ -1131,9 +1220,11 @@ export function WorkspaceShell() {
       <div className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden">
         <FloatingTopControls
           sideCollapsed={sideCollapsed}
-          isDaylight={nav === "home"}
+          isDaylight={isDaySurfaceReady}
           theme={theme}
+          byok={byok}
           onToggleTheme={toggleTheme}
+          onOpenByok={() => setByokOpen(true)}
           onOpenSidebar={() => {
             if (window.innerWidth < 1024) setMobileSideOpen(true);
             else setSideCollapsed(false);
@@ -1199,6 +1290,7 @@ export function WorkspaceShell() {
                 nav={nav}
                 plan={plan}
                 byok={byok}
+                surfaceTone={surfaceTone}
                 runningStage={runningStage}
                 pendingDiscovery={pendingDiscovery}
                 onStop={() => abortRef.current?.abort()}
@@ -1219,113 +1311,41 @@ export function WorkspaceShell() {
                   runElapsedSec={runElapsedSec}
                   byok={byok}
                   plan={plan}
+                  surfaceTone={surfaceTone}
                 />
               )}
 
-              {/* Plan Studio Unified Single Tab Bar + Per-Stage Model & Regen Controls */}
+              {/* [C0] Plan Studio Spotlight Tab Bar + Per-Stage Model & Regen Controls */}
               {nav === "studio" && (
                 <>
-                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                    <div
-                      role="tablist"
-                      className="glass-panel inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl p-1"
-                    >
-                      {(
-                        [
-                          { id: "brief", label: "Brief", done: Boolean(plan.brief), stage: "clarify" },
-                          { id: "prd", label: "PRD", done: Boolean(plan.prd), stage: "prd" },
-                          { id: "roadmap", label: "Roadmap", done: Boolean(plan.roadmap), stage: "roadmap" },
-                          { id: "tasks", label: "Tasks", done: Boolean(plan.tasks?.tasks.length), stage: "tasks" },
-                          {
-                            id: "health",
-                            label: "Health",
-                            done: Boolean(plan.health?.ready),
-                            warn: Boolean(plan.health && !plan.health.ready),
-                            stage: "audit"
-                          },
-                          {
-                            id: "chat",
-                            label: revisions.length > 0 ? `Chat & Revisi (${revisions.length})` : "Chat & Revisi",
-                            done: chatMessages.length > 0,
-                            stage: "prd"
-                          }
-                        ] as Array<{ id: StudioTab; label: string; done: boolean; warn?: boolean; stage: StageKey }>
-                      ).map((t) => {
-                        const active = studioTab === t.id;
-                        const isSpin = runningStage === t.stage;
-                        return (
-                          <button
-                            key={t.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={active}
-                            onClick={() => setStudioTab(t.id)}
-                            className={`inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 text-xs transition ${
-                              active ? "bg-white/14 font-medium text-white" : "text-[#a5a8b8] hover:text-white"
-                            }`}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                isSpin
-                                  ? "animate-ping bg-[var(--accent)]"
-                                  : t.warn
-                                    ? "bg-amber-400"
-                                    : t.done
-                                      ? "bg-emerald-400"
-                                      : "bg-white/20"
-                              }`}
-                            />
-                            <span>{t.label}</span>
-                          </button>
+                  <StudioSpotlightTabs
+                    tabs={studioTabs}
+                    activeTab={studioTab}
+                    runningStage={runningStage}
+                    surfaceTone={surfaceTone}
+                    activeTabModelId={activeTabModelId}
+                    actionDisabled={Boolean(runningStage) || refining}
+                    actionLabel={studioActionLabel}
+                    onSelectTab={setStudioTab}
+                    onOpenModelPicker={() => {
+                      setByokStage(activeStageForTab);
+                      setByokOpen(true);
+                    }}
+                    onRunStageAction={() => {
+                      if (studioTab === "health") {
+                        void handleAutoRepair();
+                      } else if (studioTab === "chat") {
+                        void handleManualSnapshot();
+                      } else {
+                        void runPipelineFrom(
+                          activeStageForTab as PlanStageKey,
+                          plan,
+                          byok,
+                          studioTab !== "brief"
                         );
-                      })}
-                    </div>
-
-                    {/* Per-Stage Quick Controls: Switch Model + Regenerate */}
-                    <div className="glass-panel inline-flex items-center gap-1 rounded-xl p-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setByokStage(activeStageForTab);
-                          setByokOpen(true);
-                        }}
-                        title="Ganti model AI untuk tahap ini"
-                        className="inline-flex h-7 max-w-[200px] items-center gap-1.5 rounded-lg bg-white/[0.04] px-2.5 font-mono text-[11px] text-[#a5a8b8] transition hover:bg-white/10 hover:text-white"
-                      >
-                        <KeyRound className="h-3 w-3 shrink-0 text-[var(--accent)]" />
-                        <span className="truncate">{activeTabModelId || "Pilih model"}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={Boolean(runningStage) || refining}
-                        onClick={() => {
-                          if (studioTab === "health") {
-                            void handleAutoRepair();
-                          } else if (studioTab === "chat") {
-                            void handleManualSnapshot();
-                          } else {
-                            void runPipelineFrom(
-                              activeStageForTab as PlanStageKey,
-                              plan,
-                              byok,
-                              studioTab !== "brief"
-                            );
-                          }
-                        }}
-                        className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-[#a5a8b8] transition hover:bg-white/10 hover:text-white disabled:opacity-45"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                        <span>
-                          {studioTab === "health"
-                            ? "Auto-Repair"
-                            : studioTab === "chat"
-                              ? "Simpan Snapshot"
-                              : "Buat ulang"}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
+                      }
+                    }}
+                  />
 
                   {/* Non-blocking Error Recovery Banner (NEVER hides completed Brief/PRD/Roadmap tabs!) */}
                   {runError && (
@@ -1412,13 +1432,16 @@ export function WorkspaceShell() {
                         (plan.brief ? (
                           <BriefStudioView
                             brief={plan.brief}
+                            surfaceTone={surfaceTone}
                             onReopenDiscovery={() => setPendingDiscovery(plan.brief)}
+                            onSaveBrief={(nextBrief) => void handleSaveBrief(nextBrief)}
                           />
                         ) : (
-                          <div className="glass-panel rounded-2xl p-6">
+                          <div className={emptyWrapperCls}>
                             <EmptyStageView
                               label="Brief belum dibuat"
                               desc="Mulai generate dari ide proyekmu untuk menyusun brief, first win, dan 5 pertanyaan discovery."
+                              surfaceTone={surfaceTone}
                               onRun={() => void runPipelineFrom("clarify", plan, byok, false)}
                               onPickModel={() => {
                                 setByokStage("clarify");
