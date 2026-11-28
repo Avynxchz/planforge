@@ -1339,9 +1339,7 @@ export function WorkspaceShell() {
           sideCollapsed={sideCollapsed}
           isDaylight={isDaySurfaceReady}
           theme={theme}
-          byok={byok}
           onToggleTheme={toggleTheme}
-          onOpenByok={onOpenByokModal}
           onOpenSidebar={onOpenResponsiveSidebar}
           onOpenGuide={onOpenGuideDrawer}
         />
@@ -1396,23 +1394,25 @@ export function WorkspaceShell() {
             />
           ) : (
             <div className="mx-auto w-full max-w-[1380px] px-3.5 pb-16 pt-14 sm:px-5">
-              <WorkspaceHeader
-                nav={nav}
-                plan={plan}
-                byok={byok}
-                surfaceTone={surfaceTone}
-                runningStage={runningStage}
-                pendingDiscovery={pendingDiscovery}
-                onStop={() => abortRef.current?.abort()}
-                onOpenConnect={() => setNav("connect")}
-                onOpenDiscovery={(brief) => {
-                  setStudioTab("brief");
-                  setPendingDiscovery(brief);
-                }}
-                onRunNextStage={(nextStage) =>
-                  void runPipelineFrom(nextStage, plan, byok, nextStage !== "clarify")
-                }
-              />
+              {(nav !== "gates" || Boolean(runningStage)) && (
+                <WorkspaceHeader
+                  nav={nav}
+                  plan={plan}
+                  byok={byok}
+                  surfaceTone={surfaceTone}
+                  runningStage={runningStage}
+                  pendingDiscovery={pendingDiscovery}
+                  onStop={() => abortRef.current?.abort()}
+                  onOpenConnect={() => setNav("connect")}
+                  onOpenDiscovery={(brief) => {
+                    setStudioTab("brief");
+                    setPendingDiscovery(brief);
+                  }}
+                  onRunNextStage={(nextStage) =>
+                    void runPipelineFrom(nextStage, plan, byok, nextStage !== "clarify")
+                  }
+                />
+              )}
 
               {runningStage && (
                 <PipelineProgressCard
@@ -1811,6 +1811,11 @@ export function WorkspaceShell() {
               {nav === "gates" && (
                 <GatesHubView
                   key={plan.id || "draft-gates"}
+                  projectTitle={plan.title || "Proyek baru"}
+                  projectSubtitle={
+                    plan.prd?.one_liner || plan.brief?.one_liner || plan.idea || "Atur aturan wajib proyek, gerbang terminal, budget, dan prompt review agen."
+                  }
+                  hideHeader={Boolean(runningStage)}
                   gates={plan.gates || defaultGatesConfig("agy")}
                   taskCount={activeTaskCount}
                   surfaceTone={surfaceTone}

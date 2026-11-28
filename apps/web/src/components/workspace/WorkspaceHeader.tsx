@@ -1,8 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { ArrowRight, HelpCircle, KeyRound, Moon, PanelLeftOpen, Play, Square, Sun } from "lucide-react";
-import { PROVIDERS } from "@/lib/ai/providers";
+import { ArrowRight, HelpCircle, Moon, PanelLeftOpen, Play, Square, Sun } from "lucide-react";
 import type { BriefDoc, PlanStageKey } from "@/lib/plan-engine/schema";
 import type { PlanForgeTheme } from "@/lib/theme-context";
 import type { ActivePlanRecord, ByokConfig, NavSection, StageKey } from "../types";
@@ -13,20 +12,17 @@ import {
 } from "./workspace-helpers";
 
 export const FloatingTopControls = memo(function FloatingTopControls({
+  sideCollapsed = false,
   isDaylight = false,
   theme = "day",
-  byok,
   onToggleTheme,
-  onOpenByok,
   onOpenSidebar,
   onOpenGuide
 }: {
   sideCollapsed?: boolean;
   isDaylight?: boolean;
   theme?: PlanForgeTheme;
-  byok?: ByokConfig;
   onToggleTheme?: () => void;
-  onOpenByok?: () => void;
   onOpenSidebar: () => void;
   onOpenGuide: () => void;
 }) {
@@ -37,48 +33,21 @@ export const FloatingTopControls = memo(function FloatingTopControls({
       ? "border-white/14 bg-[#101219]/92 text-slate-200 shadow-[0_6px_18px_rgba(0,0,0,0.45)] hover:border-white/28 hover:bg-[#171a24] hover:text-white"
       : "border-white/14 bg-[#0f182e]/92 text-[#b8c7e0] hover:border-white/25 hover:text-white";
 
-  const prof = byok ? PROVIDERS[byok.provider] : null;
-  const hasKeyOrFree =
-    !byok ||
-    byok.provider === "demo" ||
-    !prof?.needsKey ||
-    Boolean(byok.apiKey.trim()) ||
-    Boolean(byok.savedKeyHints[byok.provider]);
-  const byokDotColor =
-    !byok || byok.provider === "demo" || (hasKeyOrFree && byok.verified)
-      ? "bg-emerald-500"
-      : "bg-amber-400";
-
   return (
     <header className="pointer-events-none absolute inset-x-4 top-3.5 z-20 flex items-center justify-between">
       <button
         type="button"
         onClick={onOpenSidebar}
         aria-label="Buka sidebar"
-        className={`pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition lg:pointer-events-none lg:opacity-0 ${btnCls}`}
+        className={`pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${
+          sideCollapsed ? "" : "lg:hidden"
+        } ${btnCls}`}
       >
         <PanelLeftOpen className="h-3.5 w-3.5" />
         <span>Menu</span>
       </button>
 
-      <div className="pointer-events-auto flex items-center gap-2">
-        {onOpenByok && (
-          <button
-            type="button"
-            onClick={onOpenByok}
-            title={prof ? `BYOK & Model (${prof.label})` : "BYOK & Model"}
-            aria-label="BYOK & Model"
-            className={`relative inline-flex h-8 w-8 items-center justify-center rounded-full border transition ${btnCls}`}
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            <span
-              className={`absolute right-1 top-1 h-2 w-2 rounded-full border ${
-                isDaylight && !isNight ? "border-white" : "border-[#101219]"
-              } ${byokDotColor}`}
-            />
-          </button>
-        )}
-
+      <div className="pointer-events-auto ml-auto flex items-center gap-2">
         {onToggleTheme && (
           <button
             type="button"
