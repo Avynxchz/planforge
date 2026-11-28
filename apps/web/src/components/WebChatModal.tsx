@@ -122,21 +122,27 @@ export const WebChatModal = memo(function WebChatModal({
   );
 
   const domainId = useMemo(
-    () => detectDomainPack(planConfig.idea, planConfig.constraints, planConfig.domainPack),
-    [planConfig.idea, planConfig.constraints, planConfig.domainPack]
+    () =>
+      open
+        ? detectDomainPack(planConfig.idea, planConfig.constraints, planConfig.domainPack)
+        : "web-fullstack",
+    [open, planConfig.idea, planConfig.constraints, planConfig.domainPack]
   );
 
-  const scope = useMemo(() => estimateScopeProfile(domainId, planConfig), [domainId, planConfig]);
+  const scope = useMemo(
+    () => (open ? estimateScopeProfile(domainId, planConfig) : null),
+    [open, domainId, planConfig]
+  );
 
   const megaPrompt = useMemo(
     () =>
-      planConfig.idea.trim()
+      open && planConfig.idea.trim()
         ? buildWebChatMegaPrompt(planConfig, { includeDiscoveryInChat: includeDiscovery })
         : "",
-    [planConfig, includeDiscovery]
+    [open, planConfig, includeDiscovery]
   );
 
-  if (!open) return null;
+  if (!open || !scope) return null;
 
   async function copyText(text: string): Promise<boolean> {
     try {

@@ -19,6 +19,9 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   serverExternalPackages: ["@libsql/client"],
   outputFileTracingRoot: path.resolve(process.cwd()),
+  experimental: {
+    optimizePackageImports: ["lucide-react"]
+  },
   images: {
     unoptimized: true
   },

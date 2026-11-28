@@ -135,11 +135,15 @@ export function useLiveLedgerSync({
       setLedgerSync(null);
       return;
     }
-    const syncKey = `${plan.id}::${connectedProjectDir}`;
-    if ((nav === "studio" && studioTab === "tasks") || syncedLedgerDirRef.current !== syncKey) {
-      syncedLedgerDirRef.current = syncKey;
-      void syncPlanTasksFromDisk();
+    // Only poll local disk/worker ledger when user is actively viewing Studio -> Tasks
+    // (MonitorHubView performs its own on-demand check when nav === "monitor").
+    if (nav !== "studio" || studioTab !== "tasks") {
+      abortRef.current?.abort();
+      return;
     }
+    const syncKey = `${plan.id}::${connectedProjectDir}`;
+    syncedLedgerDirRef.current = syncKey;
+    void syncPlanTasksFromDisk();
     return () => {
       abortRef.current?.abort();
     };

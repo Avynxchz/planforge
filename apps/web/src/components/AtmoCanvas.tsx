@@ -40,32 +40,28 @@ export const AtmoCanvas = memo(function AtmoCanvas({
         }}
       />
 
-      {/* Home-only High-Res Sky & Cloud Backdrops (active theme eager/high-priority, inactive lazy) */}
-      {isHome && (
-        <>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/images/sky-clouds-bg.jpg"
-            alt=""
-            decoding="async"
-            loading={isNight ? "lazy" : "eager"}
-            fetchPriority={isNight ? "low" : "high"}
-            className={`absolute inset-0 h-full w-full object-cover object-bottom transition-opacity duration-500 ${
-              isNight ? "pointer-events-none invisible opacity-0" : "visible opacity-100"
-            }`}
-          />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/images/night-clouds-bg.jpg"
-            alt=""
-            decoding="async"
-            loading={isNight ? "eager" : "lazy"}
-            fetchPriority={isNight ? "high" : "low"}
-            className={`absolute inset-0 h-full w-full object-cover object-bottom transition-opacity duration-500 ${
-              isNight ? "visible opacity-95" : "pointer-events-none invisible opacity-0"
-            }`}
-          />
-        </>
+      {/* Home-only High-Res Sky & Cloud Backdrop (mounts ONLY active theme image -> 50% less GPU VRAM) */}
+      {isHome && !isNight && (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img
+          src="/images/sky-clouds-bg.jpg"
+          alt=""
+          decoding="async"
+          loading="eager"
+          fetchPriority="high"
+          className="absolute inset-0 h-full w-full object-cover object-bottom"
+        />
+      )}
+      {isHome && isNight && (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img
+          src="/images/night-clouds-bg.jpg"
+          alt=""
+          decoding="async"
+          loading="eager"
+          fetchPriority="high"
+          className="absolute inset-0 h-full w-full object-cover object-bottom opacity-95"
+        />
       )}
 
       {isHome && !isNight && (

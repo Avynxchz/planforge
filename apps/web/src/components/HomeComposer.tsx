@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { ArrowUp, Globe, HelpCircle, ImagePlus, KeyRound, Layers, Plus, RotateCcw, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { DOMAIN_PACKS } from "@/lib/plan-engine/domains";
 import { listStarterBlueprints } from "@/lib/plan-engine/starters";
@@ -10,6 +10,8 @@ import type { PlanForgeTheme } from "@/lib/theme-context";
 import type { ActivePlanRecord, ByokConfig } from "./types";
 
 export type ComposerMode = "byok" | "webchat" | "demo";
+
+const STARTERS_CATALOG = listStarterBlueprints();
 
 interface HomeComposerProps {
   plan: ActivePlanRecord;
@@ -21,7 +23,7 @@ interface HomeComposerProps {
   onSelectMode: (mode: ComposerMode) => void;
   onToggleInteractiveClarify: (val: boolean) => void;
   onOpenByok: () => void;
-  onGenerate: () => void;
+  onGenerate: (ideaOverride?: string) => void;
   onQuickDemo: (domain: "pos-fnb" | "game-3d") => void;
 }
 
@@ -114,7 +116,31 @@ function PlanForgeCloudEmblem({ isNight }: { isNight: boolean }) {
   );
 }
 
-export function HomeComposer({
+const RotatingHeadline = memo(function RotatingHeadline({ isNight }: { isNight: boolean }) {
+  const [hlIdx, setHlIdx] = useState(0);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setHlIdx((i) => (i + 1) % HEADLINES.length);
+    }, 6000);
+    return () => clearInterval(id);
+  }, []);
+
+  const currentHeadline = HEADLINES[hlIdx];
+  return (
+    <h1
+      className={`font-display m-0 text-balance text-center text-[clamp(28px,3.5vw,46px)] font-bold leading-[1.12] tracking-[-0.036em] transition-colors duration-300 ${
+        isNight ? "text-white" : "text-[#0b1324]"
+      }`}
+    >
+      <span>{currentHeadline.lead}</span>
+      <span className={isNight ? "text-[#9ca3af]" : "text-[#0b1324]"}>{currentHeadline.accent}</span>
+    </h1>
+  );
+});
+
+export const HomeComposer = memo(function HomeComposer({
   plan,
   byok,
   theme = "day",
@@ -128,18 +154,53 @@ export function HomeComposer({
   onQuickDemo
 }: HomeComposerProps) {
   const isNight = theme === "night";
-  const [hlIdx, setHlIdx] = useState(0);
   const [briefModalOpen, setBriefModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement | null>(null);
 
+  // Local buffered draft so typing never re-renders WorkspaceShell / Sidebar / modals on every keypress.
+  const [ideaDraft, setIdeaDraft] = useState(plan.idea);
+  const lastPushedIdeaRef = useRef(plan.idea);
+  const ideaSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
-    const id = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      setHlIdx((i) => (i + 1) % HEADLINES.length);
-    }, 6000);
-    return () => clearInterval(id);
+    if (plan.idea !== lastPushedIdeaRef.current) {
+      lastPushedIdeaRef.current = plan.idea;
+      setIdeaDraft(plan.idea);
+    }
+  }, [plan.id, plan.idea]);
+
+  useEffect(() => {
+    return () => {
+      if (ideaSyncTimerRef.current) clearTimeout(ideaSyncTimerRef.current);
+    };
   }, []);
+
+  function flushIdeaDraft(nextVal = ideaDraft) {
+    if (ideaSyncTimerRef.current) {
+      clearTimeout(ideaSyncTimerRef.current);
+      ideaSyncTimerRef.current = null;
+    }
+    if (nextVal !== lastPushedIdeaRef.current) {
+      lastPushedIdeaRef.current = nextVal;
+      onUpdatePlanField({ idea: nextVal });
+    }
+  }
+
+  function handleIdeaChange(nextVal: string) {
+    setIdeaDraft(nextVal);
+    if (ideaSyncTimerRef.current) clearTimeout(ideaSyncTimerRef.current);
+    ideaSyncTimerRef.current = setTimeout(() => {
+      ideaSyncTimerRef.current = null;
+      lastPushedIdeaRef.current = nextVal;
+      onUpdatePlanField({ idea: nextVal });
+    }, 180);
+  }
+
+  function handleTriggerGenerate() {
+    flushIdeaDraft(ideaDraft);
+    onGenerate(ideaDraft);
+  }
 
   useEffect(() => {
     if (!briefModalOpen && !settingsOpen) return;
@@ -167,7 +228,7 @@ export function HomeComposer({
     (plan.title && plan.title !== "Sesi baru") || plan.audience.trim() || plan.constraints.trim()
   );
 
-  const starters = listStarterBlueprints();
+  const starters = STARTERS_CATALOG;
   const activeDomainLabel =
     plan.domainPack === "auto" ? "Auto" : DOMAIN_PACKS[plan.domainPack]?.shortLabel || "Auto";
   const activeStarterLabel = plan.starterId
@@ -203,36 +264,27 @@ export function HomeComposer({
     ? "w-full rounded-xl border border-white/12 bg-white/[0.05] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none transition focus:border-white/35 focus:bg-white/[0.08]"
     : "w-full rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs text-[#0f172a] outline-none transition focus:border-[#2563eb] focus:bg-white";
 
-  const currentHeadline = HEADLINES[hlIdx];
-
   return (
     <div className="relative flex min-h-[100dvh] flex-col items-center justify-center overflow-x-hidden px-4 pb-[14vh] pt-14 sm:px-6 sm:pb-[16vh]">
       <div className="relative z-10 flex w-full max-w-[780px] flex-col items-center">
         {/* Cute Floating Cloud Emblem (Sunlit Day / Moonlit Silver Night) */}
         <PlanForgeCloudEmblem isNight={isNight} />
 
-        {/* Dual-Theme Headline (Dark Ink on Sunlit Sky / Aurora Two-Tone White & Silver on Night) */}
-        <h1
-          className={`font-display m-0 text-balance text-center text-[clamp(28px,3.5vw,46px)] font-bold leading-[1.12] tracking-[-0.036em] transition-colors duration-500 ${
-            isNight ? "text-white" : "text-[#0b1324]"
-          }`}
-        >
-          <span>{currentHeadline.lead}</span>
-          <span className={isNight ? "text-[#9ca3af]" : "text-[#0b1324]"}>{currentHeadline.accent}</span>
-        </h1>
+        {/* Isolated Rotating Headline (6s tick only re-renders <h1>, never the composer!) */}
+        <RotatingHeadline isNight={isNight} />
 
         <p
-          className={`mt-2.5 max-w-xl text-center text-[15px] font-medium leading-relaxed transition-colors duration-500 sm:text-[15.5px] ${
+          className={`mt-2.5 max-w-xl text-center text-[15px] font-medium leading-relaxed transition-colors duration-300 sm:text-[15.5px] ${
             isNight ? "text-slate-400/90" : "text-[#14284a]/80"
           }`}
         >
           Ceritakan idemu — PlanForge rancang PRD, roadmap &amp; task siap eksekusi agen AI.
         </p>
 
-        {/* Elevated Prompt Composer (Pure White on Day / Aurora Liquid-Glass on Night) */}
+        {/* Elevated Prompt Composer (Pure White on Day / Zero-Blur Aurora Obsidian on Night) */}
         <section
           aria-label="Input ide proyek"
-          className={`mt-7 w-full max-w-[780px] rounded-[24px] p-4 pb-3 transition duration-500 sm:p-5 sm:pb-3.5 ${
+          className={`mt-7 w-full max-w-[780px] rounded-[24px] p-4 pb-3 transition duration-300 sm:p-5 sm:pb-3.5 ${
             isNight
               ? "pf-composer-aurora focus-within:ring-2 focus-within:ring-white/25"
               : "pf-composer-white focus-within:ring-4 focus-within:ring-white/45"
@@ -240,12 +292,13 @@ export function HomeComposer({
         >
           <textarea
             rows={3}
-            value={plan.idea}
-            onChange={(e) => onUpdatePlanField({ idea: e.target.value })}
+            value={ideaDraft}
+            onChange={(e) => handleIdeaChange(e.target.value)}
+            onBlur={() => flushIdeaDraft()}
             onKeyDown={(e) => {
               if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
                 e.preventDefault();
-                onGenerate();
+                handleTriggerGenerate();
               }
             }}
             placeholder="Minta PlanForge merancang aplikasimu — mis. Webapp booking lapangan padel, atau Kasir warung QR menu..."
@@ -563,7 +616,7 @@ export function HomeComposer({
               {/* Circular Generate Arrow Button */}
               <button
                 type="button"
-                onClick={onGenerate}
+                onClick={handleTriggerGenerate}
                 disabled={running}
                 title={
                   composerMode === "webchat"
@@ -572,7 +625,7 @@ export function HomeComposer({
                 }
                 aria-label={composerMode === "webchat" ? "Buka Mode Web Chat" : "Generate rencana"}
                 className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-45 sm:h-9 sm:w-9 ${
-                  plan.idea.trim()
+                  ideaDraft.trim()
                     ? isNight
                       ? "bg-white text-[#090b10] shadow-[0_0_24px_rgba(255,255,255,0.34)] hover:bg-slate-100"
                       : "bg-[#0f172a] text-white shadow-[0_8px_20px_rgba(15,23,42,0.28)] hover:bg-[#1e293b]"
@@ -593,12 +646,18 @@ export function HomeComposer({
             <button
               key={sample.label}
               type="button"
-              onClick={() =>
+              onClick={() => {
+                if (ideaSyncTimerRef.current) {
+                  clearTimeout(ideaSyncTimerRef.current);
+                  ideaSyncTimerRef.current = null;
+                }
+                setIdeaDraft(sample.idea);
+                lastPushedIdeaRef.current = sample.idea;
                 onUpdatePlanField({
                   idea: sample.idea,
                   domainPack: sample.domain
-                })
-              }
+                });
+              }}
               className={`rounded-full px-3.5 py-2 text-[12.5px] font-medium transition hover:-translate-y-0.5 ${
                 isNight
                   ? "bg-[#12151f]/90 text-slate-200 ring-1 ring-white/[0.14] shadow-[0_8px_24px_rgba(0,0,0,0.42)] hover:bg-[#1a1e2c] hover:text-white hover:ring-white/28"
@@ -751,4 +810,4 @@ export function HomeComposer({
       )}
     </div>
   );
-}
+});

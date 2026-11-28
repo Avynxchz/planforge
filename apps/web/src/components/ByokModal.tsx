@@ -176,7 +176,18 @@ export function ByokModal({
     return () => {
       probeAbortRef.current?.abort();
       if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
-      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+        const cur = configRef.current;
+        if (keyDraftRef.current !== cur.apiKey || baseUrlDraftRef.current !== cur.baseUrl) {
+          onChangeRef.current({
+            ...cur,
+            apiKey: keyDraftRef.current,
+            baseUrl: baseUrlDraftRef.current
+          });
+        }
+      }
     };
   }, []);
 

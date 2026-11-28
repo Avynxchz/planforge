@@ -86,7 +86,7 @@ export const FloatingTopControls = memo(function FloatingTopControls({
 
 export type StudioSurfaceTone = "day" | "night";
 
-export function WorkspaceHeader({
+export const WorkspaceHeader = memo(function WorkspaceHeader({
   nav,
   plan,
   byok,
@@ -214,4 +214,4 @@ export function WorkspaceHeader({
       </div>
     </div>
   );
-}
+});

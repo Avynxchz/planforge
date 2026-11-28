@@ -15,11 +15,9 @@ import type { BriefDoc, HealthIssue, HealthReport, PlanStageKey, PrdDoc, Roadmap
 import type { StarterBlueprint } from "@/lib/plan-engine/starters";
 import { usePlanForgeTheme } from "@/lib/theme-context";
 import { AtmoCanvas } from "./AtmoCanvas";
-import { ConfirmDialog } from "./ConfirmDialog";
 import { HomeComposer, type ComposerMode } from "./HomeComposer";
 import { Sidebar } from "./Sidebar";
-import { BriefStudioView, HealthStudioView } from "./studio/BriefHealthViews";
-import { StudioSpotlightTabs, type SpotlightTabItem } from "./studio/StudioSpotlightTabs";
+import type { SpotlightTabItem } from "./studio/StudioSpotlightTabs";
 import { useLiveLedgerSync } from "./workspace/useLiveLedgerSync";
 import {
   BYOK_STORAGE_KEY,
@@ -34,18 +32,45 @@ import {
   WorkspaceHeader,
   type StudioSurfaceTone
 } from "./workspace/WorkspaceHeader";
-import {
-  CommandPaletteModal,
-  EmptyStageView,
-  GuideDrawer,
-  PipelineProgressCard,
-  type CommandPaletteItem
-} from "./workspace/WorkspaceOverlays";
+import type { CommandPaletteItem } from "./workspace/WorkspaceOverlays";
 
 const PanelSkeleton = () => (
   <div className="flex min-h-[260px] items-center justify-center rounded-[22px] border border-[var(--pf-border)] bg-[var(--pf-surface-elevated)] p-6 text-xs text-[var(--pf-text-muted)]">
     Memuat modul PlanForge Studio...
   </div>
+);
+
+const AgentThinkingStage = dynamic(
+  () => import("./workspace/AgentThinkingStage").then((m) => m.AgentThinkingStage),
+  { ssr: false }
+);
+const EmptyStageView = dynamic(
+  () => import("./workspace/WorkspaceOverlays").then((m) => m.EmptyStageView),
+  { ssr: false }
+);
+const CommandPaletteModal = dynamic(
+  () => import("./workspace/WorkspaceOverlays").then((m) => m.CommandPaletteModal),
+  { ssr: false }
+);
+const GuideDrawer = dynamic(
+  () => import("./workspace/WorkspaceOverlays").then((m) => m.GuideDrawer),
+  { ssr: false }
+);
+const ConfirmDialog = dynamic(
+  () => import("./ConfirmDialog").then((m) => m.ConfirmDialog),
+  { ssr: false }
+);
+const StudioSpotlightTabs = dynamic(
+  () => import("./studio/StudioSpotlightTabs").then((m) => m.StudioSpotlightTabs),
+  { ssr: false }
+);
+const BriefStudioView = dynamic(
+  () => import("./studio/BriefHealthViews").then((m) => m.BriefStudioView),
+  { ssr: false, loading: PanelSkeleton }
+);
+const HealthStudioView = dynamic(
+  () => import("./studio/BriefHealthViews").then((m) => m.HealthStudioView),
+  { ssr: false, loading: PanelSkeleton }
 );
 
 const AuthModal = dynamic(() => import("./AuthModal").then((m) => m.AuthModal), { ssr: false });
@@ -130,7 +155,6 @@ export function WorkspaceShell() {
   const [runningStage, setRunningStage] = useState<StageKey | null>(null);
   const [fixingIssueId, setFixingIssueId] = useState<string | null>(null);
   const [runProgressMsg, setRunProgressMsg] = useState("");
-  const [runElapsedSec, setRunElapsedSec] = useState(0);
   const [runError, setRunError] = useState<{ stage: StageKey; message: string } | null>(null);
   const [pendingDiscovery, setPendingDiscovery] = useState<BriefDoc | null>(null);
   const [focusFeature, setFocusFeature] = useState<string | null>(null);
@@ -210,18 +234,6 @@ export function WorkspaceShell() {
     }, 350);
     return () => clearTimeout(timer);
   }, [byok.provider, byok.baseUrl, byok.reasoningEffort, byok.interactiveClarify, byok.stageModels]);
-
-  useEffect(() => {
-    if (!runningStage) {
-      setRunElapsedSec(0);
-      return;
-    }
-    const started = Date.now();
-    const id = setInterval(() => {
-      setRunElapsedSec(Math.floor((Date.now() - started) / 1000));
-    }, 1000);
-    return () => clearInterval(id);
-  }, [runningStage]);
 
   const refreshSessions = useCallback(async () => {
     try {
@@ -360,10 +372,15 @@ export function WorkspaceShell() {
   function handleUpdatePlanField(patch: Partial<ActivePlanRecord>) {
     setPlan((prev) => {
       const next = { ...prev, ...patch };
+      planRef.current = next;
       if (next.id) {
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+        const expectedId = next.id;
         saveTimerRef.current = setTimeout(() => {
-          void savePlanToDb(next);
+          saveTimerRef.current = null;
+          if (planRef.current.id === expectedId) {
+            void savePlanToDb(planRef.current);
+          }
         }, 500);
       }
       return next;
@@ -605,6 +622,7 @@ export function WorkspaceShell() {
       return;
     }
 
+    cancelPendingAutosave();
     setRunError(null);
     setPendingDiscovery(null);
     setNav("studio");
@@ -1208,6 +1226,7 @@ export function WorkspaceShell() {
     byok.provider === "demo" ? "DEMO OFFLINE" : formatModelName(byok.stageModels[activeStageForTab] || "");
 
   const cmdkItems = useMemo(() => {
+    if (!cmdkOpen) return [];
     const base: CommandPaletteItem[] = [
       { label: "+ New Plan (Buat Sesi Proyek Baru)", tag: "Sesi", run: () => void handleNewPlan() },
       { label: "Plan Studio · Brief", tag: "Studio", run: () => { setNav("studio"); setStudioTab("brief"); } },
@@ -1246,7 +1265,7 @@ export function WorkspaceShell() {
     }
     const q = cmdkQuery.trim().toLowerCase();
     return base.filter((it) => !q || it.label.toLowerCase().includes(q) || it.tag.toLowerCase().includes(q));
-  }, [sessions, plan.id, user, cmdkQuery]);
+  }, [cmdkOpen, sessions, plan.id, user, cmdkQuery]);
 
   const atmoMode = nav === "home" ? "home" : runningStage ? "generating" : "workspace";
   const activeTaskCount = plan.tasks?.tasks.length || 0;
@@ -1412,16 +1431,24 @@ export function WorkspaceShell() {
                 setByok((prev) => ({ ...prev, interactiveClarify: val }))
               }
               onOpenByok={() => setByokOpen(true)}
-              onGenerate={() => {
+              onGenerate={(ideaOverride) => {
+                const effectivePlan =
+                  typeof ideaOverride === "string" && ideaOverride !== plan.idea
+                    ? { ...plan, idea: ideaOverride }
+                    : plan;
+                if (effectivePlan !== plan) {
+                  setPlan(effectivePlan);
+                  planRef.current = effectivePlan;
+                }
                 if (webChatMode) {
-                  if (!plan.idea.trim()) {
+                  if (!effectivePlan.idea.trim()) {
                     showToast("Tulis ide proyek terlebih dahulu.");
                     return;
                   }
                   setWebChatOpen(true);
                   return;
                 }
-                void runPipelineFrom("clarify", plan, byok, false);
+                void runPipelineFrom("clarify", effectivePlan, byok, false);
               }}
               onQuickDemo={(domain) => {
                 setWebChatMode(false);
@@ -1451,10 +1478,9 @@ export function WorkspaceShell() {
               )}
 
               {runningStage && (
-                <PipelineProgressCard
+                <AgentThinkingStage
                   runningStage={runningStage}
                   runProgressMsg={runProgressMsg}
-                  runElapsedSec={runElapsedSec}
                   byok={byok}
                   plan={plan}
                   surfaceTone={surfaceTone}
@@ -1627,7 +1653,7 @@ export function WorkspaceShell() {
                             onReopenDiscovery={() => setPendingDiscovery(plan.brief)}
                             onSaveBrief={(nextBrief) => void handleSaveBrief(nextBrief)}
                           />
-                        ) : (
+                        ) : !runningStage ? (
                           <div className={emptyWrapperCls}>
                             <EmptyStageView
                               label="Brief belum dibuat"
@@ -1640,7 +1666,7 @@ export function WorkspaceShell() {
                               }}
                             />
                           </div>
-                        ))}
+                        ) : null)}
 
                       {studioTab === "prd" &&
                         (plan.prd ? (
@@ -1655,7 +1681,7 @@ export function WorkspaceShell() {
                             onSavePrd={(nextPrd) => void handleSavePrd(nextPrd)}
                             onToast={showToast}
                           />
-                        ) : (
+                        ) : !runningStage ? (
                           <div className={emptyWrapperCls}>
                             <EmptyStageView
                               label="PRD belum dibuat"
@@ -1671,7 +1697,7 @@ export function WorkspaceShell() {
                               }}
                             />
                           </div>
-                        ))}
+                        ) : null)}
 
                       {studioTab === "roadmap" &&
                         (plan.roadmap ? (
@@ -1687,7 +1713,7 @@ export function WorkspaceShell() {
                             }}
                             onSaveMilestone={(m) => void handleSaveMilestone(m)}
                           />
-                        ) : (
+                        ) : !runningStage ? (
                           <div className={emptyWrapperCls}>
                             <EmptyStageView
                               label="Roadmap belum dibuat"
@@ -1703,7 +1729,7 @@ export function WorkspaceShell() {
                               }}
                             />
                           </div>
-                        ))}
+                        ) : null)}
 
                       {studioTab === "tasks" &&
                         (plan.tasks?.tasks.length ? (
@@ -1723,7 +1749,7 @@ export function WorkspaceShell() {
                             onSaveTask={(t) => void handleSaveTask(t)}
                             onToast={showToast}
                           />
-                        ) : (
+                        ) : !runningStage ? (
                           <div className={emptyWrapperCls}>
                             <EmptyStageView
                               label="Daftar task belum dibuat"
@@ -1739,7 +1765,7 @@ export function WorkspaceShell() {
                               }}
                             />
                           </div>
-                        ))}
+                        ) : null)}
 
                       {studioTab === "health" &&
                         (plan.health ? (
@@ -1757,7 +1783,7 @@ export function WorkspaceShell() {
                             }}
                             onJumpIssue={handleJumpHealthIssue}
                           />
-                        ) : (
+                        ) : !runningStage ? (
                           <div className={emptyWrapperCls}>
                             <EmptyStageView
                               label="Belum ada laporan Health"
@@ -1773,7 +1799,7 @@ export function WorkspaceShell() {
                               }}
                             />
                           </div>
-                        ))}
+                        ) : null)}
 
                       {studioTab === "chat" &&
                         (plan.prd ? (
@@ -1794,7 +1820,7 @@ export function WorkspaceShell() {
                             }}
                             onJumpTab={(t) => setStudioTab(t)}
                           />
-                        ) : (
+                        ) : !runningStage ? (
                           <div className={emptyWrapperCls}>
                             <EmptyStageView
                               label="Bangun PRD dulu sebelum revisi chat"
@@ -1810,7 +1836,7 @@ export function WorkspaceShell() {
                               }}
                             />
                           </div>
-                        ))}
+                        ) : null)}
                     </div>
                   )}
                 </>
@@ -1876,65 +1902,77 @@ export function WorkspaceShell() {
         </main>
       </div>
 
-      {/* Modals & Drawers */}
-      <ByokModal
-        open={byokOpen}
-        theme={theme}
-        initialStage={byokStage}
-        user={user}
-        config={byok}
-        onChange={setByok}
-        onClose={() => setByokOpen(false)}
-        onToast={showToast}
-      />
+      {/* Modals & Drawers — strictly conditionally mounted (0 JS / 0 hooks / 0 listeners when closed) */}
+      {byokOpen && (
+        <ByokModal
+          open={byokOpen}
+          theme={theme}
+          initialStage={byokStage}
+          user={user}
+          config={byok}
+          onChange={setByok}
+          onClose={() => setByokOpen(false)}
+          onToast={showToast}
+        />
+      )}
 
-      <WebChatModal
-        open={webChatOpen}
-        theme={theme}
-        plan={plan}
-        includeDiscoveryDefault={byok.interactiveClarify}
-        onClose={() => setWebChatOpen(false)}
-        onImported={(res) => void handleWebChatImported(res)}
-        onToast={showToast}
-      />
+      {webChatOpen && (
+        <WebChatModal
+          open={webChatOpen}
+          theme={theme}
+          plan={plan}
+          includeDiscoveryDefault={byok.interactiveClarify}
+          onClose={() => setWebChatOpen(false)}
+          onImported={(res) => void handleWebChatImported(res)}
+          onToast={showToast}
+        />
+      )}
 
-      <AuthModal
-        open={authOpen}
-        theme={theme}
-        onClose={() => setAuthOpen(false)}
-        onAuthenticated={(u) => {
-          setUser(u);
-          void refreshSessions();
-          void refreshSavedKeyHints();
-          showToast(`Selamat datang, ${u.name}!`);
-        }}
-      />
+      {authOpen && (
+        <AuthModal
+          open={authOpen}
+          theme={theme}
+          onClose={() => setAuthOpen(false)}
+          onAuthenticated={(u) => {
+            setUser(u);
+            void refreshSessions();
+            void refreshSavedKeyHints();
+            showToast(`Selamat datang, ${u.name}!`);
+          }}
+        />
+      )}
 
-      <ConfirmDialog
-        open={Boolean(pendingDeleteSession)}
-        theme={theme}
-        title="Hapus sesi proyek?"
-        description={`Sesi "${pendingDeleteSession?.title || "Sesi proyek"}" beserta seluruh dokumen Brief, PRD, Roadmap, Tasks, dan riwayat chat-nya akan dihapus permanen.`}
-        confirmLabel="Hapus Sesi"
-        cancelLabel="Batal"
-        danger
-        busy={deletingSession}
-        onConfirm={() => void confirmDeleteSession()}
-        onCancel={() => {
-          if (!deletingSession) setPendingDeleteSession(null);
-        }}
-      />
+      {pendingDeleteSession && (
+        <ConfirmDialog
+          open={Boolean(pendingDeleteSession)}
+          theme={theme}
+          title="Hapus sesi proyek?"
+          description={`Sesi "${pendingDeleteSession?.title || "Sesi proyek"}" beserta seluruh dokumen Brief, PRD, Roadmap, Tasks, dan riwayat chat-nya akan dihapus permanen.`}
+          confirmLabel="Hapus Sesi"
+          cancelLabel="Batal"
+          danger
+          busy={deletingSession}
+          onConfirm={() => void confirmDeleteSession()}
+          onCancel={() => {
+            if (!deletingSession) setPendingDeleteSession(null);
+          }}
+        />
+      )}
 
-      <CommandPaletteModal
-        open={cmdkOpen}
-        theme={theme}
-        query={cmdkQuery}
-        items={cmdkItems}
-        onQueryChange={setCmdkQuery}
-        onClose={() => setCmdkOpen(false)}
-      />
+      {cmdkOpen && (
+        <CommandPaletteModal
+          open={cmdkOpen}
+          theme={theme}
+          query={cmdkQuery}
+          items={cmdkItems}
+          onQueryChange={setCmdkQuery}
+          onClose={() => setCmdkOpen(false)}
+        />
+      )}
 
-      <GuideDrawer open={guideOpen} theme={theme} onClose={() => setGuideOpen(false)} />
+      {guideOpen && (
+        <GuideDrawer open={guideOpen} theme={theme} onClose={() => setGuideOpen(false)} />
+      )}
 
       {/* Floating Toast */}
       {toast && (

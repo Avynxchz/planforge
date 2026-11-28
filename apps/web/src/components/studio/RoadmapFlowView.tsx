@@ -54,7 +54,7 @@ type PlanFlowNodeType = Node<RoadmapFlowNodeData, "planNode">;
  * Knotwire / Cables Capsule Node — hairline glass/solid capsule with left icon tile,
  * floating completion checkmark badge, tactile cable port sockets, and micro progress rail.
  */
-function PlanFlowNode({ data, selected }: NodeProps<PlanFlowNodeType>) {
+const PlanFlowNode = memo(function PlanFlowNode({ data, selected }: NodeProps<PlanFlowNodeType>) {
   const isDay = data.surfaceTone === "day";
   const pct = data.totalTasks > 0 ? Math.round((data.doneTasks / data.totalTasks) * 100) : 0;
   const allDone = data.totalTasks > 0 && data.doneTasks === data.totalTasks;
@@ -246,7 +246,7 @@ function PlanFlowNode({ data, selected }: NodeProps<PlanFlowNodeType>) {
       )}
     </div>
   );
-}
+});
 
 const NODE_TYPES = { planNode: PlanFlowNode };
 

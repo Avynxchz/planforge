@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { memo, useEffect, useMemo, useState } from "react";
 import { useTransientValue } from "@/lib/use-transient-flag";
 import {
@@ -35,6 +36,11 @@ import type { HealthReport, TasksDoc } from "@/lib/plan-engine/schema";
 import type { WorkerDiagnosticsReport } from "@/lib/plan-engine/worker-diagnostics";
 import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
 import type { ActivePlanRecord } from "../types";
+
+const FolderPickerModal = dynamic(
+  () => import("../modals/FolderPickerModal").then((m) => m.FolderPickerModal),
+  { ssr: false }
+);
 
 interface ConnectReceipt {
   connectMeta: ConnectMetaV2;
@@ -112,6 +118,8 @@ export const ConnectHubView = memo(function ConnectHubView({
   const [includeStarter, setIncludeStarter] = useState(plan.starterId === "nextjs-fullstack");
   const [connecting, setConnecting] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [pickedFolderBanner, setPickedFolderBanner] = useState("");
   const [checkingDoctor, setCheckingDoctor] = useState(false);
   const [refreshingConn, setRefreshingConn] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
@@ -134,6 +142,7 @@ export const ConnectHubView = memo(function ConnectHubView({
     setReceipt(null);
     setDiagnostics(null);
     setResumeBanner(null);
+    setPickedFolderBanner("");
     setError("");
   }, [plan.id, plan.connectMeta?.projectDir, plan.connectMeta?.agentKey, plan.starterId]);
 
@@ -192,7 +201,20 @@ export const ConnectHubView = memo(function ConnectHubView({
     }
   }
 
-  async function handlePickFolder() {
+  function handleFolderPicked(pickedPath: string) {
+    setFolderModalOpen(false);
+    setError("");
+    setProjectDir(pickedPath);
+    setPickedFolderBanner(pickedPath);
+    onToast(`Folder dipilih: ${pickedPath}`);
+  }
+
+  function handleOpenFolderPicker() {
+    setError("");
+    setFolderModalOpen(true);
+  }
+
+  async function handlePickFolderOsFallback() {
     setError("");
     setPickingFolder(true);
     try {
@@ -207,8 +229,7 @@ export const ConnectHubView = memo(function ConnectHubView({
         return;
       }
       if (!data.cancelled && data.path) {
-        setProjectDir(data.path);
-        onToast(`Folder dipilih: ${data.path}`);
+        handleFolderPicked(data.path);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -740,16 +761,15 @@ export const ConnectHubView = memo(function ConnectHubView({
           <div className="flex flex-col gap-2 sm:flex-row">
             <button
               type="button"
-              disabled={pickingFolder}
-              onClick={() => void handlePickFolder()}
-              className={`inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border px-4 text-xs font-semibold transition disabled:opacity-50 ${
+              onClick={handleOpenFolderPicker}
+              className={`inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border px-4 text-xs font-semibold transition ${
                 isDay
-                  ? "border-blue-200 bg-blue-50 text-[#1d4ed8] hover:bg-blue-100"
+                  ? "border-[#0f172a]/15 bg-[#f8fafc] text-[#0f172a] hover:border-[#0f172a]/30 hover:bg-[#f1f5f9]"
                   : "border-white/14 bg-white/[0.06] text-white hover:bg-white/12"
               }`}
             >
               <FolderSearch className="h-4 w-4" />
-              <span>{pickingFolder ? "Membuka Explorer..." : "Pilih Folder"}</span>
+              <span>Pilih Folder</span>
             </button>
 
             <div className="relative flex-1">
@@ -762,7 +782,12 @@ export const ConnectHubView = memo(function ConnectHubView({
                 id="connect-project-dir"
                 type="text"
                 value={projectDir}
-                onChange={(e) => setProjectDir(e.target.value)}
+                onChange={(e) => {
+                  setProjectDir(e.target.value);
+                  if (pickedFolderBanner && e.target.value.trim() !== pickedFolderBanner) {
+                    setPickedFolderBanner("");
+                  }
+                }}
                 placeholder="Klik 'Pilih Folder' atau tempel path: D:\PROJECTS\proyek-saya"
                 className={`h-10 w-full rounded-xl border pl-9 pr-3 font-mono text-xs outline-none transition ${
                   isDay
@@ -788,6 +813,15 @@ export const ConnectHubView = memo(function ConnectHubView({
               </span>
             </button>
           </div>
+
+          {pickedFolderBanner && pickedFolderBanner === projectDir.trim() && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-xl bg-[#16a34a] px-3.5 py-2 text-xs font-semibold text-white">
+              <Check className="h-3.5 w-3.5 shrink-0 text-white" />
+              <span className="min-w-0 flex-1 truncate">
+                Folder terpilih: <code className="font-mono font-bold">{pickedFolderBanner}</code> — siap dihubungkan.
+              </span>
+            </div>
+          )}
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <label
@@ -1581,6 +1615,18 @@ export const ConnectHubView = memo(function ConnectHubView({
           </pre>
         </div>
       </section>
+
+      {folderModalOpen && (
+        <FolderPickerModal
+          open={folderModalOpen}
+          initialDir={projectDir.trim()}
+          surfaceTone={surfaceTone}
+          openingOsExplorer={pickingFolder}
+          onSelect={handleFolderPicked}
+          onOpenOsExplorer={() => void handlePickFolderOsFallback()}
+          onClose={() => setFolderModalOpen(false)}
+        />
+      )}
     </div>
   );
 });
