@@ -38,7 +38,8 @@ import {
   CommandPaletteModal,
   EmptyStageView,
   GuideDrawer,
-  PipelineProgressCard
+  PipelineProgressCard,
+  type CommandPaletteItem
 } from "./workspace/WorkspaceOverlays";
 
 const PanelSkeleton = () => (
@@ -105,7 +106,7 @@ export function WorkspaceShell() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [plan, setPlan] = useState<ActivePlanRecord>(() => makeBlankPlan());
   const [nav, setNav] = useState<NavSection>("home");
-  const [studioTab, setStudioTab] = useState<StudioTab>("prd");
+  const [studioTab, setStudioTab] = useState<StudioTab>("brief");
   const [sideCollapsed, setSideCollapsed] = useState(false);
   const [mobileSideOpen, setMobileSideOpen] = useState(false);
 
@@ -437,7 +438,7 @@ export function WorkspaceShell() {
       setPlan(loaded);
       if (loaded.prd || loaded.tasks || loaded.brief) {
         setNav("studio");
-        setStudioTab(loaded.tasks ? "tasks" : loaded.prd ? "prd" : "brief");
+        setStudioTab(loaded.brief ? "brief" : loaded.prd ? "prd" : "tasks");
       } else {
         setNav("home");
       }
@@ -713,9 +714,11 @@ export function WorkspaceShell() {
       setStudioTab(
         imported.health && !imported.health.ready
           ? "health"
-          : updated.tasks?.tasks.length
-            ? "tasks"
-            : "prd"
+          : updated.brief
+            ? "brief"
+            : updated.prd
+              ? "prd"
+              : "tasks"
       );
       showToast(
         `Impor Web Chat sukses: ${imported.stats.features} fitur · ${imported.stats.tasks} task (Skor Health ${imported.stats.healthScore}).`
@@ -1173,7 +1176,7 @@ export function WorkspaceShell() {
     byok.provider === "demo" ? "DEMO OFFLINE" : formatModelName(byok.stageModels[activeStageForTab] || "");
 
   const cmdkItems = useMemo(() => {
-    const base = [
+    const base: CommandPaletteItem[] = [
       { label: "+ New Plan (Buat Sesi Proyek Baru)", tag: "Sesi", run: () => void handleNewPlan() },
       { label: "Plan Studio · Brief", tag: "Studio", run: () => { setNav("studio"); setStudioTab("brief"); } },
       { label: "Plan Studio · PRD & API Contracts", tag: "Studio", run: () => { setNav("studio"); setStudioTab("prd"); } },
@@ -1203,6 +1206,7 @@ export function WorkspaceShell() {
     ];
     for (const s of sessions) {
       base.push({
+        id: `session:${s.id}`,
         label: `Sesi: ${s.title}${s.id === plan.id ? " (aktif)" : ""}`,
         tag: "Sesi",
         run: () => void handleSelectSession(s.id)

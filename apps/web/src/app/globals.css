@@ -306,10 +306,30 @@ kbd,
   will-change: transform, opacity;
 }
 
+@keyframes pfSlideFromRight {
+  0% { transform: translateX(26px); opacity: 0; }
+  100% { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes pfSlideFromLeft {
+  0% { transform: translateX(-26px); opacity: 0; }
+  100% { transform: translateX(0); opacity: 1; }
+}
+
+.pf-slide-next {
+  animation: pfSlideFromRight 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pf-slide-prev {
+  animation: pfSlideFromLeft 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pf-shimmer-bar,
   .pf-radar-sweep,
   .pf-pulse-ring,
+  .pf-slide-next,
+  .pf-slide-prev,
   .pf-cloud-float,
   .pf-pearl-orb-night,
   .pf-pearl-orb-day,

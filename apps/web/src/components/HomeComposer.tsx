@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowUp, ChevronDown, HelpCircle, KeyRound, Layers, Plus, Sparkles, X } from "lucide-react";
+import { ArrowUp, ChevronDown, Globe, HelpCircle, ImagePlus, KeyRound, Layers, Plus, Sparkles, X } from "lucide-react";
 import { DOMAIN_PACKS } from "@/lib/plan-engine/domains";
 import { listStarterBlueprints } from "@/lib/plan-engine/starters";
 import type { DomainSelection, StarterBlueprintId } from "@/lib/plan-engine/schema";
@@ -141,6 +141,20 @@ export function HomeComposer({
     return () => clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    if (!briefModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setBriefModalOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [briefModalOpen]);
+
+  const isEnglish = plan.language === "English";
+  const hasExtraContext = Boolean(
+    (plan.title && plan.title !== "Sesi baru") || plan.audience.trim() || plan.constraints.trim()
+  );
+
   const starters = listStarterBlueprints();
   const activeDomainLabel =
     plan.domainPack === "auto" ? "Auto domain" : DOMAIN_PACKS[plan.domainPack]?.shortLabel || "Auto domain";
@@ -230,7 +244,7 @@ export function HomeComposer({
               isNight ? "border-white/[0.09]" : "border-slate-100"
             }`}
           >
-            {/* + Brief & Pipeline Options */}
+            {/* + Extra Context Modal */}
             <button
               type="button"
               onClick={() => {
@@ -238,11 +252,18 @@ export function HomeComposer({
                 setStarterMenuOpen(false);
                 setBriefModalOpen(true);
               }}
-              title="Detail brief & opsi pipeline"
-              aria-label="Detail brief & opsi pipeline"
-              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${iconBtnCls}`}
+              title="Konteks tambahan proyek (opsional)"
+              aria-label="Konteks tambahan proyek"
+              className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${iconBtnCls}`}
             >
               <Plus className="h-4 w-4" />
+              {hasExtraContext && (
+                <span
+                  className={`absolute right-1 top-1 h-2 w-2 rounded-full border ${
+                    isNight ? "border-[#12141c] bg-emerald-400" : "border-white bg-[#2563eb]"
+                  }`}
+                />
+              )}
             </button>
 
             {/* Compact Key-Icon BYOK button */}
@@ -259,6 +280,22 @@ export function HomeComposer({
                   isNight ? "border-[#12141c]" : "border-white"
                 } ${dotCls}`}
               />
+            </button>
+
+            {/* Compact ID / EN Language Switch Pill */}
+            <button
+              type="button"
+              onClick={() =>
+                onUpdatePlanField({
+                  language: isEnglish ? "Bahasa Indonesia" : "English"
+                })
+              }
+              title={`Bahasa hasil rencana: ${plan.language} (klik untuk ganti)`}
+              aria-label={`Bahasa hasil: ${plan.language}`}
+              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 font-mono text-[11px] font-semibold transition ${pillBtnCls}`}
+            >
+              <Globe className={`h-3 w-3 ${isNight ? "text-slate-300" : "text-[#2563eb]"}`} />
+              <span>{isEnglish ? "EN" : "ID"}</span>
             </button>
 
             {/* Domain Pack Pill */}
@@ -507,100 +544,66 @@ export function HomeComposer({
         </div>
       </div>
 
-      {/* Brief & Pipeline Options Overlay Modal (Dual-Theme Harmonized) */}
+      {/* Simplified Extra Context Modal (Dual-Theme, ready for future PlanForge Design uploads) */}
       {briefModalOpen && (
         <div
           className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${
-            isNight ? "bg-black/72" : "bg-[#0b152c]/45"
+            isNight ? "bg-black/72" : "bg-[#0b152c]/40"
           }`}
           onClick={() => setBriefModalOpen(false)}
         >
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Detail brief dan perilaku pipeline"
-            className={`max-h-[88vh] w-full max-w-xl overflow-y-auto rounded-3xl border p-6 ${
+            aria-label="Konteks tambahan proyek"
+            className={`max-h-[88vh] w-full max-w-md overflow-y-auto rounded-[22px] border p-5 ${
               isNight
-                ? "border-white/15 bg-[#10121a] text-slate-100 shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
-                : "border-white/90 bg-white text-[#0f172a] shadow-[0_24px_64px_rgba(15,45,110,0.26)]"
+                ? "border-white/15 bg-[#0c0e14] text-slate-100 shadow-2xl"
+                : "border-[#0f172a]/[0.10] bg-white text-[#0f172a] shadow-2xl"
             }`}
+            style={{ contain: "layout style" }}
             onClick={(e) => e.stopPropagation()}
           >
             <div
-              className={`mb-4 flex items-start justify-between border-b pb-3.5 ${
+              className={`mb-4 flex items-center justify-between border-b pb-3 ${
                 isNight ? "border-white/10" : "border-slate-100"
               }`}
             >
               <div>
-                <strong className={`font-display block text-base font-bold ${isNight ? "text-white" : "text-[#0f172a]"}`}>
-                  Detail brief &amp; perilaku pipeline
+                <strong className={`font-display block text-[15px] font-bold ${isNight ? "text-white" : "text-[#0f172a]"}`}>
+                  Konteks Tambahan
                 </strong>
-                <span className={`text-xs ${isNight ? "text-slate-400" : "text-slate-500"}`}>
-                  Konteks proyek &amp; preferensi generator Plan Engine v2.
+                <span className={`text-[11.5px] ${isNight ? "text-slate-400" : "text-slate-500"}`}>
+                  Opsional — isi bila ingin mengunci detail awal proyek.
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setBriefModalOpen(false)}
                 aria-label="Tutup dialog"
-                className={`rounded-full p-1.5 transition ${
-                  isNight ? "text-slate-400 hover:bg-white/10 hover:text-white" : "text-slate-400 hover:bg-slate-100 hover:text-slate-900"
+                className={`rounded-full border p-1.5 transition ${
+                  isNight
+                    ? "border-white/10 bg-white/[0.04] text-slate-400 hover:text-white"
+                    : "border-[#0f172a]/[0.09] bg-[#f8fafc] text-slate-500 hover:text-slate-900"
                 }`}
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="space-y-3.5">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <label className="block">
-                  <span className={`mb-1 block text-xs font-medium ${isNight ? "text-slate-300" : "text-slate-600"}`}>
-                    Nama proyek
-                  </span>
-                  <input
-                    type="text"
-                    value={plan.title === "Sesi baru" ? "" : plan.title}
-                    onChange={(e) => onUpdatePlanField({ title: e.target.value || "Sesi baru" })}
-                    placeholder="Auto dari ide"
-                    className={modalInputCls}
-                  />
-                </label>
-
-                <label className="block">
-                  <span className={`mb-1 block text-xs font-medium ${isNight ? "text-slate-300" : "text-slate-600"}`}>
-                    Bahasa hasil
-                  </span>
-                  <select
-                    value={plan.language}
-                    onChange={(e) => onUpdatePlanField({ language: e.target.value })}
-                    className={modalInputCls}
-                  >
-                    <option value="Bahasa Indonesia" className={isNight ? "bg-[#10121a] text-white" : ""}>
-                      Indonesia
-                    </option>
-                    <option value="English" className={isNight ? "bg-[#10121a] text-white" : ""}>
-                      English
-                    </option>
-                  </select>
-                </label>
-
-                <label className="block">
-                  <span className={`mb-1 block text-xs font-medium ${isNight ? "text-slate-300" : "text-slate-600"}`}>
-                    Agen eksekutor
-                  </span>
-                  <select
-                    value={plan.targetAgent}
-                    onChange={(e) => onUpdatePlanField({ targetAgent: e.target.value })}
-                    className={modalInputCls}
-                  >
-                    <option className={isNight ? "bg-[#10121a] text-white" : ""}>Antigravity</option>
-                    <option className={isNight ? "bg-[#10121a] text-white" : ""}>Claude Code</option>
-                    <option className={isNight ? "bg-[#10121a] text-white" : ""}>Cursor</option>
-                    <option className={isNight ? "bg-[#10121a] text-white" : ""}>Codex</option>
-                    <option className={isNight ? "bg-[#10121a] text-white" : ""}>WorkBuddy</option>
-                  </select>
-                </label>
-              </div>
+            <div className="space-y-3">
+              <label className="block">
+                <span className={`mb-1 block text-xs font-medium ${isNight ? "text-slate-300" : "text-slate-600"}`}>
+                  Nama proyek
+                </span>
+                <input
+                  type="text"
+                  value={plan.title === "Sesi baru" ? "" : plan.title}
+                  onChange={(e) => onUpdatePlanField({ title: e.target.value || "Sesi baru" })}
+                  placeholder="Auto dari ide"
+                  className={modalInputCls}
+                />
+              </label>
 
               <label className="block">
                 <span className={`mb-1 block text-xs font-medium ${isNight ? "text-slate-300" : "text-slate-600"}`}>
@@ -623,31 +626,36 @@ export function HomeComposer({
                   rows={2}
                   value={plan.constraints}
                   onChange={(e) => onUpdatePlanField({ constraints: e.target.value })}
-                  placeholder="Contoh: tanpa backend, offline-first, gratis deploy di Vercel"
+                  placeholder="Contoh: tanpa backend, offline-first, deploy di Vercel"
                   className={modalInputCls}
                 />
               </label>
 
-              <label
-                className={`flex cursor-pointer items-center justify-between gap-4 rounded-2xl border px-4 py-3 ${
-                  isNight ? "border-white/12 bg-white/[0.04]" : "border-slate-200 bg-slate-50/80"
+              {/* Future-ready placeholder slot for PlanForge Design reference uploads */}
+              <div
+                className={`flex items-center gap-2.5 rounded-xl border border-dashed px-3 py-2.5 text-[11px] ${
+                  isNight
+                    ? "border-white/12 bg-white/[0.02] text-slate-400"
+                    : "border-[#0f172a]/[0.12] bg-[#f8fafc] text-[#64748b]"
                 }`}
               >
-                <div>
-                  <span className={`block text-xs font-semibold ${isNight ? "text-white" : "text-[#0f172a]"}`}>
-                    Discovery 5 pertanyaan interaktif
-                  </span>
-                  <span className={`text-[11px] ${isNight ? "text-slate-400" : "text-slate-500"}`}>
-                    Jawab 5 klarifikasi singkat sebelum AI menyusun PRD lengkap.
-                  </span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={byok.interactiveClarify}
-                  onChange={(e) => onToggleInteractiveClarify(e.target.checked)}
-                  className={`h-4 w-4 ${isNight ? "accent-white" : "accent-[#2563eb]"}`}
-                />
-              </label>
+                <ImagePlus className="h-4 w-4 shrink-0 opacity-70" />
+                <span>Unggah referensi desain (gambar/URL) — segera hadir di PlanForge Design.</span>
+              </div>
+            </div>
+
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setBriefModalOpen(false)}
+                className={`h-8 rounded-full px-4 text-xs font-semibold transition ${
+                  isNight
+                    ? "bg-white text-[#090b10] hover:bg-slate-100"
+                    : "bg-[#0f172a] text-white hover:bg-[#1e293b]"
+                }`}
+              >
+                Selesai
+              </button>
             </div>
           </div>
         </div>
