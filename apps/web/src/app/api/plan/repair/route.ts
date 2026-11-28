@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser, resolveServerSavedKey } from "@/lib/auth";
 import { runAiJsonStage } from "@/lib/plan-engine/ai-runner";
-import { applyRepairPatchesV2, evaluatePlanHealthV2 } from "@/lib/plan-engine/health";
+import {
+  applyRepairPatchesV2,
+  evaluatePlanHealthV2,
+  sanitizeStrayCjkDeep
+} from "@/lib/plan-engine/health";
 import { buildErdMermaid, buildSequenceMermaid } from "@/lib/plan-engine/mermaid";
 import {
   normalizePlanV2,
@@ -15,15 +19,27 @@ import { buildRepairPrompt } from "@/lib/plan-engine/prompts";
 import {
   RepairPatchSchema,
   type DomainSelection,
+  type HealthIssue,
   type PlanBundle,
   type PlanConfig,
   type StarterBlueprintId
 } from "@/lib/plan-engine/schema";
+import { ensureWorkerReadyPlan } from "@/lib/plan-engine/worker-contract";
 import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
 import { getClientIp } from "@/lib/security";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
+
+const TargetIssueSchema = z.object({
+  id: z.string(),
+  severity: z.enum(["blocker", "suggestion"]),
+  code: z.string(),
+  stage: z.enum(["prd", "roadmap", "tasks"]),
+  targetId: z.string().optional(),
+  message: z.string(),
+  fixHint: z.string()
+});
 
 const RepairRequestSchema = z.object({
   provider: z.string().min(1),
@@ -32,6 +48,7 @@ const RepairRequestSchema = z.object({
   model: z.string().optional().default(""),
   reasoningEffort: z.enum(["low", "balance", "high", "xhigh", "max"]).optional(),
   maxRounds: z.number().int().min(1).max(5).optional().default(3),
+  targetIssue: TargetIssueSchema.optional().nullable(),
   config: z.object({
     idea: z.string().min(1),
     projectName: z.string().optional(),
@@ -83,38 +100,119 @@ export async function POST(req: Request) {
       tasks: input.docs.tasks ? parseTasksDoc(input.docs.tasks) : undefined
     };
 
-    const normalized = normalizePlanV2(initialBundle);
-    let currentBundle = normalized.bundle;
+    const beforeHealth = evaluatePlanHealthV2(initialBundle, cfg.starterId);
+    const beforeScore = beforeHealth.score;
+    const beforeBlockers = beforeHealth.blockers.length;
+
+    // 1. Instant 0-token deterministic repair:
+    //    - Strips stray CJK/full-width tokens from Brief, Discovery, PRD, Roadmap, and Tasks
+    //    - Normalizes IDs & cross-references
+    //    - Ensures worker-ready T-001 scaffold, browser behavior, and safe verification commands
+    const cjkCleaned = sanitizeStrayCjkDeep(initialBundle);
+    const normalizedFirst = normalizePlanV2(cjkCleaned.value);
+    const workerReady = ensureWorkerReadyPlan(normalizedFirst.bundle);
+    const normalizedFinal = normalizePlanV2(workerReady.bundle);
+
+    let currentBundle = normalizedFinal.bundle;
     let currentHealth = evaluatePlanHealthV2(currentBundle, cfg.starterId);
-    const beforeBlockers = currentHealth.blockers.length;
+    const deterministicFixes =
+      cjkCleaned.cleanedCount +
+      normalizedFirst.fixes.length +
+      workerReady.autoFixes.length +
+      normalizedFinal.fixes.length;
+
     let totalApplied = 0;
     let rounds = 0;
     const skipped: string[] = [];
 
-    if (input.provider !== "demo" && currentHealth.blockers.length > 0) {
+    const targetIssue: HealthIssue | null = input.targetIssue || null;
+    const findMatchingIssue = (health: typeof currentHealth, target: HealthIssue): HealthIssue | undefined =>
+      [...health.blockers, ...health.suggestions].find(
+        (item) => item.code === target.code && (item.targetId || "") === (target.targetId || "")
+      );
+
+    const needsAiForTarget = targetIssue ? Boolean(findMatchingIssue(currentHealth, targetIssue)) : false;
+    const needsAiForAll = !targetIssue && (currentHealth.blockers.length > 0 || currentHealth.suggestions.length > 0);
+
+    if (input.provider !== "demo" && (needsAiForTarget || needsAiForAll)) {
       if (!input.model.trim()) {
         return NextResponse.json({ ok: false, error: "Model audit/repair belum dipilih." }, { status: 400 });
       }
       const user = await getCurrentUser();
       const resolvedKey = await resolveServerSavedKey(user?.id || null, input.provider, input.apiKey);
-      while (currentHealth.blockers.length > 0 && rounds < input.maxRounds) {
-        const msgs = buildRepairPrompt(cfg, currentBundle, currentHealth.blockers);
-        const aiRes = await runAiJsonStage(msgs, {
-          provider: input.provider,
-          baseUrl: input.baseUrl,
-          apiKey: resolvedKey,
-          model: input.model,
-          reasoningEffort: input.reasoningEffort,
-          signal: req.signal
-        });
-        const patchObj = RepairPatchSchema.parse(aiRes.parsed);
-        const applied = applyRepairPatchesV2(currentBundle, patchObj, cfg.starterId);
-        skipped.push(...applied.skipped);
-        if (applied.applied === 0) break;
-        currentBundle = applied.bundle;
-        currentHealth = applied.health;
-        totalApplied += applied.applied;
-        rounds++;
+
+      if (targetIssue) {
+        const targetRounds = Math.min(2, input.maxRounds);
+        while (rounds < targetRounds) {
+          const activeTarget = findMatchingIssue(currentHealth, targetIssue);
+          if (!activeTarget) break;
+          const msgs = buildRepairPrompt(cfg, currentBundle, [activeTarget]);
+          const aiRes = await runAiJsonStage(msgs, {
+            provider: input.provider,
+            baseUrl: input.baseUrl,
+            apiKey: resolvedKey,
+            model: input.model,
+            reasoningEffort: input.reasoningEffort,
+            signal: req.signal
+          });
+          const cleanedPatch = sanitizeStrayCjkDeep(aiRes.parsed).value;
+          const patchObj = RepairPatchSchema.parse(cleanedPatch);
+          const applied = applyRepairPatchesV2(currentBundle, patchObj, cfg.starterId, {
+            targetIssue: activeTarget
+          });
+          skipped.push(...applied.skipped);
+          rounds++;
+          if (applied.applied === 0) break;
+          currentBundle = sanitizeStrayCjkDeep(applied.bundle).value;
+          currentHealth = evaluatePlanHealthV2(currentBundle, cfg.starterId);
+          totalApplied += applied.applied;
+        }
+      } else {
+        while (currentHealth.blockers.length > 0 && rounds < input.maxRounds) {
+          const msgs = buildRepairPrompt(cfg, currentBundle, currentHealth.blockers);
+          const aiRes = await runAiJsonStage(msgs, {
+            provider: input.provider,
+            baseUrl: input.baseUrl,
+            apiKey: resolvedKey,
+            model: input.model,
+            reasoningEffort: input.reasoningEffort,
+            signal: req.signal
+          });
+          const cleanedPatch = sanitizeStrayCjkDeep(aiRes.parsed).value;
+          const patchObj = RepairPatchSchema.parse(cleanedPatch);
+          const applied = applyRepairPatchesV2(currentBundle, patchObj, cfg.starterId);
+          skipped.push(...applied.skipped);
+          rounds++;
+          if (applied.applied === 0) break;
+          currentBundle = sanitizeStrayCjkDeep(applied.bundle).value;
+          currentHealth = evaluatePlanHealthV2(currentBundle, cfg.starterId);
+          totalApplied += applied.applied;
+        }
+
+        // If 0 blockers remain and optional suggestions exist, perform 1 targeted polish pass
+        if (currentHealth.blockers.length === 0 && currentHealth.suggestions.length > 0 && rounds < input.maxRounds) {
+          const msgs = buildRepairPrompt(cfg, currentBundle, currentHealth.suggestions.slice(0, 6));
+          const aiRes = await runAiJsonStage(msgs, {
+            provider: input.provider,
+            baseUrl: input.baseUrl,
+            apiKey: resolvedKey,
+            model: input.model,
+            reasoningEffort: input.reasoningEffort,
+            signal: req.signal
+          });
+          const cleanedPatch = sanitizeStrayCjkDeep(aiRes.parsed).value;
+          const patchObj = RepairPatchSchema.parse(cleanedPatch);
+          const applied = applyRepairPatchesV2(currentBundle, patchObj, cfg.starterId, {
+            allowSuggestionOnly: true
+          });
+          skipped.push(...applied.skipped);
+          rounds++;
+          if (applied.applied > 0) {
+            currentBundle = sanitizeStrayCjkDeep(applied.bundle).value;
+            currentHealth = evaluatePlanHealthV2(currentBundle, cfg.starterId);
+            totalApplied += applied.applied;
+          }
+        }
       }
     }
 
@@ -123,9 +221,12 @@ export async function POST(req: Request) {
       bundle: currentBundle,
       health: currentHealth,
       summary: {
-        deterministicFixes: normalized.fixes.length,
+        deterministicFixes,
+        cjkCleaned: cjkCleaned.cleanedCount,
         aiPatchesApplied: totalApplied,
         rounds,
+        beforeScore,
+        afterScore: currentHealth.score,
         beforeBlockers,
         afterBlockers: currentHealth.blockers.length,
         skipped: skipped.slice(0, 8)

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { evaluatePlanHealthV2 } from "./health.ts";
+import { evaluatePlanHealthV2, sanitizeStrayCjkDeep } from "./health.ts";
 import { buildErdMermaid, buildSequenceMermaid } from "./mermaid.ts";
 import { normId, normalizePlanV2 } from "./normalize.ts";
 import type { PromptMessage } from "./prompts.ts";
@@ -465,9 +465,109 @@ export function cascadeSyncPlanV2(
   };
 }
 
+function applyPrdMetaUpdates(
+  target: PlanBundle,
+  updates: RefinePatchResponse["prd_meta_updates"]
+): { applied: number; changedPrd: boolean } {
+  let applied = 0;
+  let changedPrd = false;
+  if (!updates || !target.prd) return { applied, changedPrd };
+
+  if (updates.project_name) {
+    target.prd.project_name = updates.project_name;
+    if (target.brief) target.brief.project_name = updates.project_name;
+    applied++;
+    changedPrd = true;
+  }
+  if (updates.one_liner) {
+    target.prd.one_liner = updates.one_liner;
+    applied++;
+    changedPrd = true;
+  }
+  if (updates.summary) {
+    target.prd.summary = updates.summary;
+    applied++;
+    changedPrd = true;
+  }
+  if (updates.storage_mode) {
+    target.prd.storage_mode = updates.storage_mode as StorageMode;
+    applied++;
+    changedPrd = true;
+  }
+  if (updates.architecture_summary) {
+    target.prd.architecture_summary = updates.architecture_summary;
+    applied++;
+    changedPrd = true;
+  }
+  if (updates.starter_note) {
+    target.prd.starter_note = updates.starter_note;
+    applied++;
+    changedPrd = true;
+  }
+  return { applied, changedPrd };
+}
+
+function applySingleRefinePatch(
+  target: PlanBundle,
+  patch: RefinePatchResponse["patches"][number]
+): { ok: boolean; stage?: "prd" | "roadmap" | "tasks"; skipReason?: string } {
+  const doc = target[patch.document] as Record<string, unknown> | null | undefined;
+  if (!doc) {
+    return { ok: false, skipReason: `Dokumen ${patch.document} belum tersedia.` };
+  }
+  const coll = doc[patch.collection];
+  if (!Array.isArray(coll)) {
+    return { ok: false, skipReason: `Koleksi ${patch.document}.${patch.collection} tidak ditemukan.` };
+  }
+
+  const targetKey = normText(patch.target_id || "");
+  const matchIdx = targetKey
+    ? coll.findIndex((item) => {
+        if (!item || typeof item !== "object") return false;
+        const rec = item as Record<string, unknown>;
+        return (
+          normText(String(rec.id || "")) === targetKey ||
+          normText(String(rec.name || "")) === targetKey ||
+          normText(String(rec.entity || "")) === targetKey ||
+          normText(String(rec.key || "")) === targetKey ||
+          normText(String(rec.path || "")) === targetKey ||
+          normText(String(rec.layer || "")) === targetKey
+        );
+      })
+    : -1;
+
+  if (patch.action === "remove") {
+    if (matchIdx >= 0) {
+      coll.splice(matchIdx, 1);
+      return { ok: true, stage: patch.document };
+    }
+    return {
+      ok: false,
+      skipReason: `Target hapus "${patch.target_id}" tidak ditemukan di ${patch.document}.${patch.collection}.`
+    };
+  }
+
+  if (!patch.object || typeof patch.object !== "object") {
+    return { ok: false, skipReason: `Patch ${patch.document}.${patch.collection} tidak memiliki object.` };
+  }
+
+  if (patch.action === "update" && matchIdx >= 0) {
+    const cleanPatchObj: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(patch.object)) {
+      if (v !== undefined) cleanPatchObj[k] = v;
+    }
+    coll[matchIdx] = { ...(coll[matchIdx] as Record<string, unknown>), ...cleanPatchObj };
+    return { ok: true, stage: patch.document };
+  }
+
+  coll.push(patch.object);
+  return { ok: true, stage: patch.document };
+}
+
 /**
- * Applies a structured refinement patch response (from AI or Demo) and immediately runs
- * Cascade Auto-Sync across PRD <-> Roadmap <-> Tasks <-> Health.
+ * Applies a structured refinement patch response (from AI or Demo), cleans stray CJK tokens,
+ * runs Cascade Auto-Sync across PRD <-> Roadmap <-> Tasks <-> Health, and enforces a
+ * Safety Regression Guard so malformed AI patches can never crash the Health score (e.g. 77 -> 0).
  */
 export function applyRefinementWithCascade(
   bundle: PlanBundle,
@@ -475,117 +575,155 @@ export function applyRefinementWithCascade(
   starterId?: StarterBlueprintId | string
 ): CascadeRefineResult {
   const beforeHealth = evaluatePlanHealthV2(bundle, starterId);
-  const next: PlanBundle = structuredClone(normalizePlanV2(bundle).bundle);
+  const safeResponse = sanitizeStrayCjkDeep(response).value;
+  const cjkBundle = sanitizeStrayCjkDeep(bundle);
+  const baseNormalized = normalizePlanV2(cjkBundle.value).bundle;
+  const next: PlanBundle = structuredClone(baseNormalized);
   const changed = new Set<"prd" | "roadmap" | "tasks" | "health">();
   let appliedPatches = 0;
   const skippedPatches: string[] = [];
+  const guardNotes: string[] = [];
 
-  // 1. Apply PRD top-level metadata updates
-  if (response.prd_meta_updates && next.prd) {
-    const u = response.prd_meta_updates;
-    if (u.project_name) {
-      next.prd.project_name = u.project_name;
-      if (next.brief) next.brief.project_name = u.project_name;
-      appliedPatches++;
-      changed.add("prd");
-    }
-    if (u.one_liner) {
-      next.prd.one_liner = u.one_liner;
-      appliedPatches++;
-      changed.add("prd");
-    }
-    if (u.summary) {
-      next.prd.summary = u.summary;
-      appliedPatches++;
-      changed.add("prd");
-    }
-    if (u.storage_mode) {
-      next.prd.storage_mode = u.storage_mode as StorageMode;
-      appliedPatches++;
-      changed.add("prd");
-    }
-    if (u.architecture_summary) {
-      next.prd.architecture_summary = u.architecture_summary;
-      appliedPatches++;
-      changed.add("prd");
-    }
-    if (u.starter_note) {
-      next.prd.starter_note = u.starter_note;
-      appliedPatches++;
-      changed.add("prd");
-    }
+  if (cjkBundle.cleanedCount > 0) {
+    guardNotes.push(`Membersihkan ${cjkBundle.cleanedCount} teks non-Latin/CJK nyasar secara otomatis.`);
+    changed.add("health");
   }
 
+  // 1. Apply PRD top-level metadata updates
+  const metaRes = applyPrdMetaUpdates(next, safeResponse.prd_meta_updates);
+  appliedPatches += metaRes.applied;
+  if (metaRes.changedPrd) changed.add("prd");
+
   // 2. Apply collection patches
-  for (const patch of response.patches || []) {
-    const doc = next[patch.document] as Record<string, unknown> | null | undefined;
-    if (!doc) {
-      skippedPatches.push(`Dokumen ${patch.document} belum tersedia.`);
-      continue;
-    }
-    const coll = doc[patch.collection];
-    if (!Array.isArray(coll)) {
-      skippedPatches.push(`Koleksi ${patch.document}.${patch.collection} tidak ditemukan.`);
-      continue;
-    }
-
-    const target = normText(patch.target_id || "");
-    const matchIdx = target
-      ? coll.findIndex((item) => {
-          if (!item || typeof item !== "object") return false;
-          const rec = item as Record<string, unknown>;
-          return (
-            normText(String(rec.id || "")) === target ||
-            normText(String(rec.name || "")) === target ||
-            normText(String(rec.entity || "")) === target ||
-            normText(String(rec.key || "")) === target ||
-            normText(String(rec.path || "")) === target ||
-            normText(String(rec.layer || "")) === target
-          );
-        })
-      : -1;
-
-    if (patch.action === "remove") {
-      if (matchIdx >= 0) {
-        coll.splice(matchIdx, 1);
-        appliedPatches++;
-        changed.add(patch.document);
-      } else {
-        skippedPatches.push(`Target hapus "${patch.target_id}" tidak ditemukan di ${patch.document}.${patch.collection}.`);
-      }
-      continue;
-    }
-
-    if (!patch.object || typeof patch.object !== "object") {
-      skippedPatches.push(`Patch ${patch.document}.${patch.collection} tidak memiliki object.`);
-      continue;
-    }
-
-    if (patch.action === "update" && matchIdx >= 0) {
-      coll[matchIdx] = { ...(coll[matchIdx] as Record<string, unknown>), ...patch.object };
+  for (const patch of safeResponse.patches || []) {
+    const res = applySingleRefinePatch(next, patch);
+    if (res.ok && res.stage) {
       appliedPatches++;
-      changed.add(patch.document);
-    } else {
-      coll.push(patch.object);
-      appliedPatches++;
-      changed.add(patch.document);
+      changed.add(res.stage);
+    } else if (res.skipReason) {
+      skippedPatches.push(res.skipReason);
     }
   }
 
   // 3. Run deterministic Cascade Auto-Sync across PRD <-> Roadmap <-> Tasks
   const cascaded = cascadeSyncPlanV2(next, starterId);
+  const beforeBlockerKeys = new Set(beforeHealth.blockers.map((b) => `${b.code}:${b.targetId || ""}`));
+  const introducedBlockers = cascaded.health.blockers.filter(
+    (b) => !beforeBlockerKeys.has(`${b.code}:${b.targetId || ""}`)
+  );
+
+  // 4. Safety Regression Guard: if the full AI batch introduces NEW blockers AND degrades health,
+  //    fall back to per-patch Cherry-Pick Rescue so bad patches never wreck a healthy plan!
+  const isDestructiveRegression =
+    introducedBlockers.length > 0 &&
+    (cascaded.health.blockers.length > beforeHealth.blockers.length ||
+      cascaded.health.score < beforeHealth.score);
+
+  if (isDestructiveRegression) {
+    let safeBundle = structuredClone(baseNormalized);
+    let safeEffectiveStarter = (starterId || "") as StarterBlueprintId;
+    let safeHealth = evaluatePlanHealthV2(safeBundle, safeEffectiveStarter);
+    let rescuedApplied = 0;
+    const rescuedChanged = new Set<"prd" | "roadmap" | "tasks" | "health">();
+    const rescuedSkipped: string[] = [];
+    const rescuedSyncLog: string[] = [...guardNotes];
+
+    if (cjkBundle.cleanedCount > 0) rescuedChanged.add("health");
+
+    const isSafeCandidate = (cur: HealthReport, cand: HealthReport): boolean => {
+      const curKeys = new Set(cur.blockers.map((b) => `${b.code}:${b.targetId || ""}`));
+      const newlyAdded = cand.blockers.filter((b) => !curKeys.has(`${b.code}:${b.targetId || ""}`));
+      return newlyAdded.length === 0 && cand.blockers.length <= cur.blockers.length;
+    };
+
+    if (safeResponse.prd_meta_updates) {
+      const trial = structuredClone(safeBundle);
+      const trialMeta = applyPrdMetaUpdates(trial, safeResponse.prd_meta_updates);
+      if (trialMeta.applied > 0) {
+        const trialCascade = cascadeSyncPlanV2(trial, safeEffectiveStarter);
+        if (isSafeCandidate(safeHealth, trialCascade.health)) {
+          safeBundle = trialCascade.bundle;
+          safeHealth = trialCascade.health;
+          safeEffectiveStarter = trialCascade.effectiveStarterId;
+          rescuedApplied += trialMeta.applied;
+          rescuedChanged.add("prd");
+          for (const st of trialCascade.changedStages) rescuedChanged.add(st);
+          rescuedSyncLog.push(...trialCascade.syncLog);
+        } else {
+          rescuedSkipped.push("Perubahan metadata PRD ditolak Safety Guard karena memicu blocker baru.");
+        }
+      }
+    }
+
+    for (const patch of safeResponse.patches || []) {
+      const trial = structuredClone(safeBundle);
+      const singleRes = applySingleRefinePatch(trial, patch);
+      if (!singleRes.ok || !singleRes.stage) {
+        if (singleRes.skipReason) rescuedSkipped.push(singleRes.skipReason);
+        continue;
+      }
+      const trialCascade = cascadeSyncPlanV2(trial, safeEffectiveStarter);
+      if (isSafeCandidate(safeHealth, trialCascade.health)) {
+        safeBundle = trialCascade.bundle;
+        safeHealth = trialCascade.health;
+        safeEffectiveStarter = trialCascade.effectiveStarterId;
+        rescuedApplied++;
+        rescuedChanged.add(singleRes.stage);
+        for (const st of trialCascade.changedStages) rescuedChanged.add(st);
+        rescuedSyncLog.push(...trialCascade.syncLog);
+      } else {
+        rescuedSkipped.push(
+          `Patch ${patch.document}.${patch.collection}:${patch.target_id || "new"} ditolak Safety Guard (memicu blocker baru).`
+        );
+      }
+    }
+
+    if (safeHealth.score !== beforeHealth.score) rescuedChanged.add("health");
+
+    const guardedReply =
+      rescuedApplied > 0
+        ? `${safeResponse.reply || "Sebagian revisi diterapkan secara aman."}\n\nSafety Guard otomatis melewati ${rescuedSkipped.length} patch AI yang berisiko memicu blocker baru agar skor Health tetap aman (${beforeHealth.score} -> ${safeHealth.score}).`
+        : cjkBundle.cleanedCount > 0
+          ? `Teks non-Latin/CJK nyasar sudah dibersihkan otomatis (${beforeHealth.score} -> ${safeHealth.score}), sementara patch AI lain ditahan Safety Guard karena berisiko memicu ${introducedBlockers.length} blocker baru. Untuk perbaikan Health lanjutan, klik tombol "Perbaiki Ini" atau "1-Klik Auto-Repair" di tab Health.`
+          : `Safety Guard menahan perubahan AI karena patch yang dihasilkan justru memicu ${introducedBlockers.length} blocker baru (skor Health akan turun ${beforeHealth.score} -> ${cascaded.health.score}). Rencana proyekmu tetap aman tidak berubah. Untuk membereskan masalah Health secara bedah, klik tombol "Perbaiki Ini" atau "1-Klik Auto-Repair" langsung di tab Health.`;
+
+    if (rescuedSkipped.length > 0) {
+      rescuedSyncLog.push(
+        `Safety Guard: menahan ${rescuedSkipped.length} patch berisiko agar skor Health tidak anjlok (${beforeHealth.score} -> ${cascaded.health.score}).`
+      );
+    }
+
+    return {
+      reply: guardedReply,
+      bundle: safeBundle,
+      health: safeHealth,
+      diagrams: {
+        sequence: buildSequenceMermaid(safeBundle.prd),
+        erd: buildErdMermaid(safeBundle.prd)
+      },
+      appliedPatches: rescuedApplied,
+      skippedPatches: rescuedSkipped,
+      syncLog: rescuedSyncLog,
+      changedStages: Array.from(rescuedChanged),
+      beforeScore: beforeHealth.score,
+      afterScore: safeHealth.score,
+      effectiveStarterId: safeEffectiveStarter
+    };
+  }
+
   for (const st of cascaded.changedStages) changed.add(st);
   if (cascaded.health.score !== beforeHealth.score || cascaded.syncLog.length > 0) {
     changed.add("health");
   }
 
   const combinedSyncLog = [
-    ...(response.sync_notes || []).filter(Boolean),
+    ...guardNotes,
+    ...(safeResponse.sync_notes || []).filter(Boolean),
     ...cascaded.syncLog
   ];
 
   return {
-    reply: response.reply || "Rencana proyek berhasil diperbarui dan disinkronkan.",
+    reply: safeResponse.reply || "Rencana proyek berhasil diperbarui dan disinkronkan.",
     bundle: cascaded.bundle,
     health: cascaded.health,
     diagrams: {
@@ -801,12 +939,13 @@ export function buildRefinePrompt(
   const system = [
     "Kamu adalah Principal Product Architect PlanForge v2 yang bertugas merevisi rencana proyek (PRD, Roadmap, Tasks) berdasarkan permintaan chat user.",
     "Aturan WAJIB:",
-    "1. Keluarkan HANYA JSON valid (tanpa markdown fence, tanpa karakter CJK).",
+    "1. Keluarkan HANYA JSON valid (tanpa markdown fence). STRICT LATIN-ONLY: DILARANG KERAS menyelipkan karakter CJK (Mandarin, Jepang, Korea) atau tanda baca full-width di field mana pun.",
     "2. Gunakan Bahasa Indonesia yang ringkas, jelas, dan teknis pada field `reply`.",
     "3. Lakukan perubahan secara sinkron lintas dokumen: jika menambah/menghapus fitur atau mengubah storage_mode (mis. ke local_storage tanpa backend), sertakan `prd_meta_updates` dan `patches` yang relevan untuk PRD, Roadmap, dan Tasks.",
-    "4. Format output JSON WAJIB mengikuti struktur:",
-    `{"reply":"Penjelasan singkat perubahan","prd_meta_updates":{"storage_mode":"..."},"patches":[{"document":"prd|roadmap|tasks","collection":"features|requirements|api_contracts|data_schema|local_storage_schema|folder_tree|tech_stack|milestones|tasks","action":"add|update|remove","target_id":"ID atau nama target","object":{}}],"sync_notes":["Ringkasan sinkronisasi 1"]}`,
-    "5. Jangan mengubah hal yang tidak diminta user. Jika user hanya bertanya tanpa minta ubah dokumen, kembalikan patches: []."
+    "4. Saat memakai `action: \"update\"`, HANYA isi field yang diubah dan JANGAN pernah mengosongkan `id`, `name`, `verification`, `acceptance_criteria`, atau `requirement_refs` yang sudah ada.",
+    "5. Format output JSON WAJIB mengikuti struktur:",
+    `{"reply":"Penjelasan singkat perubahan","prd_meta_updates":{"storage_mode":"..."},"patches":[{"document":"prd|roadmap|tasks","collection":"features|requirements|non_functional|api_contracts|data_schema|local_storage_schema|folder_tree|tech_stack|milestones|tasks","action":"add|update|remove","target_id":"ID atau nama target","object":{}}],"sync_notes":["Ringkasan sinkronisasi 1"]}`,
+    "6. Jangan mengubah hal yang tidak diminta user. Jika user hanya bertanya tanpa minta ubah dokumen, kembalikan patches: []."
   ].join("\n");
 
   const user = [

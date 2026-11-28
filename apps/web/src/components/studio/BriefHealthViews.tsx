@@ -9,6 +9,7 @@ import {
   Compass,
   HelpCircle,
   KeyRound,
+  Loader2,
   Pencil,
   Plus,
   RefreshCw,
@@ -947,16 +948,20 @@ export const BriefStudioView = memo(function BriefStudioView({
 export const HealthStudioView = memo(function HealthStudioView({
   health,
   running,
+  fixingIssueId = null,
   surfaceTone = "night",
   onAutoRepair,
+  onFixIssue,
   onReevaluate,
   onPickAuditModel,
   onJumpIssue
 }: {
   health: HealthReport;
   running: boolean;
+  fixingIssueId?: string | null;
   surfaceTone?: StudioSurfaceTone;
   onAutoRepair: () => void;
+  onFixIssue?: (issue: HealthIssue) => void;
   onReevaluate: () => void;
   onPickAuditModel: () => void;
   onJumpIssue: (issue: HealthIssue) => void;
@@ -1138,8 +1143,18 @@ export const HealthStudioView = memo(function HealthStudioView({
                       : "bg-white text-[#090b10] shadow-[0_6px_20px_rgba(255,255,255,0.16)] hover:bg-slate-100"
                   }`}
                 >
-                  <Wrench className="h-3.5 w-3.5" />
-                  <span>1-Klik Auto-Repair</span>
+                  {running && !fixingIssueId ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Wrench className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {running && !fixingIssueId
+                      ? "Memperbaiki..."
+                      : health.blockers.length > 0
+                        ? `1-Klik Bereskan Blocker (${health.blockers.length})`
+                        : `1-Klik Optimalkan (${health.suggestions.length})`}
+                  </span>
                 </button>
               )}
             </div>
@@ -1323,6 +1338,9 @@ export const HealthStudioView = memo(function HealthStudioView({
                 key={issue.id}
                 issue={issue}
                 surfaceTone={surfaceTone}
+                running={running}
+                isFixing={fixingIssueId === issue.id}
+                onFix={onFixIssue ? () => onFixIssue(issue) : undefined}
                 onJump={() => onJumpIssue(issue)}
               />
             ))}
@@ -1351,6 +1369,9 @@ export const HealthStudioView = memo(function HealthStudioView({
                 key={issue.id}
                 issue={issue}
                 surfaceTone={surfaceTone}
+                running={running}
+                isFixing={fixingIssueId === issue.id}
+                onFix={onFixIssue ? () => onFixIssue(issue) : undefined}
                 onJump={() => onJumpIssue(issue)}
               />
             ))}
@@ -1364,10 +1385,16 @@ export const HealthStudioView = memo(function HealthStudioView({
 function IssueCard({
   issue,
   surfaceTone = "night",
+  running = false,
+  isFixing = false,
+  onFix,
   onJump
 }: {
   issue: HealthIssue;
   surfaceTone?: StudioSurfaceTone;
+  running?: boolean;
+  isFixing?: boolean;
+  onFix?: () => void;
   onJump: () => void;
 }) {
   const isDay = surfaceTone === "day";
@@ -1377,11 +1404,11 @@ function IssueCard({
       className={`rounded-xl border p-4 text-xs ${
         isBlocker
           ? isDay
-            ? "border-rose-200 bg-rose-50/70"
-            : "border-rose-400/25 bg-rose-500/[0.08]"
+            ? "border-rose-200 bg-white"
+            : "border-rose-400/25 bg-[#151822]"
           : isDay
-            ? "border-amber-200 bg-amber-50/70"
-            : "border-amber-400/20 bg-amber-500/[0.06]"
+            ? "border-slate-200 bg-white"
+            : "border-white/10 bg-[#151822]"
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1389,12 +1416,10 @@ function IssueCard({
           <span
             className={`rounded-md px-2 py-0.5 font-mono text-[10.5px] font-semibold ${
               isBlocker
-                ? isDay
-                  ? "bg-rose-100 text-rose-800"
-                  : "bg-rose-500/20 text-rose-200"
+                ? "bg-[#dc2626] text-white"
                 : isDay
-                  ? "bg-amber-100 text-amber-800"
-                  : "bg-amber-500/20 text-amber-200"
+                  ? "bg-slate-900 text-white"
+                  : "bg-white/12 text-white"
             }`}
           >
             {issue.code}
@@ -1402,8 +1427,8 @@ function IssueCard({
           <span
             className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase ${
               isDay
-                ? "border-slate-200 bg-white text-[#475569]"
-                : "border-white/10 bg-white/[0.05] text-slate-300"
+                ? "border-slate-200 bg-slate-50 text-[#334155]"
+                : "border-white/12 bg-white/[0.04] text-slate-300"
             }`}
           >
             {issue.stage}
@@ -1411,18 +1436,39 @@ function IssueCard({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onJump}
-          className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-medium transition ${
-            isDay
-              ? "border-slate-200 bg-white text-[#334155] hover:border-slate-300 hover:text-[#0f172a]"
-              : "border-white/14 bg-white/[0.05] text-slate-200 hover:bg-white/12 hover:text-white"
-          }`}
-        >
-          <span>Inspeksi</span>
-          <ArrowUpRight className="h-3 w-3" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {onFix && (
+            <button
+              type="button"
+              disabled={running}
+              onClick={onFix}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition disabled:opacity-45 ${
+                isDay
+                  ? "bg-[#0f172a] text-white hover:bg-[#1e293b]"
+                  : "bg-white text-[#090b10] hover:bg-slate-200"
+              }`}
+            >
+              {isFixing ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Wrench className="h-3 w-3" />
+              )}
+              <span>{isFixing ? "Memperbaiki..." : "Perbaiki Ini"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onJump}
+            className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-medium transition ${
+              isDay
+                ? "border-slate-200 bg-white text-[#334155] hover:border-slate-300 hover:text-[#0f172a]"
+                : "border-white/14 bg-white/[0.05] text-slate-200 hover:bg-white/12 hover:text-white"
+            }`}
+          >
+            <span>Inspeksi</span>
+            <ArrowUpRight className="h-3 w-3" />
+          </button>
+        </div>
       </div>
 
       <p className={`mt-2.5 leading-relaxed ${isDay ? "text-[#0f172a]" : "text-white"}`}>
@@ -1430,7 +1476,7 @@ function IssueCard({
       </p>
       {issue.fixHint && (
         <p className={`mt-1.5 text-[11.5px] leading-relaxed ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
-          <strong className={isDay ? "text-[#1e293b]" : "text-slate-200"}>Saran perbaikan:</strong>{" "}
+          <strong className={isDay ? "text-[#0f172a]" : "text-white"}>Saran perbaikan:</strong>{" "}
           {issue.fixHint}
         </p>
       )}

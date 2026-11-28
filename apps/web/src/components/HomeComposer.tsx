@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ArrowUp, ChevronDown, Globe, HelpCircle, ImagePlus, KeyRound, Layers, Plus, Sparkles, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUp, Globe, HelpCircle, ImagePlus, KeyRound, Layers, Plus, RotateCcw, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { DOMAIN_PACKS } from "@/lib/plan-engine/domains";
 import { listStarterBlueprints } from "@/lib/plan-engine/starters";
 import type { DomainSelection, StarterBlueprintId } from "@/lib/plan-engine/schema";
@@ -130,8 +130,8 @@ export function HomeComposer({
   const isNight = theme === "night";
   const [hlIdx, setHlIdx] = useState(0);
   const [briefModalOpen, setBriefModalOpen] = useState(false);
-  const [domainMenuOpen, setDomainMenuOpen] = useState(false);
-  const [starterMenuOpen, setStarterMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -142,13 +142,25 @@ export function HomeComposer({
   }, []);
 
   useEffect(() => {
-    if (!briefModalOpen) return;
+    if (!briefModalOpen && !settingsOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setBriefModalOpen(false);
+      if (e.key === "Escape") {
+        setBriefModalOpen(false);
+        setSettingsOpen(false);
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (settingsOpen && settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [briefModalOpen]);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [briefModalOpen, settingsOpen]);
 
   const isEnglish = plan.language === "English";
   const hasExtraContext = Boolean(
@@ -157,10 +169,15 @@ export function HomeComposer({
 
   const starters = listStarterBlueprints();
   const activeDomainLabel =
-    plan.domainPack === "auto" ? "Auto domain" : DOMAIN_PACKS[plan.domainPack]?.shortLabel || "Auto domain";
+    plan.domainPack === "auto" ? "Auto" : DOMAIN_PACKS[plan.domainPack]?.shortLabel || "Auto";
   const activeStarterLabel = plan.starterId
-    ? starters.find((s) => s.id === plan.starterId)?.name.replace(/^Starter\s+/i, "") || "Auto stack"
-    : "Auto stack";
+    ? starters.find((s) => s.id === plan.starterId)?.name.replace(/^Starter\s+/i, "") || "Auto"
+    : "Auto";
+  const customSettingsCount =
+    (isEnglish ? 1 : 0) +
+    (plan.domainPack !== "auto" ? 1 : 0) +
+    (plan.starterId ? 1 : 0) +
+    (!byok.interactiveClarify ? 1 : 0);
 
   const prof = PROVIDERS[byok.provider];
   const hasKeyOrFree =
@@ -176,14 +193,12 @@ export function HomeComposer({
   const iconBtnCls = isNight
     ? "border-white/[0.13] bg-white/[0.06] text-slate-300 hover:border-white/28 hover:bg-white/[0.12] hover:text-white"
     : "border-slate-200/90 bg-slate-50 text-slate-600 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900";
-  const pillBtnCls = isNight
-    ? "border-white/[0.13] bg-white/[0.06] text-slate-200 hover:border-white/28 hover:bg-white/[0.11] hover:text-white"
-    : "border-slate-200/90 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-950";
   const menuPanelCls = isNight
     ? "border-white/15 bg-[#10121a] text-slate-100 shadow-[0_20px_52px_rgba(0,0,0,0.72)]"
     : "border-slate-200/90 bg-white text-[#0f172a] shadow-[0_18px_44px_rgba(15,45,110,0.20)]";
-  const menuActiveCls = isNight ? "bg-white/14 font-semibold text-white" : "bg-blue-50 font-semibold text-[#1d4ed8]";
-  const menuIdleCls = isNight ? "text-slate-300 hover:bg-white/[0.07] hover:text-white" : "text-slate-700 hover:bg-slate-100";
+  const popoverSelectCls = isNight
+    ? "h-9 w-full rounded-xl border border-white/12 bg-[#161924] px-3 text-xs font-medium text-white outline-none transition focus:border-white/35"
+    : "h-9 w-full rounded-xl border border-slate-200 bg-[#f8fafc] px-3 text-xs font-medium text-[#0f172a] outline-none transition focus:border-[#0f172a]";
   const modalInputCls = isNight
     ? "w-full rounded-xl border border-white/12 bg-white/[0.05] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none transition focus:border-white/35 focus:bg-white/[0.08]"
     : "w-full rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs text-[#0f172a] outline-none transition focus:border-[#2563eb] focus:bg-white";
@@ -217,7 +232,7 @@ export function HomeComposer({
         {/* Elevated Prompt Composer (Pure White on Day / Aurora Liquid-Glass on Night) */}
         <section
           aria-label="Input ide proyek"
-          className={`mt-7 w-full max-w-[780px] rounded-[24px] p-5 pb-3.5 transition duration-500 ${
+          className={`mt-7 w-full max-w-[780px] rounded-[24px] p-4 pb-3 transition duration-500 sm:p-5 sm:pb-3.5 ${
             isNight
               ? "pf-composer-aurora focus-within:ring-2 focus-within:ring-white/25"
               : "pf-composer-white focus-within:ring-4 focus-within:ring-white/45"
@@ -240,19 +255,18 @@ export function HomeComposer({
           />
 
           <div
-            className={`flex flex-wrap items-center gap-1.5 border-t pt-2.5 sm:flex-nowrap ${
+            className={`flex items-center gap-1.5 border-t pt-2.5 sm:gap-2 ${
               isNight ? "border-white/[0.09]" : "border-slate-100"
             }`}
           >
-            {/* + Extra Context Modal */}
+            {/* + Extra Context & Future Design Uploads Modal */}
             <button
               type="button"
               onClick={() => {
-                setDomainMenuOpen(false);
-                setStarterMenuOpen(false);
+                setSettingsOpen(false);
                 setBriefModalOpen(true);
               }}
-              title="Konteks tambahan proyek (opsional)"
+              title="Konteks tambahan & referensi desain"
               aria-label="Konteks tambahan proyek"
               className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${iconBtnCls}`}
             >
@@ -260,16 +274,227 @@ export function HomeComposer({
               {hasExtraContext && (
                 <span
                   className={`absolute right-1 top-1 h-2 w-2 rounded-full border ${
-                    isNight ? "border-[#12141c] bg-emerald-400" : "border-white bg-[#2563eb]"
+                    isNight ? "border-[#12141c] bg-emerald-400" : "border-white bg-[#16a34a]"
                   }`}
                 />
               )}
             </button>
 
+            {/* Unified Plan Options Popover (Bahasa, Domain, Starter Stack, Tanya 5x) */}
+            <div ref={settingsRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen((v) => !v)}
+                aria-expanded={settingsOpen}
+                aria-label="Pengaturan rencana"
+                title={`Pengaturan: ${isEnglish ? "EN" : "ID"} · ${activeDomainLabel} · ${activeStarterLabel} · Tanya 5x ${byok.interactiveClarify ? "ON" : "OFF"}`}
+                className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${
+                  settingsOpen
+                    ? isNight
+                      ? "border-white bg-white text-[#090b10]"
+                      : "border-[#0f172a] bg-[#0f172a] text-white"
+                    : iconBtnCls
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                {customSettingsCount > 0 && !settingsOpen && (
+                  <span
+                    className={`absolute right-1 top-1 h-2 w-2 rounded-full border ${
+                      isNight ? "border-[#12141c] bg-white" : "border-white bg-[#0f172a]"
+                    }`}
+                  />
+                )}
+              </button>
+
+              {settingsOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Pengaturan rencana proyek"
+                  className={`absolute bottom-[calc(100%+10px)] left-0 z-40 w-[min(320px,calc(100vw-36px))] rounded-2xl border p-4 ${menuPanelCls}`}
+                >
+                  <div
+                    className={`mb-3 flex items-center justify-between border-b pb-2.5 ${
+                      isNight ? "border-white/10" : "border-slate-100"
+                    }`}
+                  >
+                    <span className={`text-xs font-bold ${isNight ? "text-white" : "text-[#0f172a]"}`}>
+                      Pengaturan Rencana
+                    </span>
+                    {customSettingsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdatePlanField({
+                            language: "Bahasa Indonesia",
+                            domainPack: "auto",
+                            starterId: ""
+                          });
+                          onToggleInteractiveClarify(true);
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
+                          isNight
+                            ? "text-slate-400 hover:bg-white/[0.08] hover:text-white"
+                            : "text-slate-500 hover:bg-slate-100 hover:text-[#0f172a]"
+                        }`}
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Reset</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-3">
+                    {/* Bahasa Output */}
+                    <div>
+                      <span
+                        className={`mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold ${
+                          isNight ? "text-slate-300" : "text-slate-600"
+                        }`}
+                      >
+                        <Globe className="h-3.5 w-3.5" />
+                        <span>Bahasa Output</span>
+                      </span>
+                      <div
+                        className={`grid grid-cols-2 rounded-xl border p-0.5 ${
+                          isNight ? "border-white/12 bg-white/[0.04]" : "border-slate-200 bg-slate-100/80"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onUpdatePlanField({ language: "Bahasa Indonesia" })}
+                          className={`h-7 rounded-[9px] text-[11.5px] font-semibold transition ${
+                            !isEnglish
+                              ? isNight
+                                ? "bg-white text-[#090b10]"
+                                : "bg-[#0f172a] text-white"
+                              : isNight
+                                ? "text-slate-400 hover:text-white"
+                                : "text-slate-600 hover:text-[#0f172a]"
+                          }`}
+                        >
+                          Indonesia (ID)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onUpdatePlanField({ language: "English" })}
+                          className={`h-7 rounded-[9px] text-[11.5px] font-semibold transition ${
+                            isEnglish
+                              ? isNight
+                                ? "bg-white text-[#090b10]"
+                                : "bg-[#0f172a] text-white"
+                              : isNight
+                                ? "text-slate-400 hover:text-white"
+                                : "text-slate-600 hover:text-[#0f172a]"
+                          }`}
+                        >
+                          English (EN)
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Domain Pack */}
+                    <label className="block">
+                      <span
+                        className={`mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold ${
+                          isNight ? "text-slate-300" : "text-slate-600"
+                        }`}
+                      >
+                        <Layers className="h-3.5 w-3.5" />
+                        <span>Domain Proyek</span>
+                      </span>
+                      <select
+                        value={plan.domainPack}
+                        onChange={(e) =>
+                          onUpdatePlanField({ domainPack: e.target.value as DomainSelection })
+                        }
+                        className={popoverSelectCls}
+                      >
+                        <option value="auto">Auto domain (deteksi cerdas)</option>
+                        {Object.values(DOMAIN_PACKS).map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.shortLabel}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    {/* Starter Blueprint Stack */}
+                    <label className="block">
+                      <span
+                        className={`mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold ${
+                          isNight ? "text-slate-300" : "text-slate-600"
+                        }`}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>Starter Stack</span>
+                      </span>
+                      <select
+                        value={plan.starterId}
+                        onChange={(e) =>
+                          onUpdatePlanField({ starterId: e.target.value as StarterBlueprintId })
+                        }
+                        className={popoverSelectCls}
+                      >
+                        <option value="">Auto stack (usulan arsitek AI)</option>
+                        {starters.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    {/* Interactive Discovery 5x Toggle */}
+                    <div
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 ${
+                        isNight ? "border-white/10 bg-white/[0.03]" : "border-slate-200 bg-slate-50"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <span
+                          className={`flex items-center gap-1.5 text-xs font-semibold ${
+                            isNight ? "text-white" : "text-[#0f172a]"
+                          }`}
+                        >
+                          <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+                          <span>Tanya 5x Discovery</span>
+                        </span>
+                        <span className={`block text-[10.5px] ${isNight ? "text-slate-400" : "text-slate-500"}`}>
+                          5 klarifikasi singkat sebelum PRD
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={byok.interactiveClarify}
+                        onClick={() => onToggleInteractiveClarify(!byok.interactiveClarify)}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                          byok.interactiveClarify
+                            ? "bg-[#16a34a]"
+                            : isNight
+                              ? "bg-white/15"
+                              : "bg-slate-300"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-sm transition ${
+                            byok.interactiveClarify ? "translate-x-[22px]" : "translate-x-1"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Compact Key-Icon BYOK button */}
             <button
               type="button"
-              onClick={onOpenByok}
+              onClick={() => {
+                setSettingsOpen(false);
+                onOpenByok();
+              }}
               title={`BYOK & Model (${prof.label})`}
               aria-label="Atur BYOK & Model"
               className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${iconBtnCls}`}
@@ -282,219 +507,83 @@ export function HomeComposer({
               />
             </button>
 
-            {/* Compact ID / EN Language Switch Pill */}
-            <button
-              type="button"
-              onClick={() =>
-                onUpdatePlanField({
-                  language: isEnglish ? "Bahasa Indonesia" : "English"
-                })
-              }
-              title={`Bahasa hasil rencana: ${plan.language} (klik untuk ganti)`}
-              aria-label={`Bahasa hasil: ${plan.language}`}
-              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 font-mono text-[11px] font-semibold transition ${pillBtnCls}`}
-            >
-              <Globe className={`h-3 w-3 ${isNight ? "text-slate-300" : "text-[#2563eb]"}`} />
-              <span>{isEnglish ? "EN" : "ID"}</span>
-            </button>
-
-            {/* Domain Pack Pill */}
-            <div className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setStarterMenuOpen(false);
-                  setDomainMenuOpen((v) => !v);
-                }}
-                className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition ${pillBtnCls}`}
-              >
-                <Layers className={`h-3.5 w-3.5 ${isNight ? "text-slate-300" : "text-[#2563eb]"}`} />
-                <span>{activeDomainLabel}</span>
-                <ChevronDown className="h-3 w-3 text-slate-400" />
-              </button>
-              {domainMenuOpen && (
-                <div
-                  className={`absolute bottom-[calc(100%+10px)] left-0 z-40 w-[min(272px,calc(100vw-40px))] rounded-2xl border p-1.5 ${menuPanelCls}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdatePlanField({ domainPack: "auto" });
-                      setDomainMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                      plan.domainPack === "auto" ? menuActiveCls : menuIdleCls
-                    }`}
-                  >
-                    <span>Auto domain (deteksi cerdas)</span>
-                  </button>
-                  {Object.values(DOMAIN_PACKS).map((d) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => {
-                        onUpdatePlanField({ domainPack: d.id });
-                        setDomainMenuOpen(false);
-                      }}
-                      className={`mt-0.5 flex w-full flex-col rounded-xl px-2.5 py-1.5 text-left transition ${
-                        plan.domainPack === d.id ? menuActiveCls : menuIdleCls
-                      }`}
-                    >
-                      <span className="text-xs font-semibold">{d.shortLabel}</span>
-                      <span className={`truncate text-[10.5px] ${isNight ? "text-slate-400" : "text-slate-500"}`}>
-                        {d.tagline}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Starter Blueprint Pill */}
-            <div className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setDomainMenuOpen(false);
-                  setStarterMenuOpen((v) => !v);
-                }}
-                className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition ${pillBtnCls}`}
-              >
-                <Sparkles className={`h-3.5 w-3.5 ${isNight ? "text-slate-300" : "text-[#2563eb]"}`} />
-                <span>{activeStarterLabel}</span>
-                <ChevronDown className="h-3 w-3 text-slate-400" />
-              </button>
-              {starterMenuOpen && (
-                <div
-                  className={`absolute bottom-[calc(100%+10px)] left-0 z-40 w-[min(294px,calc(100vw-40px))] rounded-2xl border p-1.5 ${menuPanelCls}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdatePlanField({ starterId: "" });
-                      setStarterMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                      !plan.starterId ? menuActiveCls : menuIdleCls
-                    }`}
-                  >
-                    <span>Auto stack (usulan arsitek AI)</span>
-                  </button>
-                  {starters.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => {
-                        onUpdatePlanField({ starterId: s.id as StarterBlueprintId });
-                        setStarterMenuOpen(false);
-                      }}
-                      className={`mt-0.5 flex w-full flex-col rounded-xl px-2.5 py-1.5 text-left transition ${
-                        plan.starterId === s.id ? menuActiveCls : menuIdleCls
-                      }`}
-                    >
-                      <span className="text-xs font-semibold">{s.name}</span>
-                      <span className={`truncate text-[10.5px] ${isNight ? "text-slate-400" : "text-slate-500"}`}>
-                        {s.badge}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Visible Interactive Discovery 5x Toggle Pill (Aurora Inverted White Pill when ON in Night!) */}
-            <button
-              type="button"
-              onClick={() => onToggleInteractiveClarify(!byok.interactiveClarify)}
-              title="Tanyakan 5 klarifikasi singkat sebelum AI menyusun PRD lengkap"
-              aria-pressed={byok.interactiveClarify}
-              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition ${
-                byok.interactiveClarify
-                  ? isNight
-                    ? "border-white bg-white font-semibold text-[#090b10] shadow-[0_4px_16px_rgba(255,255,255,0.18)] hover:bg-slate-100"
-                    : "border-blue-200 bg-blue-50 text-[#1d4ed8] hover:bg-blue-100/80"
-                  : isNight
-                    ? "border-white/[0.13] bg-white/[0.06] text-slate-300 hover:border-white/25 hover:bg-white/[0.11] hover:text-white"
-                    : "border-slate-200/90 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-              }`}
-            >
-              <HelpCircle className="h-3.5 w-3.5" />
-              <span>Tanya 5x: {byok.interactiveClarify ? "ON" : "OFF"}</span>
-            </button>
-
-            {/* BYOK | Web Chat | Demo Switch */}
-            <div
-              className={`inline-flex shrink-0 rounded-full border p-0.5 ${
-                isNight ? "border-white/[0.12] bg-white/[0.05]" : "border-slate-200/90 bg-slate-100/90"
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => onSelectMode("byok")}
-                className={`rounded-full px-2.5 py-1 text-[11.5px] transition ${
-                  composerMode === "byok"
-                    ? "bg-white font-semibold text-[#090b10] shadow-sm"
-                    : isNight
-                      ? "text-slate-400 hover:text-white"
-                      : "text-slate-600 hover:text-slate-950"
+            {/* Right Controls: Mode Switch + Generate Arrow */}
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <div
+                className={`inline-flex shrink-0 rounded-full border p-0.5 ${
+                  isNight ? "border-white/[0.12] bg-white/[0.05]" : "border-slate-200/90 bg-slate-100/90"
                 }`}
               >
-                BYOK
-              </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectMode("byok")}
+                  className={`rounded-full px-2 py-1 text-[11px] transition sm:px-2.5 sm:text-[11.5px] ${
+                    composerMode === "byok"
+                      ? isNight
+                        ? "bg-white font-semibold text-[#090b10] shadow-sm"
+                        : "bg-white font-semibold text-[#0f172a] shadow-sm"
+                      : isNight
+                        ? "text-slate-400 hover:text-white"
+                        : "text-slate-600 hover:text-slate-950"
+                  }`}
+                >
+                  BYOK
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectMode("webchat")}
+                  title="Gratis tanpa API key: salin Mega-Prompt ke Claude.ai / DeepSeek / Kimi / Qwen / ChatGPT"
+                  className={`rounded-full px-2 py-1 text-[11px] transition sm:px-2.5 sm:text-[11.5px] ${
+                    composerMode === "webchat"
+                      ? "bg-[#16a34a] font-semibold text-white shadow-sm"
+                      : isNight
+                        ? "text-slate-400 hover:text-white"
+                        : "text-slate-600 hover:text-slate-950"
+                  }`}
+                >
+                  Web Chat
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectMode("demo")}
+                  className={`rounded-full px-2 py-1 text-[11px] transition sm:px-2.5 sm:text-[11.5px] ${
+                    composerMode === "demo"
+                      ? isNight
+                        ? "bg-white font-semibold text-[#090b10] shadow-sm"
+                        : "bg-white font-semibold text-[#0f172a] shadow-sm"
+                      : isNight
+                        ? "text-slate-400 hover:text-white"
+                        : "text-slate-600 hover:text-slate-950"
+                  }`}
+                >
+                  Demo
+                </button>
+              </div>
+
+              {/* Circular Generate Arrow Button */}
               <button
                 type="button"
-                onClick={() => onSelectMode("webchat")}
-                title="Gratis tanpa API key: salin Mega-Prompt ke Claude.ai / DeepSeek / Kimi / Qwen / ChatGPT"
-                className={`rounded-full px-2.5 py-1 text-[11.5px] transition ${
+                onClick={onGenerate}
+                disabled={running}
+                title={
                   composerMode === "webchat"
+                    ? "Buka Mode Web Chat 1-Shot (Ctrl+Enter)"
+                    : "Generate rencana (Ctrl+Enter)"
+                }
+                aria-label={composerMode === "webchat" ? "Buka Mode Web Chat" : "Generate rencana"}
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-45 sm:h-9 sm:w-9 ${
+                  plan.idea.trim()
                     ? isNight
-                      ? "bg-emerald-400 font-semibold text-[#04140d] shadow-sm"
-                      : "bg-emerald-600 font-semibold text-white shadow-sm"
+                      ? "bg-white text-[#090b10] shadow-[0_0_24px_rgba(255,255,255,0.34)] hover:bg-slate-100"
+                      : "bg-[#0f172a] text-white shadow-[0_8px_20px_rgba(15,23,42,0.28)] hover:bg-[#1e293b]"
                     : isNight
-                      ? "text-slate-400 hover:text-white"
-                      : "text-slate-600 hover:text-slate-950"
+                      ? "border border-white/15 bg-white/[0.10] text-slate-300 hover:border-white/28 hover:bg-white/[0.16] hover:text-white"
+                      : "bg-slate-200/90 text-slate-500 hover:bg-slate-300/90"
                 }`}
               >
-                Web Chat
-              </button>
-              <button
-                type="button"
-                onClick={() => onSelectMode("demo")}
-                className={`rounded-full px-2.5 py-1 text-[11.5px] transition ${
-                  composerMode === "demo"
-                    ? "bg-white font-semibold text-[#090b10] shadow-sm"
-                    : isNight
-                      ? "text-slate-400 hover:text-white"
-                      : "text-slate-600 hover:text-slate-950"
-                }`}
-              >
-                Demo
+                <ArrowUp className="h-4 w-4" />
               </button>
             </div>
-
-            {/* Circular Generate Arrow Button (Ref 1 Signature) */}
-            <button
-              type="button"
-              onClick={onGenerate}
-              disabled={running}
-              title={
-                composerMode === "webchat"
-                  ? "Buka Mode Web Chat 1-Shot (Ctrl+Enter)"
-                  : "Generate rencana (Ctrl+Enter)"
-              }
-              aria-label={composerMode === "webchat" ? "Buka Mode Web Chat" : "Generate rencana"}
-              className={`ml-auto inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-45 ${
-                plan.idea.trim()
-                  ? isNight
-                    ? "bg-white text-[#090b10] shadow-[0_0_24px_rgba(255,255,255,0.34)] hover:bg-slate-100"
-                    : "bg-[#0f172a] text-white shadow-[0_8px_20px_rgba(15,23,42,0.28)] hover:bg-[#1e293b]"
-                  : isNight
-                    ? "border border-white/15 bg-white/[0.10] text-slate-300 hover:border-white/28 hover:bg-white/[0.16] hover:text-white"
-                    : "bg-slate-200/90 text-slate-500 hover:bg-slate-300/90"
-              }`}
-            >
-              <ArrowUp className="h-4 w-4" />
-            </button>
           </div>
         </section>
 

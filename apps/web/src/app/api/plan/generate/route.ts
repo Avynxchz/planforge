@@ -4,7 +4,7 @@ import { getCurrentUser, resolveServerSavedKey } from "@/lib/auth";
 import { runAiJsonStage } from "@/lib/plan-engine/ai-runner";
 import { getDemoPlanV2 } from "@/lib/plan-engine/demo";
 import { detectDomainPack } from "@/lib/plan-engine/domains";
-import { evaluatePlanHealthV2 } from "@/lib/plan-engine/health";
+import { evaluatePlanHealthV2, sanitizeStrayCjkDeep } from "@/lib/plan-engine/health";
 import { buildErdMermaid, buildSequenceMermaid } from "@/lib/plan-engine/mermaid";
 import {
   formatValidationError,
@@ -231,7 +231,10 @@ export async function POST(req: Request) {
       }
     }
 
-    const normalized = normalizePlanV2(docs);
+    // Auto-sanitize stray CJK tokens/punctuation leaked by Chinese-pretrained models (e.g. MiniMax/Qwen/DeepSeek)
+    const cjkClean = sanitizeStrayCjkDeep(docs);
+    const cleanedDocs = cjkClean.value;
+    const normalized = normalizePlanV2(cleanedDocs);
     const shouldEnsureScaffold =
       input.stage === "tasks" &&
       (typeof input.milestoneIndex !== "number" || input.milestoneIndex === 0);
@@ -240,14 +243,28 @@ export async function POST(req: Request) {
       : { bundle: normalized.bundle, autoFixes: [] as string[] };
     const finalBundle = workerPrepared.bundle;
     const health = evaluatePlanHealthV2(finalBundle, cfg.starterId);
+    const finalStageData =
+      input.stage === "clarify"
+        ? finalBundle.brief
+        : input.stage === "prd"
+          ? finalBundle.prd
+          : input.stage === "roadmap"
+            ? finalBundle.roadmap
+            : finalBundle.tasks;
 
     return NextResponse.json({
       ok: true,
       stage: input.stage,
       domainPack: resolvedDomain,
-      data: input.stage === "tasks" ? finalBundle.tasks : stageData,
+      data: finalStageData ?? stageData,
       bundle: finalBundle,
-      fixes: [...normalized.fixes, ...workerPrepared.autoFixes],
+      fixes: [
+        ...(cjkClean.cleanedCount > 0
+          ? [`Membersihkan ${cjkClean.cleanedCount} teks karakter CJK nyasar dari respons AI secara otomatis`]
+          : []),
+        ...normalized.fixes,
+        ...workerPrepared.autoFixes
+      ],
       health,
       diagrams: {
         sequence: buildSequenceMermaid(finalBundle.prd),

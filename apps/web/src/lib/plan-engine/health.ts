@@ -19,10 +19,72 @@ import type {
 const MANUAL_VERIFICATION_RE =
   /^(buka|lihat|cek manual|pastikan secara visual|amati|klik|scroll|coba manual|screenshot|uji manual|test manual)\b/i;
 const CJK_RE = /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/;
+const CJK_STRIP_RE = /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]+/g;
+const FULLWIDTH_PUNCT_MAP: Record<string, string> = {
+  "\uFF0C": ", ",
+  "\u3002": ". ",
+  "\u3001": ", ",
+  "\uFF1A": ": ",
+  "\uFF1B": "; ",
+  "\uFF08": " (",
+  "\uFF09": ") ",
+  "\uFF1F": "? ",
+  "\uFF01": "! ",
+  "\u300C": '"',
+  "\u300D": '"',
+  "\u300E": '"',
+  "\u300F": '"',
+  "\u3010": "[",
+  "\u3011": "]"
+};
+const FULLWIDTH_PUNCT_RE = /[\uFF0C\u3002\u3001\uFF1A\uFF1B\uFF08\uFF09\uFF1F\uFF01\u300C\u300D\u300E\u300F\u3010\u3011]/g;
 const BACKEND_TASK_RE =
   /\b(skema database|tabel database|migrasi database|endpoint api|route api|rest api|backend api|postgresql|mysql|sqlite|drizzle|prisma)\b/i;
 const MEASURABLE_UNIT_RE =
-  /[<>≤≥]=?\s*\d|\d+\s*(ms|s|detik|menit|kb|mb|gb|%|persen|px|fps|hz|req|request|user|pengguna|transaksi)/i;
+  /[<>≤≥]=?\s*\d|\d+(?:\.\d+)?\s*%|\d+\s*[x×]\s*\d+|\d+(?:\.\d+)?\s*(ms|s|detik|menit|jam|hari|kb|mb|gb|persen|px|piksel|pixel|pt|rem|em|vw|vh|fps|hz|skor|score|poin|point|req|request|user|pengguna|transaksi|kali)\b|\b(minimal|maksimal|min|max|setidaknya|paling\s+(?:banyak|sedikit|lama)|kurang\s+dari|lebih\s+dari|di\s+bawah|di\s+atas|hingga|sampai|at\s+least|at\s+most|under|below|above|score|skor|lighthouse)\s+\d+|\b(0|nol|zero|tanpa|tidak\s+ada)\s+(error|galat|crash|bug|warning|kebocoran|downtime|duplikasi)\b|\bwcag\s*[\d.]*\s*(a|aa|aaa)\b/i;
+
+/**
+ * Strips stray CJK ideographs/kana/hangul and converts full-width East Asian punctuation
+ * leaked by Chinese-pretrained LLMs (e.g. MiniMax, Qwen, DeepSeek, Kimi) into clean Latin text.
+ */
+export function sanitizeStrayCjkText(text: string): { text: string; changed: boolean } {
+  if (!text || (!CJK_RE.test(text) && !FULLWIDTH_PUNCT_RE.test(text))) {
+    return { text, changed: false };
+  }
+  const replaced = text
+    .replace(FULLWIDTH_PUNCT_RE, (ch) => FULLWIDTH_PUNCT_MAP[ch] || " ")
+    .replace(CJK_STRIP_RE, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .trim();
+  return { text: replaced, changed: replaced !== text };
+}
+
+/**
+ * Recursively cleans stray CJK tokens from any parsed plan document or bundle.
+ */
+export function sanitizeStrayCjkDeep<T>(value: T): { value: T; cleanedCount: number } {
+  let cleanedCount = 0;
+  function walk(node: unknown): unknown {
+    if (typeof node === "string") {
+      const res = sanitizeStrayCjkText(node);
+      if (res.changed) cleanedCount++;
+      return res.text;
+    }
+    if (Array.isArray(node)) {
+      return node.map(walk);
+    }
+    if (node && typeof node === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        out[k] = walk(v);
+      }
+      return out;
+    }
+    return node;
+  }
+  return { value: walk(value) as T, cleanedCount };
+}
 
 const UNSAFE_SHELL_RULES: Array<{ pattern: RegExp; reason: string }> = [
   {
@@ -601,13 +663,14 @@ function applyRawPatches(bundle: PlanBundle, patchBundle: RepairPatchBundle): { 
 
 /**
  * Applies AI repair patches with automatic Cherry-Pick Rescue:
- * If the full batch introduces a new blocker or fails to reduce blockers, each patch is tested
- * individually so valid fixes are kept instead of rolling everything back to 0.
+ * If the full batch introduces a new blocker or fails to improve health (or eliminate a target issue),
+ * each patch is tested individually so valid fixes are kept instead of rolling everything back to 0.
  */
 export function applyRepairPatchesV2(
   bundle: PlanBundle,
   patchBundle: RepairPatchBundle,
-  starterId?: StarterBlueprintId | string
+  starterId?: StarterBlueprintId | string,
+  options?: { targetIssue?: HealthIssue | null; allowSuggestionOnly?: boolean }
 ): {
   bundle: PlanBundle;
   health: HealthReport;
@@ -619,12 +682,32 @@ export function applyRepairPatchesV2(
   const baseNormalized = normalizePlanV2(bundle).bundle;
   const before = evaluatePlanHealthV2(baseNormalized, starterId);
   const beforeCodes = new Set(before.blockers.map((b) => `${b.code}:${b.targetId || ""}`));
+  const targetKey = options?.targetIssue
+    ? `${options.targetIssue.code}:${options.targetIssue.targetId || ""}`
+    : "";
+
+  const isImproved = (cur: HealthReport, next: HealthReport): boolean => {
+    const curCodes = new Set(cur.blockers.map((b) => `${b.code}:${b.targetId || ""}`));
+    const introduced = next.blockers.filter((b) => !curCodes.has(`${b.code}:${b.targetId || ""}`));
+    if (introduced.length > 0 || next.blockers.length > cur.blockers.length) return false;
+    if (next.blockers.length < cur.blockers.length) return true;
+    if (targetKey) {
+      const allNext = [...next.blockers, ...next.suggestions].map(
+        (i) => `${i.code}:${i.targetId || ""}`
+      );
+      if (!allNext.includes(targetKey) && next.score >= cur.score) return true;
+    }
+    if (options?.allowSuggestionOnly && next.suggestions.length < cur.suggestions.length && next.score >= cur.score) {
+      return true;
+    }
+    return false;
+  };
 
   const batchResult = applyRawPatches(baseNormalized, patchBundle);
   const batchHealth = evaluatePlanHealthV2(batchResult.bundle, starterId);
   const batchNewBlockers = batchHealth.blockers.filter((b) => !beforeCodes.has(`${b.code}:${b.targetId || ""}`));
 
-  if (batchResult.applied > 0 && batchHealth.blockers.length < before.blockers.length && batchNewBlockers.length === 0) {
+  if (batchResult.applied > 0 && batchNewBlockers.length === 0 && isImproved(before, batchHealth)) {
     return {
       bundle: batchResult.bundle,
       health: batchHealth,
@@ -642,20 +725,18 @@ export function applyRepairPatchesV2(
   const skipped: string[] = [];
 
   for (const single of patchBundle.patches || []) {
-    const curCodes = new Set(currentHealth.blockers.map((b) => `${b.code}:${b.targetId || ""}`));
     const attempt = applyRawPatches(currentBundle, { patches: [single] });
     if (!attempt.applied) {
       skipped.push(...attempt.skipped);
       continue;
     }
     const nextHealth = evaluatePlanHealthV2(attempt.bundle, starterId);
-    const introduced = nextHealth.blockers.filter((b) => !curCodes.has(`${b.code}:${b.targetId || ""}`));
-    if (nextHealth.blockers.length < currentHealth.blockers.length && introduced.length === 0) {
+    if (isImproved(currentHealth, nextHealth)) {
       currentBundle = attempt.bundle;
       currentHealth = nextHealth;
       totalApplied += attempt.applied;
     } else {
-      skipped.push(`Patch ${single.document}.${single.collection}:${single.target_id || "new"} dilewati (tidak menurunkan blocker)`);
+      skipped.push(`Patch ${single.document}.${single.collection}:${single.target_id || "new"} dilewati (tidak memperbaiki masalah)`);
     }
   }
 

@@ -111,9 +111,9 @@ export function buildMasterSystemPrompt(cfg: PlanConfig): string {
     "",
     "KONTRAK OUTPUT:",
     "1. Balas HANYA satu objek JSON valid. Tanpa markdown code fence, tanpa prolog/epilog, tanpa trailing comma.",
-    "2. Tulis semua teks penjelasan untuk manusia secara murni dalam " +
+    "2. STRICT LATIN-ONLY OUTPUT: Tulis semua teks penjelasan, pertanyaan discovery, opsi jawaban, PRD, roadmap, dan task secara murni dalam " +
       language +
-      " (DILARANG keras menyelipkan aksara Asia Timur/CJK atau kata bahasa asing selain istilah teknis software). Nama kunci JSON, path file, kode, method HTTP, dan perintah shell tetap bahasa Inggris.",
+      " memakai huruf Latin/ASCII saja. DILARANG KERAS menyelipkan 1 karakter pun aksara Mandarin/Hanzi/CJK atau tanda baca full-width Asia Timur. Nama kunci JSON, path file, kode, method HTTP, dan perintah shell tetap bahasa Inggris.",
     "3. ID berurutan dan stabil: R-001 (requirement), N-001 (non-functional), F-001 (fitur), M-001 (milestone), T-001 (task). Tanpa duplikat.",
     "",
     "PRINSIP 4-KUADRAN (KETAT DI KONTRAK & BUKTI, LUWES DI CARA):",
@@ -441,16 +441,19 @@ export function buildRepairPrompt(
   const mIds = (docs.roadmap?.milestones || []).map((m) => m.id);
   const taskIds = (docs.tasks?.tasks || []).map((t) => t.id);
 
-  const affectedTaskIds = new Set(blockers.map((b) => b.targetId).filter(Boolean));
+  const affectedIds = new Set(blockers.map((b) => b.targetId).filter(Boolean));
   const focusedTasks =
-    affectedTaskIds.size > 0 && affectedTaskIds.size < (docs.tasks?.tasks.length || 0)
-      ? (docs.tasks?.tasks || []).filter((t) => affectedTaskIds.has(t.id))
+    affectedIds.size > 0 && affectedIds.size < (docs.tasks?.tasks.length || 0)
+      ? (docs.tasks?.tasks || []).filter((t) => affectedIds.has(t.id))
       : docs.tasks?.tasks || [];
+  const focusedNfr = (docs.prd?.non_functional || []).filter(
+    (nf) => affectedIds.size === 0 || affectedIds.has(nf.id)
+  );
 
   const user = [
     "=== PERBAIKAN BEDAH (SURGICAL REPAIR) ===",
-    "Perbaiki HANYA daftar BLOCKER di bawah ini dengan patch minimal yang tepat sasaran. Jangan merusak bagian yang sudah benar.",
-    "BLOCKER YANG HARUS DIPERBAIKI:\n" + JSON.stringify(blockers, null, 1),
+    "Perbaiki HANYA daftar masalah di bawah ini dengan patch minimal yang tepat sasaran. Jangan merusak bagian yang sudah benar dan DILARANG menyelipkan aksara non-Latin/CJK.",
+    "MASALAH YANG HARUS DIPERBAIKI:\n" + JSON.stringify(blockers, null, 1),
     "REFERENSI RESMI:",
     `storage_mode = ${JSON.stringify(docs.prd?.storage_mode || "database")}`,
     `features = ${JSON.stringify(featNames)}`,
@@ -458,6 +461,7 @@ export function buildRepairPrompt(
     `milestone_refs = ${JSON.stringify(mIds)}`,
     `existing_task_ids = ${JSON.stringify(taskIds)}`,
     "Task terkait:\n" + JSON.stringify(focusedTasks, null, 1),
+    "Non-Functional terkait:\n" + JSON.stringify(focusedNfr, null, 1),
     "Data Schema & API Contracts saat ini:\n" +
       JSON.stringify(
         {

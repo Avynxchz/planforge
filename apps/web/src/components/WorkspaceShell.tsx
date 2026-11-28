@@ -128,6 +128,7 @@ export function WorkspaceShell() {
 
   // Generation state
   const [runningStage, setRunningStage] = useState<StageKey | null>(null);
+  const [fixingIssueId, setFixingIssueId] = useState<string | null>(null);
   const [runProgressMsg, setRunProgressMsg] = useState("");
   const [runElapsedSec, setRunElapsedSec] = useState(0);
   const [runError, setRunError] = useState<{ stage: StageKey; message: string } | null>(null);
@@ -637,7 +638,13 @@ export function WorkspaceShell() {
             });
             setStudioTab("tasks");
           }
-          setStudioTab(current.health && !current.health.ready ? "health" : "tasks");
+          setStudioTab(
+            current.health && !current.health.ready
+              ? "health"
+              : current.brief
+                ? "brief"
+                : "tasks"
+          );
           continue;
         }
 
@@ -660,7 +667,13 @@ export function WorkspaceShell() {
         } else if (st === "roadmap") {
           setStudioTab("roadmap");
         } else if (st === "tasks") {
-          setStudioTab(current.health && !current.health.ready ? "health" : "tasks");
+          setStudioTab(
+            current.health && !current.health.ready
+              ? "health"
+              : current.brief
+                ? "brief"
+                : "tasks"
+          );
         }
       }
       showToast("Rencana proyek berhasil dibangun & tersimpan di database!");
@@ -744,7 +757,7 @@ export function WorkspaceShell() {
     await runPipelineFrom("clarify", fresh, demoByok, true);
   }
 
-  async function handleAutoRepair() {
+  async function handleAutoRepair(targetIssue?: HealthIssue) {
     if (!plan.prd || !plan.health) return;
     if (abortRef.current || runningStage) {
       showToast("Pipeline masih berjalan. Klik Stop terlebih dahulu.");
@@ -754,7 +767,12 @@ export function WorkspaceShell() {
     abortRef.current = ctrl;
     const targetPlanId = plan.id;
     setRunningStage("audit");
-    setRunProgressMsg("Menjalankan Auto-Repair konvergen (Cherry-Pick)...");
+    setFixingIssueId(targetIssue?.id || null);
+    setRunProgressMsg(
+      targetIssue
+        ? `Memperbaiki ${targetIssue.code}${targetIssue.targetId ? ` (${targetIssue.targetId})` : ""}...`
+        : "Menjalankan 1-Klik Auto-Repair (anti-CJK + Cherry-Pick)..."
+    );
     setRunError(null);
     try {
       const res = await fetch("/api/plan/repair", {
@@ -767,6 +785,7 @@ export function WorkspaceShell() {
           apiKey: byok.apiKey,
           model: byok.stageModels.audit || byok.stageModels.prd,
           reasoningEffort: byok.reasoningEffort,
+          targetIssue: targetIssue || undefined,
           config: {
             idea: plan.idea,
             projectName: plan.title,
@@ -797,8 +816,20 @@ export function WorkspaceShell() {
       };
       setPlan(next);
       await savePlanToDb(next);
+      const summary = data.summary || {};
+      const beforeSc =
+        typeof summary.beforeScore === "number"
+          ? summary.beforeScore
+          : planRef.current.health?.score ?? 0;
+      const afterSc =
+        typeof summary.afterScore === "number"
+          ? summary.afterScore
+          : data.health?.score ?? beforeSc;
+      const afterBlk = summary.afterBlockers ?? data.health?.blockers?.length ?? 0;
       showToast(
-        `Auto-Repair selesai: ${data.summary?.beforeBlockers || 0} -> ${data.summary?.afterBlockers || 0} blocker.`
+        targetIssue
+          ? `Perbaikan ${targetIssue.code} selesai: Skor ${beforeSc} -> ${afterSc} (${afterBlk} blocker).`
+          : `Auto-Repair selesai: Skor ${beforeSc} -> ${afterSc} · ${summary.beforeBlockers ?? 0} -> ${afterBlk} blocker.`
       );
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
@@ -808,6 +839,7 @@ export function WorkspaceShell() {
       }
     } finally {
       setRunningStage(null);
+      setFixingIssueId(null);
       setRunProgressMsg("");
       if (abortRef.current === ctrl) abortRef.current = null;
     }
@@ -1714,8 +1746,10 @@ export function WorkspaceShell() {
                           <HealthStudioView
                             health={plan.health}
                             running={Boolean(runningStage)}
+                            fixingIssueId={fixingIssueId}
                             surfaceTone={surfaceTone}
                             onAutoRepair={() => void handleAutoRepair()}
+                            onFixIssue={(issue) => void handleAutoRepair(issue)}
                             onReevaluate={() => void handleReevaluateHealth()}
                             onPickAuditModel={() => {
                               setByokStage("audit");
