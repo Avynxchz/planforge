@@ -1394,7 +1394,7 @@ export function WorkspaceShell() {
             />
           ) : (
             <div className="mx-auto w-full max-w-[1380px] px-3.5 pb-16 pt-14 sm:px-5">
-              {(nav !== "gates" || Boolean(runningStage)) && (
+              {((nav !== "gates" && nav !== "templates") || Boolean(runningStage)) && (
                 <WorkspaceHeader
                   nav={nav}
                   plan={plan}
@@ -1827,6 +1827,7 @@ export function WorkspaceShell() {
               {nav === "templates" && (
                 <TemplatesHubView
                   activeStarterId={plan.starterId}
+                  hideHeader={Boolean(runningStage)}
                   surfaceTone={surfaceTone}
                   onUseStarter={handleUseStarterTemplate}
                   onToast={showToast}

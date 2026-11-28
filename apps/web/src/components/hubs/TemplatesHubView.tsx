@@ -4,14 +4,13 @@ import { memo, useState } from "react";
 import { useTransientValue } from "@/lib/use-transient-flag";
 import {
   ArrowRight,
-  Blocks,
   Check,
+  ChevronDown,
   Copy,
   Database,
-  FileCode2,
+  FolderClosed,
   HardDrive,
-  Layers,
-  Sparkles
+  Layers
 } from "lucide-react";
 import {
   listStarterBlueprints,
@@ -20,13 +19,22 @@ import {
 import { resolveStackLogo } from "../studio/prd/prd-helpers";
 import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
 
+const STORAGE_LABELS: Record<StarterBlueprint["storageMode"], string> = {
+  database: "Database",
+  hybrid: "Hybrid",
+  local_storage: "Zero-Backend",
+  stateless: "Stateless"
+};
+
 export const TemplatesHubView = memo(function TemplatesHubView({
   activeStarterId,
+  hideHeader = false,
   surfaceTone = "night",
   onUseStarter,
   onToast
 }: {
   activeStarterId?: string;
+  hideHeader?: boolean;
   surfaceTone?: StudioSurfaceTone;
   onUseStarter?: (starter: StarterBlueprint) => void;
   onToast?: (msg: string) => void;
@@ -36,10 +44,11 @@ export const TemplatesHubView = memo(function TemplatesHubView({
 
   const [filter, setFilter] = useState<"all" | "database" | "hybrid" | "local_storage">("all");
   const [copiedId, triggerCopiedId] = useTransientValue<string>(1800);
+  const [openFiles, setOpenFiles] = useState<Record<string, boolean>>({});
+  const [openPrompts, setOpenPrompts] = useState<Record<string, boolean>>({});
 
-  const starters = listStarterBlueprints().filter(
-    (s) => filter === "all" || s.storageMode === filter
-  );
+  const allStarters = listStarterBlueprints();
+  const starters = allStarters.filter((s) => filter === "all" || s.storageMode === filter);
 
   async function copyInstallPrompt(starter: StarterBlueprint) {
     try {
@@ -52,72 +61,65 @@ export const TemplatesHubView = memo(function TemplatesHubView({
   }
 
   return (
-    <div className="space-y-4">
-      {/* Intro & Filter Bar */}
-      <div
-        className={`${cardCls} flex flex-wrap items-center justify-between gap-3 rounded-[22px] p-4 sm:px-5`}
-      >
-        <div className="flex items-center gap-3">
-          <div
-            className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border ${
-              isDay
-                ? "border-blue-200 bg-blue-50 text-[#2563eb]"
-                : "border-white/12 bg-white/[0.05] text-emerald-300"
-            }`}
-          >
-            <Blocks className="h-4 w-4" />
-          </div>
+    <div className="space-y-5">
+      {/* Clean Minimal Header + Inline Segmented Filter (Image 3 layout) */}
+      <div className="space-y-3.5">
+        {!hideHeader && (
           <div>
-            <h2 className={`text-sm font-semibold ${isDay ? "text-[#0f172a]" : "text-white"}`}>
-              Katalog Starter Blueprint Terkunci
-            </h2>
-            <p className={`text-xs ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
-              Pilih starter agar seluruh PRD, folder tree, dan task otomatis selaras dengan fondasi
-              kode yang solid.
+            <h1
+              className={`font-display text-[26px] font-bold leading-tight tracking-[-0.025em] ${
+                isDay ? "text-[#0f172a]" : "text-white"
+              }`}
+            >
+              Starter Templates
+            </h1>
+            <p className={`mt-1 text-[13px] ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
+              Pilih fondasi proyek yang siap pakai
             </p>
           </div>
-        </div>
+        )}
 
-        <div
-          className={`inline-flex rounded-full border p-0.5 text-xs ${
-            isDay
-              ? "border-[#0f172a]/[0.09] bg-[#f1f5f9]"
-              : "border-white/10 bg-white/[0.03]"
-          }`}
-        >
+        <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              { id: "all", label: "Semua (5)" },
+              { id: "all", label: `Semua (${allStarters.length})` },
               { id: "database", label: "Database" },
               { id: "hybrid", label: "Hybrid" },
               { id: "local_storage", label: "Zero-Backend" }
             ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setFilter(tab.id)}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                filter === tab.id
-                  ? isDay
-                    ? "bg-[#0f172a] text-white"
-                    : "bg-white text-[#090b10]"
-                  : isDay
-                    ? "text-[#475569] hover:text-[#0f172a]"
-                    : "text-slate-400 hover:text-white"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+          ).map((tab) => {
+            const active = filter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilter(tab.id)}
+                className={`h-8 rounded-full border px-3.5 text-xs font-medium transition ${
+                  active
+                    ? isDay
+                      ? "border-[#0f172a] bg-[#0f172a] font-semibold text-white shadow-sm"
+                      : "border-white bg-white font-semibold text-[#090b10]"
+                    : isDay
+                      ? "border-[#0f172a]/[0.09] bg-white text-[#475569] hover:border-[#0f172a]/20 hover:text-[#0f172a]"
+                      : "border-white/10 bg-white/[0.04] text-slate-300 hover:border-white/22 hover:text-white"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Starter Cards Grid */}
+      {/* Clean Minimal 2-Column Starter Grid */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {starters.map((s) => {
           const isSelected = activeStarterId === s.id;
           const primaryLogo = resolveStackLogo(s.stackTags.join(" "), s.name, isDay);
+          const filesExpanded = Boolean(openFiles[s.id]);
+          const promptExpanded = Boolean(openPrompts[s.id]);
+          const rightBadge = s.id === "nextjs-fullstack" ? "Gratis" : STORAGE_LABELS[s.storageMode];
+
           return (
             <article
               key={s.id}
@@ -130,69 +132,67 @@ export const TemplatesHubView = memo(function TemplatesHubView({
               }`}
             >
               <div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Header: Official Logo + Title + Single Clean Badge */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {primaryLogo && (
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border p-1.5 ${
+                          isDay
+                            ? "border-[#0f172a]/[0.09] bg-[#f8fafc]"
+                            : "border-white/12 bg-white/[0.06]"
+                        }`}
+                      >
+                        <img
+                          src={primaryLogo.src}
+                          alt={primaryLogo.brand}
+                          width={20}
+                          height={20}
+                          decoding="async"
+                          className="h-full w-full object-contain"
+                        />
+                      </span>
+                    )}
+                    <h2
+                      className={`font-display truncate text-[15.5px] font-bold tracking-[-0.015em] ${
+                        isDay ? "text-[#0f172a]" : "text-white"
+                      }`}
+                    >
+                      {s.name}
+                    </h2>
+                  </div>
+
                   <span
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
-                      isDay
-                        ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
-                        : "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
-                    }`}
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    <span>{s.badge}</span>
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] ${
-                      isDay
-                        ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#475569]"
-                        : "border-white/10 bg-white/[0.04] text-slate-300"
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                      s.id === "nextjs-fullstack"
+                        ? isDay
+                          ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
+                          : "border-emerald-400/30 bg-emerald-500/12 text-emerald-300"
+                        : isDay
+                          ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#475569]"
+                          : "border-white/10 bg-white/[0.04] text-slate-300"
                     }`}
                   >
                     {s.storageMode === "local_storage" ? (
-                      <HardDrive className={`h-3 w-3 ${isDay ? "text-emerald-600" : "text-emerald-400"}`} />
-                    ) : (
-                      <Database className={`h-3 w-3 ${isDay ? "text-[#2563eb]" : "text-sky-300"}`} />
-                    )}
-                    <span>{s.storageMode}</span>
+                      <HardDrive className="h-3 w-3 opacity-80" />
+                    ) : s.id !== "nextjs-fullstack" ? (
+                      <Database className="h-3 w-3 opacity-80" />
+                    ) : null}
+                    <span>{rightBadge}</span>
                   </span>
                 </div>
 
-                <div className="mt-3.5 flex items-center gap-3">
-                  {primaryLogo && (
-                    <span
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border p-1.5 ${
-                        isDay
-                          ? "border-[#0f172a]/[0.09] bg-[#f8fafc]"
-                          : "border-white/12 bg-white/[0.06]"
-                      }`}
-                    >
-                      <img
-                        src={primaryLogo.src}
-                        alt={primaryLogo.brand}
-                        width={22}
-                        height={22}
-                        decoding="async"
-                        className="h-full w-full object-contain"
-                      />
-                    </span>
-                  )}
-                  <h3
-                    className={`font-display text-base font-bold tracking-[-0.015em] ${
-                      isDay ? "text-[#0f172a]" : "text-white"
-                    }`}
-                  >
-                    {s.name}
-                  </h3>
-                </div>
+                {/* Concise 1-line summary */}
                 <p
-                  className={`mt-2 text-xs leading-relaxed ${
-                    isDay ? "text-[#475569]" : "text-slate-400"
+                  title={s.summary}
+                  className={`mt-2 line-clamp-1 text-xs ${
+                    isDay ? "text-[#64748b]" : "text-slate-400"
                   }`}
                 >
                   {s.summary}
                 </p>
 
-                {/* Stack Tags with Inline Official WebP Micro-Logos */}
+                {/* Stack Tags with Micro-Logos */}
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {s.stackTags.map((tag) => {
                     const tagLogo = resolveStackLogo(tag, "", isDay);
@@ -201,7 +201,7 @@ export const TemplatesHubView = memo(function TemplatesHubView({
                         key={tag}
                         className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 font-mono text-[10.5px] ${
                           isDay
-                            ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#334155]"
+                            ? "border-[#0f172a]/[0.08] bg-[#f8fafc] text-[#334155]"
                             : "border-white/10 bg-white/[0.04] text-slate-300"
                         }`}
                       >
@@ -221,106 +221,142 @@ export const TemplatesHubView = memo(function TemplatesHubView({
                   })}
                 </div>
 
-                {/* Existing Files Preview */}
+                {/* Compact Unified 2-Row Collapsible Box (Image 3 signature minimalism) */}
                 <div
-                  className={`mt-4 rounded-xl border p-3 ${
+                  className={`mt-3.5 divide-y overflow-hidden rounded-xl border ${
                     isDay
-                      ? "border-[#0f172a]/[0.08] bg-[#f8fafc]"
-                      : "border-white/[0.08] bg-[#080a0f]"
+                      ? "divide-[#0f172a]/[0.07] border-[#0f172a]/[0.08] bg-[#f8fafc]"
+                      : "divide-white/[0.07] border-white/[0.08] bg-[#080a0f]"
                   }`}
                 >
-                  <div
-                    className={`mb-1.5 flex items-center gap-1.5 font-mono text-[10px] uppercase ${
-                      isDay ? "text-[#64748b]" : "text-slate-400"
-                    }`}
-                  >
-                    <FileCode2
-                      className={`h-3 w-3 ${isDay ? "text-emerald-600" : "text-emerald-400"}`}
-                    />
-                    <span>Fondasi File Bawaan</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 font-mono text-[10.5px]">
-                    {s.existingFiles.map((f) => (
-                      <code
-                        key={f}
-                        className={`rounded px-1.5 py-0.5 ${
-                          isDay
-                            ? "bg-white text-[#0f172a] ring-1 ring-[#0f172a]/[0.08]"
-                            : "bg-white/[0.05] text-slate-300"
-                        }`}
-                      >
-                        {f}
-                      </code>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 1-Prompt Install Box */}
-                <div
-                  className={`mt-3 rounded-xl border p-3 ${
-                    isDay
-                      ? "border-[#0f172a]/[0.08] bg-[#f8fafc]"
-                      : "border-white/[0.08] bg-white/[0.025]"
-                  }`}
-                >
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1 font-mono text-[10px] uppercase ${
-                        isDay ? "text-[#64748b]" : "text-slate-400"
-                      }`}
-                    >
-                      <Layers className="h-3 w-3" />
-                      <span>1-Prompt Install untuk Agen</span>
-                    </span>
+                  {/* Row A: Fondasi File Bawaan */}
+                  <div>
                     <button
                       type="button"
-                      onClick={() => void copyInstallPrompt(s)}
-                      className={`inline-flex items-center gap-1 text-[11px] font-medium ${
-                        isDay ? "text-[#334155] hover:text-[#0f172a]" : "text-slate-300 hover:text-white"
+                      onClick={() =>
+                        setOpenFiles((prev) => ({ ...prev, [s.id]: !prev[s.id] }))
+                      }
+                      className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-medium transition ${
+                        isDay
+                          ? "text-[#334155] hover:bg-white/70 hover:text-[#0f172a]"
+                          : "text-slate-300 hover:bg-white/[0.03] hover:text-white"
                       }`}
                     >
-                      {copiedId === s.id ? (
-                        <Check className="h-3 w-3 text-emerald-500" />
-                      ) : (
-                        <Copy className="h-3 w-3" />
-                      )}
-                      <span>{copiedId === s.id ? "Tersalin" : "Salin"}</span>
+                      <span className="inline-flex items-center gap-2">
+                        <FolderClosed
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            isDay ? "text-emerald-600" : "text-emerald-400"
+                          }`}
+                        />
+                        <span>Fondasi File Bawaan</span>
+                        <span
+                          className={`font-mono text-[10px] ${
+                            isDay ? "text-[#94a3b8]" : "text-slate-500"
+                          }`}
+                        >
+                          ({s.existingFiles.length})
+                        </span>
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 opacity-60 transition-transform ${
+                          filesExpanded ? "rotate-180" : ""
+                        }`}
+                      />
                     </button>
+                    {filesExpanded && (
+                      <div className="flex flex-wrap gap-1.5 px-3 pb-2.5 font-mono text-[10.5px]">
+                        {s.existingFiles.map((f) => (
+                          <code
+                            key={f}
+                            className={`rounded px-1.5 py-0.5 ${
+                              isDay
+                                ? "bg-white text-[#0f172a] ring-1 ring-[#0f172a]/[0.08]"
+                                : "bg-white/[0.05] text-slate-300"
+                            }`}
+                          >
+                            {f}
+                          </code>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <p
-                    className={`line-clamp-2 font-mono text-[10.5px] leading-relaxed ${
-                      isDay ? "text-[#475569]" : "text-slate-400"
-                    }`}
-                  >
-                    {s.installPrompt}
-                  </p>
+
+                  {/* Row B: 1-Prompt Install + Instant Copy */}
+                  <div>
+                    <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenPrompts((prev) => ({ ...prev, [s.id]: !prev[s.id] }))
+                        }
+                        className={`inline-flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-medium transition ${
+                          isDay
+                            ? "text-[#334155] hover:text-[#0f172a]"
+                            : "text-slate-300 hover:text-white"
+                        }`}
+                      >
+                        <Layers className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        <span className="truncate">1-Prompt Install untuk Agen</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void copyInstallPrompt(s)}
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                          isDay
+                            ? "text-[#475569] hover:bg-white hover:text-[#0f172a]"
+                            : "text-slate-300 hover:bg-white/[0.08] hover:text-white"
+                        }`}
+                      >
+                        {copiedId === s.id ? (
+                          <Check className="h-3 w-3 text-emerald-500" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span>{copiedId === s.id ? "Tersalin" : "Salin"}</span>
+                      </button>
+                    </div>
+                    {promptExpanded && (
+                      <p
+                        className={`px-3 pb-2.5 font-mono text-[10.5px] leading-relaxed ${
+                          isDay ? "text-[#475569]" : "text-slate-400"
+                        }`}
+                      >
+                        {s.installPrompt}
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
 
+              {/* Footer */}
               {onUseStarter && (
-                <div
-                  className={`mt-4 flex items-center justify-between gap-2 border-t pt-3.5 ${
-                    isDay ? "border-[#0f172a]/[0.07]" : "border-white/[0.08]"
-                  }`}
-                >
+                <div className="mt-4 flex items-center justify-between gap-2">
                   <span
-                    className={`font-mono text-[10.5px] ${
-                      isDay ? "text-[#64748b]" : "text-slate-400"
+                    className={`truncate font-mono text-[10.5px] ${
+                      isDay ? "text-[#64748b]" : "text-slate-500"
                     }`}
                   >
-                    Domain: {s.recommendedDomains.join(", ")}
+                    {s.recommendedDomains.join(" · ")}
                   </span>
                   <button
                     type="button"
                     onClick={() => onUseStarter(s)}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
-                      isDay
-                        ? "bg-[#0f172a] text-white hover:bg-[#1e293b]"
-                        : "bg-white text-[#090b10] hover:bg-slate-100"
+                    className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
+                      isSelected
+                        ? isDay
+                          ? "bg-[#2563eb] text-white"
+                          : "bg-emerald-500 text-[#052e16]"
+                        : isDay
+                          ? "bg-[#0f172a] text-white hover:bg-[#1e293b]"
+                          : "bg-white text-[#090b10] hover:bg-slate-100"
                     }`}
                   >
-                    <span>{isSelected ? "Sedang Dipilih" : "Pakai Starter Ini"}</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
+                    <span>{isSelected ? "Dipilih" : "Pakai Starter Ini"}</span>
+                    {isSelected ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    )}
                   </button>
                 </div>
               )}

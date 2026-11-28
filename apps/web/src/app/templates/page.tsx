@@ -44,7 +44,7 @@ export default function TemplatesCatalogPage() {
           </Link>
         </div>
 
-        <TemplatesHubView surfaceTone={isDay ? "day" : "night"} />
+        <TemplatesHubView hideHeader surfaceTone={isDay ? "day" : "night"} />
       </main>
     </div>
   );
