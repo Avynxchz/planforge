@@ -2,21 +2,22 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  CheckCircle2,
+  Check,
+  ChevronRight,
+  Cpu,
   Eye,
   EyeOff,
+  Link2,
   Loader2,
   Lock,
-  Radar,
-  ScanSearch,
-  Search,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
-  Square,
   X,
   XCircle,
   Zap
 } from "lucide-react";
+import { resolveProviderLogo } from "@/lib/ai/brand-logos";
 import {
   chunkArray,
   selectAllChatModels,
@@ -33,6 +34,7 @@ import {
   type ProviderId
 } from "@/lib/ai/providers";
 import type { PlanForgeTheme } from "@/lib/theme-context";
+import { ByokModelCatalog, type ProbeEntry } from "./byok/ByokModelCatalog";
 import type { AuthUser, ByokConfig, ReasoningEffort, StageKey } from "./types";
 
 interface ByokModalProps {
@@ -46,18 +48,23 @@ interface ByokModalProps {
   onToast: (msg: string) => void;
 }
 
-interface ProbeEntry {
-  state: "pending" | "ok" | "err";
-  latencyMs?: number;
-  reason?: string;
-}
+const STAGES: Array<{ key: StageKey; num: number; label: string }> = [
+  { key: "clarify", num: 1, label: "Clarify" },
+  { key: "prd", num: 2, label: "PRD" },
+  { key: "roadmap", num: 3, label: "Roadmap" },
+  { key: "tasks", num: 4, label: "Tasks" },
+  { key: "audit", num: 5, label: "Repair" }
+];
 
-const STAGES: Array<{ key: StageKey; label: string }> = [
-  { key: "clarify", label: "Clarify" },
-  { key: "prd", label: "PRD" },
-  { key: "roadmap", label: "Roadmap" },
-  { key: "tasks", label: "Tasks" },
-  { key: "audit", label: "Repair" }
+const QUICK_PROVIDERS: Array<{ id: ProviderId; shortLabel: string }> = [
+  { id: "openrouter", shortLabel: "OpenRouter" },
+  { id: "openai", shortLabel: "OpenAI" },
+  { id: "anthropic", shortLabel: "Anthropic" },
+  { id: "gemini", shortLabel: "Gemini" },
+  { id: "groq", shortLabel: "Groq" },
+  { id: "deepseek", shortLabel: "DeepSeek" },
+  { id: "ollama", shortLabel: "Ollama" },
+  { id: "demo", shortLabel: "Demo" }
 ];
 
 function supportsExtendedReasoning(modelId: string): boolean {
@@ -80,7 +87,7 @@ export function ByokModal({
   const [activeStage, setActiveStage] = useState<StageKey>(initialStage);
   const [showKey, setShowKey] = useState(false);
 
-  // Local input drafts so typing NEVER triggers full WorkspaceShell re-renders on every keystroke!
+  // Local input drafts so typing never triggers full WorkspaceShell re-renders per keystroke
   const [keyDraft, setKeyDraft] = useState(config.apiKey);
   const [baseUrlDraft, setBaseUrlDraft] = useState(config.baseUrl);
   const [catalog, setCatalog] = useState<ModelCatalogItem[]>(CURATED_MODELS[config.provider] || []);
@@ -98,7 +105,7 @@ export function ByokModal({
   const [testText, setTestText] = useState("Belum dites");
   const [savingVault, setSavingVault] = useState(false);
 
-  // Batched live scanner state (throttled updates for silky 60 FPS UI)
+  // Batched live scanner state (throttled updates for smooth 60 FPS UI)
   const [probes, setProbes] = useState<Record<string, ProbeEntry>>({});
   const [scanning, setScanning] = useState(false);
   const [scanModeLabel, setScanModeLabel] = useState("Scan Prioritas");
@@ -112,7 +119,6 @@ export function ByokModal({
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const configRef = useRef(config);
   configRef.current = config;
-
   const keyDraftRef = useRef(keyDraft);
   keyDraftRef.current = keyDraft;
   const baseUrlDraftRef = useRef(baseUrlDraft);
@@ -147,6 +153,22 @@ export function ByokModal({
   }, [open, initialStage, config.provider]);
 
   useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onChangeRef.current({
+          ...configRef.current,
+          apiKey: keyDraftRef.current,
+          baseUrl: baseUrlDraftRef.current
+        });
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  useEffect(() => {
     return () => {
       probeAbortRef.current?.abort();
       if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
@@ -154,7 +176,6 @@ export function ByokModal({
     };
   }, []);
 
-  // Reset pagination when filters change
   useEffect(() => {
     setVisibleLimit(50);
   }, [search, freeOnly, statusFilter, config.provider]);
@@ -246,12 +267,18 @@ export function ByokModal({
   if (!open) return null;
 
   const profile = PROVIDERS[config.provider];
+  const activeProviderLogo = resolveProviderLogo(config.provider, isDay);
   const savedHint = config.savedKeyHints[config.provider] || "";
   const detectedKeyProvider = detectProviderFromKey(keyDraft);
   const hasProviderMismatch =
     Boolean(detectedKeyProvider) &&
     detectedKeyProvider !== config.provider &&
     config.provider !== "custom";
+
+  function closeAndCommit() {
+    onChange({ ...configRef.current, apiKey: keyDraft, baseUrl: baseUrlDraft });
+    onClose();
+  }
 
   function stopScan() {
     probeAbortRef.current?.abort();
@@ -459,7 +486,6 @@ export function ByokModal({
         }
 
         flushProbesNow();
-        // Gentle 250ms breather between batches so provider doesn't burst-429 during Scan Semua
         if (bIdx < batches.length - 1 && !ctrl.signal.aborted && !fatalMsg) {
           await new Promise((r) => setTimeout(r, 250));
         }
@@ -545,7 +571,7 @@ export function ByokModal({
       setStatusFilter("all");
       setModelState("ok");
       setModelStatus(
-        `${list.length} model ditemukan (${data.source === "live" ? "live API" : "kurasi"}) — memindai 16 model unggulan...`
+        `Katalog ${profile.label.split(" ")[0]} termuat · ${list.length} model (${data.source === "live" ? "live API" : "kurasi"})`
       );
 
       let nextStageModels = configRef.current.stageModels;
@@ -628,7 +654,7 @@ export function ByokModal({
         return;
       }
       setTestState("ok");
-      setTestText(`Aktif · ${formatModelName(targetModel)} (${data.latencyMs} ms)`);
+      setTestText(`OK · ${data.latencyMs} ms · ${formatModelName(targetModel)}`);
       setProbes((prev) => ({
         ...prev,
         [targetModel]: { state: "ok", latencyMs: data.latencyMs }
@@ -712,7 +738,7 @@ export function ByokModal({
       assignedModels: Object.values(config.stageModels)
     });
     if (!allTargets.length) {
-      onToast("Katalog masih kosong — klik Hubungkan & Scan Model terlebih dahulu.");
+      onToast("Katalog masih kosong — klik Hubungkan & Scan terlebih dahulu.");
       return;
     }
     void runMultiBatchProbe(
@@ -725,8 +751,8 @@ export function ByokModal({
     scanProgress.total > 0 ? Math.round((scanProgress.done / scanProgress.total) * 100) : 0;
 
   const inputCls = isDay
-    ? "rounded-xl border border-[#0f172a]/[0.11] bg-white text-[#0f172a] placeholder-[#94a3b8] outline-none focus:border-[#2563eb] disabled:opacity-50"
-    : "rounded-xl border border-white/12 bg-[#080a0f] text-white placeholder-slate-500 outline-none focus:border-white/30 disabled:opacity-50";
+    ? "rounded-xl border border-[#0f172a]/[0.11] bg-white text-[#0f172a] placeholder-[#94a3b8] outline-none focus:border-[#2563eb] disabled:opacity-55"
+    : "rounded-xl border border-white/12 bg-[#080a0f] text-white placeholder-slate-500 outline-none focus:border-white/30 disabled:opacity-55";
   const primaryBtnCls = isDay
     ? "bg-[#0f172a] text-white hover:bg-[#1e293b]"
     : "bg-white text-[#090b10] hover:bg-slate-100";
@@ -736,19 +762,16 @@ export function ByokModal({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${
+      className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 ${
         isDay ? "bg-[#0f172a]/35" : "bg-black/75"
       }`}
-      onClick={() => {
-        onChange({ ...configRef.current, apiKey: keyDraft, baseUrl: baseUrlDraft });
-        onClose();
-      }}
+      onClick={closeAndCommit}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="BYOK dan Model Studio"
-        className={`flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-[24px] border shadow-2xl ${
+        className={`flex max-h-[92vh] w-full max-w-[940px] flex-col overflow-hidden rounded-[24px] border shadow-2xl ${
           isDay
             ? "border-[#0f172a]/[0.10] bg-white"
             : "border-white/12 bg-[#0c0e14]"
@@ -756,46 +779,65 @@ export function ByokModal({
         style={{ contain: "layout style" }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
+        {/* Header (Image 1: Emblem + Title + Emerald Badge + Subtitle + Close) */}
         <div
-          className={`flex items-start justify-between gap-3 border-b px-6 py-4 ${
+          className={`flex items-center justify-between gap-3 border-b px-6 py-4 ${
             isDay ? "border-[#0f172a]/[0.08]" : "border-white/[0.08]"
           }`}
         >
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2
-                className={`font-display text-base font-bold tracking-[-0.015em] ${
-                  isDay ? "text-[#0f172a]" : "text-white"
-                }`}
+          <div className="flex min-w-0 items-center gap-3.5">
+            <span
+              className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${
+                isDay
+                  ? "bg-[#0f172a] text-white shadow-sm"
+                  : "bg-white text-[#090b10]"
+              }`}
+            >
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
               >
-                BYOK &amp; Model Studio
-              </h2>
-              <span
-                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
-                  isDay
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                    : "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
-                }`}
-              >
-                <ShieldCheck className="h-3 w-3" />
-                <span>Anti-CORS Proxy + Radar Scanner</span>
-              </span>
+                <path d="M4 5.5h9.5v5.5H4z" />
+                <path d="M13.5 11H20v7.5H4V11" />
+                <circle cx="17.5" cy="7" r="2.1" fill="currentColor" stroke="none" />
+              </svg>
+            </span>
+
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2
+                  className={`font-display text-[17px] font-bold tracking-[-0.02em] ${
+                    isDay ? "text-[#0f172a]" : "text-white"
+                  }`}
+                >
+                  BYOK &amp; Model Studio
+                </h2>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    isDay
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+                  }`}
+                >
+                  <ShieldCheck className="h-3 w-3" />
+                  <span>Anti-CORS Proxy + Radar Scanner</span>
+                </span>
+              </div>
+              <p className={`mt-0.5 truncate text-xs ${isDay ? "text-[#64748b]" : "text-slate-400"}`}>
+                Gunakan API key milikmu untuk mengakses model dari berbagai provider atau pilih mode Demo Offline.
+              </p>
             </div>
-            <p className={`mt-0.5 text-xs ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
-              Scan cepat 16 model unggulan atau klik{" "}
-              <strong className={isDay ? "text-[#0f172a]" : "text-white"}>Scan Semua</strong> untuk
-              memindai seluruh katalog chat secara bertahap.
-            </p>
           </div>
+
           <button
             type="button"
-            onClick={() => {
-              onChange({ ...configRef.current, apiKey: keyDraft, baseUrl: baseUrlDraft });
-              onClose();
-            }}
+            onClick={closeAndCommit}
             aria-label="Tutup BYOK Studio"
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition ${
+            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${
               isDay
                 ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#64748b] hover:text-[#0f172a]"
                 : "border-white/10 bg-white/[0.04] text-slate-400 hover:text-white"
@@ -805,165 +847,240 @@ export function ByokModal({
           </button>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
-          {/* Provider & Key Panel */}
-          <section
-            className={`rounded-2xl border p-4 ${
-              isDay
-                ? "border-[#0f172a]/[0.08] bg-[#f8fafc]"
-                : "border-white/10 bg-white/[0.025]"
-            }`}
-          >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="block">
-                <span
-                  className={`mb-1 block font-mono text-[10px] uppercase tracking-[0.08em] ${
-                    isDay ? "text-[#475569]" : "text-slate-400"
-                  }`}
-                >
-                  Provider AI
-                </span>
-                <select
-                  value={config.provider}
-                  onChange={(e) => updateProvider(e.target.value as ProviderId)}
-                  className={`w-full px-3 py-2 text-sm ${inputCls}`}
-                >
-                  {Object.values(PROVIDERS).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="block">
-                <span
-                  className={`mb-1 block font-mono text-[10px] uppercase tracking-[0.08em] ${
-                    isDay ? "text-[#475569]" : "text-slate-400"
-                  }`}
-                >
-                  Base URL
-                </span>
-                <input
-                  type="text"
-                  value={baseUrlDraft}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setBaseUrlDraft(val);
-                    syncDraftToParent(keyDraft, val, false);
-                  }}
-                  disabled={config.provider === "demo"}
-                  className={`w-full px-3 py-2 font-mono text-xs ${inputCls}`}
-                />
-              </label>
-            </div>
-
-            <div className="mt-3">
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <span
-                  className={`font-mono text-[10px] uppercase tracking-[0.08em] ${
-                    isDay ? "text-[#475569]" : "text-slate-400"
-                  }`}
-                >
-                  API Key
-                </span>
-                {savedHint && (
+        {/* Scrollable Body */}
+        <div className="flex-1 space-y-3 overflow-y-auto px-6 py-3.5">
+          {/* Top 2-Column Provider & Connection Zone (Image 1) */}
+          <section className="space-y-3">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)]">
+              {/* Left: Provider Dropdown with Brand Logo + Quick-Switch Logo Pills */}
+              <div className="space-y-2.5">
+                <label className="block">
                   <span
-                    className={`font-mono text-[11px] ${
-                      isDay ? "text-emerald-700" : "text-emerald-300"
+                    className={`mb-1.5 block font-mono text-[10px] font-semibold uppercase tracking-[0.1em] ${
+                      isDay ? "text-[#64748b]" : "text-slate-400"
                     }`}
                   >
-                    Tersimpan di Vault: {savedHint}
+                    Provider AI
                   </span>
-                )}
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center">
+                      {activeProviderLogo ? (
+                        <img
+                          src={activeProviderLogo.src}
+                          alt={activeProviderLogo.brand}
+                          width={18}
+                          height={18}
+                          decoding="async"
+                          className="h-[18px] w-[18px] object-contain"
+                        />
+                      ) : config.provider === "demo" ? (
+                        <Sparkles className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-emerald-400"}`} />
+                      ) : (
+                        <Cpu className={`h-4 w-4 ${isDay ? "text-[#64748b]" : "text-slate-400"}`} />
+                      )}
+                    </span>
+                    <select
+                      value={config.provider}
+                      onChange={(e) => updateProvider(e.target.value as ProviderId)}
+                      className={`h-10 w-full pl-10 pr-3 text-sm font-medium ${inputCls}`}
+                    >
+                      {Object.values(PROVIDERS).map((p) => (
+                        <option
+                          key={p.id}
+                          value={p.id}
+                          className={isDay ? "bg-white text-[#0f172a]" : "bg-[#0c0e14] text-white"}
+                        >
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </label>
+
+                {/* Quick-Switch Official Brand Pills */}
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_PROVIDERS.map((qp) => {
+                    const active = config.provider === qp.id;
+                    const logo = resolveProviderLogo(qp.id, isDay);
+                    return (
+                      <button
+                        key={qp.id}
+                        type="button"
+                        onClick={() => updateProvider(qp.id)}
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors duration-100 ${
+                          active
+                            ? isDay
+                              ? "border-[#2563eb] bg-blue-50 font-semibold text-[#1d4ed8] shadow-[0_0_0_1px_rgba(37,99,235,0.12)]"
+                              : "border-emerald-400/50 bg-emerald-500/12 font-semibold text-white"
+                            : isDay
+                              ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#334155] hover:border-[#0f172a]/20 hover:bg-white"
+                              : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/22 hover:text-white"
+                        }`}
+                      >
+                        {logo ? (
+                          <img
+                            src={logo.src}
+                            alt=""
+                            width={14}
+                            height={14}
+                            decoding="async"
+                            className="h-3.5 w-3.5 shrink-0 object-contain"
+                          />
+                        ) : (
+                          <Sparkles
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              active
+                                ? isDay
+                                  ? "text-[#2563eb]"
+                                  : "text-emerald-300"
+                                : isDay
+                                  ? "text-[#64748b]"
+                                  : "text-slate-400"
+                            }`}
+                          />
+                        )}
+                        <span>{qp.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <div className="relative min-w-[220px] flex-1">
+
+              {/* Right: Base URL + API Key + Inline Vault Badge + 3 Action Pills */}
+              <div className="space-y-2.5">
+                <label className="block">
+                  <span
+                    className={`mb-1.5 block font-mono text-[10px] font-semibold uppercase tracking-[0.1em] ${
+                      isDay ? "text-[#64748b]" : "text-slate-400"
+                    }`}
+                  >
+                    Base URL
+                  </span>
                   <input
-                    type={showKey ? "text" : "password"}
-                    value={keyDraft}
-                    disabled={!profile.needsKey}
+                    type="text"
+                    value={baseUrlDraft}
                     onChange={(e) => {
                       const val = e.target.value;
-                      setKeyDraft(val);
-                      syncDraftToParent(val, baseUrlDraft, true);
+                      setBaseUrlDraft(val);
+                      syncDraftToParent(keyDraft, val, false);
                     }}
-                    placeholder={
-                      savedHint
-                        ? `Tersimpan (${savedHint}) — isi hanya jika ingin ganti`
-                        : profile.placeholder
-                    }
-                    className={`w-full py-2 pl-3 pr-9 font-mono text-xs ${inputCls}`}
+                    disabled={config.provider === "demo"}
+                    className={`h-9 w-full px-3 font-mono text-xs ${inputCls}`}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((s) => !s)}
-                    aria-label="Tampilkan API key"
-                    className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 ${
-                      isDay
-                        ? "text-[#64748b] hover:bg-[#e2e8f0]/60 hover:text-[#0f172a]"
-                        : "text-slate-400 hover:bg-white/10 hover:text-white"
+                </label>
+
+                <div>
+                  <span
+                    className={`mb-1.5 block font-mono text-[10px] font-semibold uppercase tracking-[0.1em] ${
+                      isDay ? "text-[#64748b]" : "text-slate-400"
                     }`}
                   >
-                    {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  </button>
+                    API Key
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative min-w-[190px] flex-1">
+                      <input
+                        type={showKey ? "text" : "password"}
+                        value={keyDraft}
+                        disabled={!profile.needsKey}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setKeyDraft(val);
+                          syncDraftToParent(val, baseUrlDraft, true);
+                        }}
+                        placeholder={
+                          savedHint
+                            ? `Tersimpan (${savedHint}) — isi jika ingin ganti`
+                            : profile.placeholder
+                        }
+                        className={`h-9 w-full pl-3 pr-9 font-mono text-xs ${inputCls}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowKey((s) => !s)}
+                        aria-label="Tampilkan API key"
+                        className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 ${
+                          isDay
+                            ? "text-[#64748b] hover:bg-[#e2e8f0]/60 hover:text-[#0f172a]"
+                            : "text-slate-400 hover:bg-white/10 hover:text-white"
+                        }`}
+                      >
+                        {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+
+                    {savedHint && (
+                      <span
+                        className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 font-mono text-[10.5px] font-medium ${
+                          isDay
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : "border-emerald-400/30 bg-emerald-500/12 text-emerald-300"
+                        }`}
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                        <span>Vault: {savedHint}</span>
+                      </span>
+                    )}
+                  </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => void handleLoadModels()}
-                  disabled={loadingModels || config.provider === "demo"}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition disabled:opacity-50 ${primaryBtnCls}`}
-                >
-                  {loadingModels ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                  )}
-                  <span>Hubungkan &amp; Scan</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void handleTestModel()}
-                  disabled={testingModel}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition disabled:opacity-50 ${secondaryBtnCls}`}
-                >
-                  {testingModel ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Zap className="h-3.5 w-3.5" />
-                  )}
-                  <span>Test 1 Model</span>
-                </button>
-
-                {user && profile.needsKey && (
+                {/* Action Pills Row */}
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <button
                     type="button"
-                    onClick={() => void handleSaveVault()}
-                    disabled={savingVault || !keyDraft.trim()}
-                    title="Simpan terenkripsi AES-256-GCM di server"
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition disabled:opacity-40 ${
-                      isDay
-                        ? "border-blue-200 bg-blue-50 text-[#1d4ed8] hover:bg-blue-100"
-                        : "border-sky-400/35 bg-sky-500/12 text-sky-300 hover:bg-sky-500/20"
-                    }`}
+                    onClick={() => void handleLoadModels()}
+                    disabled={loadingModels || config.provider === "demo"}
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition disabled:opacity-45 ${primaryBtnCls}`}
                   >
-                    {savingVault ? (
+                    {loadingModels ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
-                      <Lock className="h-3.5 w-3.5" />
+                      <Link2 className="h-3.5 w-3.5" />
                     )}
-                    <span>Simpan Vault</span>
+                    <span>Hubungkan &amp; Scan</span>
                   </button>
-                )}
+
+                  <button
+                    type="button"
+                    onClick={() => void handleTestModel()}
+                    disabled={testingModel}
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition disabled:opacity-45 ${secondaryBtnCls}`}
+                  >
+                    {testingModel ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Zap className="h-3.5 w-3.5" />
+                    )}
+                    <span>Test 1 Model</span>
+                  </button>
+
+                  {user && profile.needsKey && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveVault()}
+                      disabled={savingVault || !keyDraft.trim()}
+                      title="Simpan terenkripsi AES-256-GCM di server"
+                      className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition disabled:opacity-40 ${
+                        isDay
+                          ? "border-blue-200 bg-blue-50 text-[#1d4ed8] hover:bg-blue-100"
+                          : "border-sky-400/35 bg-sky-500/12 text-sky-300 hover:bg-sky-500/20"
+                      }`}
+                    >
+                      {savingVault ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Lock className="h-3.5 w-3.5" />
+                      )}
+                      <span>Simpan Vault</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
             {hasProviderMismatch && detectedKeyProvider && (
               <div
-                className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
                   isDay
                     ? "border-amber-300 bg-amber-50 text-amber-900"
                     : "border-amber-400/35 bg-amber-500/12 text-amber-200"
@@ -974,7 +1091,7 @@ export function ByokModal({
                   <strong className={isDay ? "text-[#0f172a]" : "text-white"}>
                     {PROVIDERS[detectedKeyProvider].label}
                   </strong>
-                  , sedangkan dropdown masih di{" "}
+                  , sedangkan pilihan aktif masih{" "}
                   <strong className={isDay ? "text-[#0f172a]" : "text-white"}>{profile.label}</strong>.
                 </span>
                 <button
@@ -987,79 +1104,104 @@ export function ByokModal({
               </div>
             )}
 
-            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {/* 2 Compact Status Log Strips Side-by-Side (Image 1) */}
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div
-                className={`flex items-start gap-2 rounded-xl border px-3 py-2 font-mono text-[11.5px] leading-relaxed ${
+                className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 font-mono text-[11.5px] ${
                   modelState === "err"
                     ? isDay
                       ? "border-rose-200 bg-rose-50 text-rose-700"
-                      : "border-rose-400/35 bg-rose-500/10 text-rose-200"
+                      : "border-rose-400/30 bg-rose-500/10 text-rose-200"
                     : modelState === "ok"
                       ? isDay
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                        : "border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
+                        ? "border-emerald-200 bg-emerald-50/80 text-emerald-800"
+                        : "border-emerald-400/25 bg-emerald-500/10 text-emerald-200"
                       : isDay
-                        ? "border-[#0f172a]/[0.08] bg-white text-[#475569]"
-                        : "border-white/10 bg-white/[0.03] text-slate-400"
+                        ? "border-[#0f172a]/[0.08] bg-[#f8fafc] text-[#475569]"
+                        : "border-white/10 bg-white/[0.03] text-slate-300"
                 }`}
               >
-                <span
-                  className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                    modelState === "err"
-                      ? "bg-rose-500"
-                      : config.verified
-                        ? "bg-emerald-500"
-                        : "bg-amber-400"
-                  }`}
-                />
-                <span className="break-words">{modelStatus}</span>
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      modelState === "err"
+                        ? "bg-rose-500"
+                        : config.verified
+                          ? "bg-emerald-500"
+                          : "bg-amber-400"
+                    }`}
+                  />
+                  <span className="truncate">{modelStatus}</span>
+                </div>
+                {config.provider !== "demo" && (
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadModels()}
+                    disabled={loadingModels}
+                    title="Muat ulang katalog"
+                    className="shrink-0 opacity-65 transition hover:opacity-100 disabled:opacity-30"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? "animate-spin" : ""}`} />
+                  </button>
+                )}
               </div>
+
               <div
-                className={`flex items-start gap-2 rounded-xl border px-3 py-2 font-mono text-[11.5px] leading-relaxed ${
+                className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 font-mono text-[11.5px] ${
                   testState === "ok"
                     ? isDay
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
+                      ? "border-blue-200 bg-blue-50/80 text-[#1d4ed8]"
+                      : "border-emerald-400/30 bg-emerald-500/10 text-emerald-300"
                     : testState === "err"
                       ? isDay
                         ? "border-rose-200 bg-rose-50 text-rose-700"
-                        : "border-rose-400/35 bg-rose-400/10 text-rose-200"
+                        : "border-rose-400/30 bg-rose-500/10 text-rose-200"
                       : testState === "testing"
                         ? isDay
                           ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
-                          : "border-sky-400/35 bg-sky-500/10 text-sky-300"
+                          : "border-sky-400/30 bg-sky-500/10 text-sky-300"
                         : isDay
-                          ? "border-[#0f172a]/[0.08] bg-white text-[#475569]"
+                          ? "border-[#0f172a]/[0.08] bg-[#f8fafc] text-[#475569]"
                           : "border-white/10 bg-white/[0.03] text-slate-400"
                 }`}
               >
-                <span className="break-words">{testText}</span>
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      testState === "ok"
+                        ? isDay
+                          ? "bg-[#2563eb]"
+                          : "bg-emerald-400"
+                        : testState === "err"
+                          ? "bg-rose-500"
+                          : testState === "testing"
+                            ? "animate-pulse bg-sky-500"
+                            : "bg-slate-400"
+                    }`}
+                  />
+                  <span className="truncate">{testText}</span>
+                </div>
+                {testState === "ok" && <Check className="h-3.5 w-3.5 shrink-0" />}
+                {testState === "err" && <XCircle className="h-3.5 w-3.5 shrink-0" />}
+                {testState === "testing" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
               </div>
             </div>
           </section>
 
-          {/* Effort Bar + Split Stage Model Picker */}
-          <section>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          {/* Section: Stage Mapping Header + Effort Pill + 5 Horizontal Stage Cards */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className={`text-sm font-semibold ${isDay ? "text-[#0f172a]" : "text-white"}`}>
+                <h3 className={`text-sm font-bold tracking-[-0.01em] ${isDay ? "text-[#0f172a]" : "text-white"}`}>
                   Pemetaan model &amp; radar ketersediaan
                 </h3>
                 <p className={`text-xs ${isDay ? "text-[#64748b]" : "text-slate-400"}`}>
-                  Model yang{" "}
-                  <span className={isDay ? "font-semibold text-emerald-700" : "text-emerald-300"}>
-                    Aktif
-                  </span>{" "}
-                  otomatis naik ke paling atas; yang{" "}
-                  <span className={isDay ? "font-semibold text-rose-700" : "text-rose-300"}>
-                    Tidak bisa
-                  </span>{" "}
-                  ditandai alasannya.
+                  Model yang aktif otomatis naik ke paling atas, yang tidak bisa ditandai alasannya.
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <span
-                  className={`font-mono text-[10px] uppercase tracking-wider ${
+                  className={`font-mono text-[10px] font-semibold uppercase tracking-wider ${
                     isDay ? "text-[#64748b]" : "text-slate-500"
                   }`}
                 >
@@ -1077,11 +1219,11 @@ export function ByokModal({
                       key={ef}
                       type="button"
                       onClick={() => onChange({ ...configRef.current, reasoningEffort: ef })}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium capitalize transition ${
+                      className={`rounded-full px-3 py-1 text-[11px] font-medium capitalize transition ${
                         config.reasoningEffort === ef
                           ? isDay
-                            ? "bg-[#0f172a] text-white"
-                            : "bg-white text-[#090b10]"
+                            ? "bg-blue-50 font-semibold text-[#1d4ed8] ring-1 ring-inset ring-blue-200"
+                            : "bg-white font-semibold text-[#090b10]"
                           : isDay
                             ? "text-[#475569] hover:text-[#0f172a]"
                             : "text-slate-400 hover:text-white"
@@ -1094,564 +1236,175 @@ export function ByokModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-[248px_minmax(0,1fr)]">
-              {/* Left: 5 Stage Cards */}
-              <div className="space-y-1.5">
-                {STAGES.map((st) => {
-                  const sel = st.key === activeStage;
-                  const mid = config.stageModels[st.key] || "";
-                  const p = mid ? probes[mid] : undefined;
-                  return (
-                    <button
-                      key={st.key}
-                      type="button"
-                      onClick={() => setActiveStage(st.key)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition ${
-                        sel
-                          ? isDay
-                            ? "border-[#2563eb] bg-blue-50/75"
-                            : "border-emerald-400/45 bg-emerald-500/10"
-                          : isDay
-                            ? "border-[#0f172a]/[0.09] bg-[#f8fafc] hover:bg-white"
-                            : "border-white/10 bg-white/[0.025] hover:border-white/20"
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`font-mono text-[10px] uppercase tracking-wider ${
-                              isDay ? "text-[#64748b]" : "text-slate-500"
-                            }`}
-                          >
-                            {st.label}
-                          </span>
-                          {p?.state === "ok" && (
-                            <span
-                              className="h-1.5 w-1.5 rounded-full bg-emerald-500"
-                              title="Model aktif"
-                            />
-                          )}
-                          {p?.state === "err" && (
-                            <span
-                              className="h-1.5 w-1.5 rounded-full bg-rose-500"
-                              title={p.reason || "Gagal"}
-                            />
-                          )}
-                          {p?.state === "pending" && (
-                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
-                          )}
-                        </div>
-                        <span
-                          className={`block truncate text-xs font-semibold ${
-                            isDay ? "text-[#0f172a]" : "text-white"
-                          }`}
-                        >
-                          {config.provider === "demo"
-                            ? "DEMO OFFLINE"
-                            : mid
-                              ? formatModelName(mid)
-                              : "Belum dipilih"}
-                        </span>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
-                          sel
-                            ? isDay
-                              ? "bg-[#0f172a] text-white"
-                              : "bg-white text-[#090b10]"
-                            : isDay
-                              ? "bg-white text-[#475569]"
-                              : "bg-white/[0.06] text-slate-400"
-                        }`}
-                      >
-                        Pilih
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Right: Sleek GPU Radar Scanner + Filter + Virtualized-lite Catalog */}
-              <div className="flex min-w-0 flex-col gap-2">
-                {config.provider !== "demo" && (
-                  <div
-                    className={`relative overflow-hidden rounded-2xl border p-3.5 transition ${
-                      isDay
-                        ? "border-[#0f172a]/[0.09] bg-[#f8fafc]"
-                        : "border-white/10 bg-white/[0.025]"
+            {/* 5 Horizontal Stage Cards (Image 1 signature layout!) */}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              {STAGES.map((st) => {
+                const sel = st.key === activeStage;
+                const mid = config.stageModels[st.key] || "";
+                const p = mid ? probes[mid] : undefined;
+                const displayModel =
+                  config.provider === "demo"
+                    ? "Demo Offline"
+                    : mid
+                      ? formatModelName(mid)
+                      : "Belum dipilih";
+                return (
+                  <button
+                    key={st.key}
+                    type="button"
+                    onClick={() => setActiveStage(st.key)}
+                    className={`group flex items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-left transition ${
+                      sel
+                        ? isDay
+                          ? "border-[#2563eb] bg-blue-50/75 shadow-[0_0_0_1px_rgba(37,99,235,0.14)]"
+                          : "border-emerald-400/50 bg-emerald-500/10 shadow-[0_0_0_1px_rgba(52,211,153,0.18)]"
+                        : isDay
+                          ? "border-[#0f172a]/[0.09] bg-[#f8fafc] hover:border-[#0f172a]/20 hover:bg-white"
+                          : "border-white/10 bg-white/[0.025] hover:border-white/22 hover:bg-white/[0.05]"
                     }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-3">
-                        <div
-                          className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${
-                            isDay
-                              ? "border-[#0f172a]/[0.09] bg-white"
-                              : "border-white/12 bg-[#080a0f]"
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`grid h-4 w-4 shrink-0 place-items-center rounded-full font-mono text-[9.5px] font-bold ${
+                            sel
+                              ? isDay
+                                ? "bg-[#2563eb] text-white"
+                                : "bg-emerald-400 text-[#052e16]"
+                              : isDay
+                                ? "border border-[#cbd5e1] bg-white text-[#475569]"
+                                : "border border-white/15 bg-white/[0.06] text-slate-300"
                           }`}
                         >
-                          {scanning && (
-                            <>
-                              <span
-                                className={`pf-pulse-ring pointer-events-none absolute inset-1 rounded-full border ${
-                                  isDay ? "border-[#2563eb]" : "border-emerald-400"
-                                }`}
-                              />
-                              <span
-                                className="pf-radar-sweep pointer-events-none absolute inset-0 rounded-xl"
-                                style={{
-                                  background: isDay
-                                    ? "conic-gradient(from 0deg, transparent 60%, rgba(37,99,235,0.45) 100%)"
-                                    : "conic-gradient(from 0deg, transparent 60%, rgba(52,211,153,0.5) 100%)"
-                                }}
-                              />
-                            </>
-                          )}
-                          <Radar
-                            className={`relative z-10 h-4 w-4 ${
-                              isDay ? "text-[#2563eb]" : "text-emerald-400"
-                            }`}
-                          />
-                        </div>
-
-                        <div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                            <strong className={isDay ? "text-[#0f172a]" : "text-white"}>
-                              {scanning ? scanModeLabel : "Radar Ketersediaan Model"}
-                            </strong>
-                            {scanning && (
-                              <span
-                                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
-                                  isDay
-                                    ? "bg-blue-50 text-[#1d4ed8]"
-                                    : "bg-sky-500/15 text-sky-300"
-                                }`}
-                              >
-                                {scanProgress.done}/{scanProgress.total} ({scanPct}%)
-                                {scanProgress.totalBatches > 1
-                                  ? ` · Batch ${scanProgress.batch}/${scanProgress.totalBatches}`
-                                  : ""}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-                            <span
-                              className={`rounded-full border px-2 py-0.5 ${
-                                isDay
-                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                  : "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
-                              }`}
-                            >
-                              Aktif: {probeStats.ok}
-                            </span>
-                            <span
-                              className={`rounded-full border px-2 py-0.5 ${
-                                isDay
-                                  ? "border-rose-200 bg-rose-50 text-rose-700"
-                                  : "border-rose-400/25 bg-rose-500/10 text-rose-300"
-                              }`}
-                            >
-                              Gagal: {probeStats.err}
-                            </span>
-                            {probeStats.fastestModel && (
-                              <span className={isDay ? "text-[#64748b]" : "text-slate-400"}>
-                                Tercepat:{" "}
-                                <strong className={isDay ? "text-[#0f172a]" : "text-white"}>
-                                  {probeStats.fastestMs} ms
-                                </strong>
-                              </span>
-                            )}
-                          </div>
-                        </div>
+                          {st.num}
+                        </span>
+                        <span
+                          className={`font-mono text-[10px] font-bold uppercase tracking-wider ${
+                            sel
+                              ? isDay
+                                ? "text-[#1d4ed8]"
+                                : "text-emerald-300"
+                              : isDay
+                                ? "text-[#334155]"
+                                : "text-slate-300"
+                          }`}
+                        >
+                          {st.label}
+                        </span>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {probeStats.fastestModel && !scanning && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              assignModel(probeStats.fastestModel, true);
-                              onToast(
-                                `Semua tahap dipasang ke ${formatModelName(probeStats.fastestModel)} (${probeStats.fastestMs} ms)`
-                              );
-                            }}
-                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                              isDay
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                                : "border-emerald-400/30 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
-                            }`}
-                          >
-                            <Sparkles className="h-3 w-3" />
-                            <span>Pakai Tercepat</span>
-                          </button>
-                        )}
-
-                        {scanning ? (
-                          <button
-                            type="button"
-                            onClick={stopScan}
-                            className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-500"
-                          >
-                            <Square className="h-3 w-3 fill-current" />
-                            <span>Stop Scan</span>
-                          </button>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={handleScanVisible}
-                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-medium transition ${secondaryBtnCls}`}
-                            >
-                              <Radar className="h-3 w-3" />
-                              <span>Scan Tampil</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleScanAllModels}
-                              title="Pindai seluruh model chat di katalog secara bertahap (aman dari rate-limit)"
-                              className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold transition ${primaryBtnCls}`}
-                            >
-                              <ScanSearch className="h-3 w-3" />
-                              <span>Scan Semua ({allChatCount})</span>
-                            </button>
-                          </>
-                        )}
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                            p?.state === "ok"
+                              ? "bg-emerald-500"
+                              : p?.state === "err"
+                                ? "bg-rose-500"
+                                : p?.state === "pending"
+                                  ? "animate-pulse bg-sky-400"
+                                  : sel
+                                    ? isDay
+                                      ? "bg-[#2563eb]"
+                                      : "bg-emerald-300"
+                                    : isDay
+                                      ? "bg-slate-300"
+                                      : "bg-slate-600"
+                          }`}
+                        />
+                        <span
+                          className={`block truncate text-[11.5px] font-semibold ${
+                            sel
+                              ? isDay
+                                ? "text-[#1d4ed8]"
+                                : "text-white"
+                              : isDay
+                                ? "text-[#475569]"
+                                : "text-slate-300"
+                          }`}
+                        >
+                          {displayModel}
+                        </span>
                       </div>
                     </div>
 
-                    {scanning && (
-                      <div className="mt-3 space-y-2">
-                        <div
-                          className={`relative h-1.5 w-full overflow-hidden rounded-full ${
-                            isDay ? "bg-[#e2e8f0]" : "bg-white/10"
-                          }`}
-                        >
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-[#2563eb] to-emerald-400 transition-[width] duration-300"
-                            style={{ width: `${Math.max(4, scanPct)}%` }}
-                          />
-                          <div className="pf-shimmer-bar pointer-events-none absolute inset-y-0 left-0 w-1/3" />
-                        </div>
-
-                        {currentlyTesting.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className={`font-mono text-[10px] uppercase tracking-wider ${
-                                isDay ? "text-[#64748b]" : "text-slate-400"
-                              }`}
-                            >
-                              Sedang ping:
-                            </span>
-                            {currentlyTesting.map((m) => (
-                              <span
-                                key={m}
-                                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] ${
-                                  isDay
-                                    ? "border-blue-200 bg-white text-[#0f172a]"
-                                    : "border-white/12 bg-black/40 text-slate-200"
-                                }`}
-                              >
-                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                                <span className="max-w-[140px] truncate">{formatModelName(m)}</span>
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {scanNotice && (
-                      <p
-                        className={`mt-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${
-                          isDay
-                            ? "border-amber-200 bg-amber-50 text-amber-900"
-                            : "border-amber-400/25 bg-amber-500/10 text-amber-200"
-                        }`}
-                      >
-                        {scanNotice}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {/* Search + Status Filter Tabs + Free Checkbox */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative min-w-[180px] flex-1">
-                    <Search
-                      className={`pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 ${
-                        isDay ? "text-[#64748b]" : "text-slate-500"
+                    <ChevronRight
+                      className={`h-3.5 w-3.5 shrink-0 transition ${
+                        sel
+                          ? isDay
+                            ? "text-[#2563eb]"
+                            : "text-emerald-300"
+                          : isDay
+                            ? "text-[#94a3b8] group-hover:text-[#475569]"
+                            : "text-slate-600 group-hover:text-slate-300"
                       }`}
                     />
-                    <input
-                      type="text"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder={`Cari model untuk ${activeStage} (deepseek, qwen, claude, nemotron)...`}
-                      className={`w-full py-2 pl-8 pr-3 text-xs ${inputCls}`}
-                    />
-                  </div>
-
-                  <div
-                    className={`inline-flex rounded-full border p-0.5 text-[11px] ${
-                      isDay
-                        ? "border-[#0f172a]/[0.09] bg-[#f1f5f9]"
-                        : "border-white/10 bg-white/[0.04]"
-                    }`}
-                  >
-                    {(
-                      [
-                        { id: "all", label: "Semua" },
-                        { id: "active", label: `Aktif (${probeStats.ok})` },
-                        { id: "failed", label: `Gagal (${probeStats.err})` }
-                      ] as const
-                    ).map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setStatusFilter(t.id)}
-                        className={`rounded-full px-2.5 py-1 font-medium transition ${
-                          statusFilter === t.id
-                            ? isDay
-                              ? "bg-[#0f172a] text-white"
-                              : "bg-white text-[#090b10]"
-                            : isDay
-                              ? "text-[#475569] hover:text-[#0f172a]"
-                              : "text-slate-400 hover:text-white"
-                        }`}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <label
-                    className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs ${
-                      isDay
-                        ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#334155]"
-                        : "border-white/10 bg-white/[0.04] text-slate-300"
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={freeOnly}
-                      style={{ colorScheme: isDay ? "light" : "dark" }}
-                      onChange={(e) => setFreeOnly(e.target.checked)}
-                      className={isDay ? "accent-[#2563eb]" : "accent-emerald-400"}
-                    />
-                    <span>Gratis</span>
-                  </label>
-                </div>
-
-                {/* Lightweight Model List */}
-                <div
-                  className={`max-h-64 overflow-y-auto rounded-2xl border p-1.5 ${
-                    isDay
-                      ? "border-[#0f172a]/[0.09] bg-[#f8fafc]"
-                      : "border-white/10 bg-[#080a0f]"
-                  }`}
-                  style={{ contain: "content" }}
-                >
-                  {displayedModels.length === 0 ? (
-                    <p
-                      className={`p-4 text-center font-mono text-xs ${
-                        isDay ? "text-[#64748b]" : "text-slate-500"
-                      }`}
-                    >
-                      {statusFilter === "active"
-                        ? 'Belum ada model berstatus Aktif di filter ini. Klik "Hubungkan & Scan" atau "Scan Semua".'
-                        : statusFilter === "failed"
-                          ? "Tidak ada model gagal di filter ini."
-                          : 'Tidak ada model cocok. Klik "Hubungkan & Scan" atau tempel ID manual di bawah.'}
-                    </p>
-                  ) : (
-                    <>
-                      {displayedModels.map((m) => {
-                        const isCur = activeModel === m.id;
-                        const probe = probes[m.id];
-                        const isFailed = probe?.state === "err";
-                        return (
-                          <div
-                            key={m.id}
-                            onClick={(e) => assignModel(m.id, e.ctrlKey || e.metaKey)}
-                            className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
-                              isCur
-                                ? isDay
-                                  ? "bg-blue-50 ring-1 ring-inset ring-blue-300"
-                                  : "bg-emerald-500/12 ring-1 ring-inset ring-emerald-400/35"
-                                : isFailed
-                                  ? "opacity-70 hover:opacity-100"
-                                  : isDay
-                                    ? "hover:bg-white"
-                                    : "hover:bg-white/[0.05]"
-                            }`}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div
-                                className={`flex flex-wrap items-center gap-1.5 text-xs font-semibold ${
-                                  isDay ? "text-[#0f172a]" : "text-white"
-                                }`}
-                              >
-                                <span className="truncate">{m.name}</span>
-                                {m.free && (
-                                  <span
-                                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                                      isDay
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : "bg-emerald-400/15 text-emerald-300"
-                                    }`}
-                                  >
-                                    FREE
-                                  </span>
-                                )}
-                                {m.contextLength && (
-                                  <span
-                                    className={`font-mono text-[10px] font-normal ${
-                                      isDay ? "text-[#64748b]" : "text-slate-500"
-                                    }`}
-                                  >
-                                    {Math.round(m.contextLength / 1000)}K
-                                  </span>
-                                )}
-                              </div>
-                              <span
-                                className={`block truncate font-mono text-[10.5px] ${
-                                  isDay ? "text-[#64748b]" : "text-slate-500"
-                                }`}
-                              >
-                                {m.id}
-                              </span>
-                            </div>
-
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              {probe?.state === "ok" ? (
-                                <span
-                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
-                                    isDay
-                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                      : "border-emerald-400/30 bg-emerald-500/15 text-emerald-300"
-                                  }`}
-                                >
-                                  <CheckCircle2 className="h-3 w-3" />
-                                  <span>Aktif · {probe.latencyMs} ms</span>
-                                </span>
-                              ) : probe?.state === "err" ? (
-                                <span
-                                  title={probe.reason}
-                                  className={`inline-flex max-w-[190px] items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
-                                    isDay
-                                      ? "border-rose-200 bg-rose-50 text-rose-700"
-                                      : "border-rose-400/30 bg-rose-500/12 text-rose-300"
-                                  }`}
-                                >
-                                  <XCircle className="h-3 w-3 shrink-0" />
-                                  <span className="truncate">{probe.reason || "Tidak bisa"}</span>
-                                </span>
-                              ) : probe?.state === "pending" ? (
-                                <span
-                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
-                                    isDay
-                                      ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
-                                      : "border-sky-400/30 bg-sky-500/12 text-sky-300"
-                                  }`}
-                                >
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                  <span>Cek...</span>
-                                </span>
-                              ) : (
-                                <span
-                                  className={`font-mono text-[10px] ${
-                                    isDay ? "text-[#94a3b8]" : "text-slate-600"
-                                  }`}
-                                >
-                                  Belum dicek
-                                </span>
-                              )}
-
-                              {config.provider !== "demo" && (
-                                <button
-                                  type="button"
-                                  title={`Tes cepat ${m.name}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void handleTestModel(m.id);
-                                  }}
-                                  className={`rounded-lg p-1 opacity-70 transition group-hover:opacity-100 ${
-                                    isDay
-                                      ? "text-[#475569] hover:bg-[#e2e8f0]/70 hover:text-[#0f172a]"
-                                      : "text-slate-400 hover:bg-white/10 hover:text-white"
-                                  }`}
-                                >
-                                  <Zap className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-
-                      {matchedModels.length > displayedModels.length && (
-                        <button
-                          type="button"
-                          onClick={() => setVisibleLimit((v) => v + 60)}
-                          className={`mt-1.5 w-full rounded-xl border py-1.5 text-center font-mono text-[11px] ${secondaryBtnCls}`}
-                        >
-                          Tampilkan lebih banyak ({matchedModels.length - displayedModels.length}{" "}
-                          tersisa)
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  <input
-                    type="text"
-                    value={manualModel}
-                    onChange={(e) => setManualModel(e.target.value)}
-                    placeholder="Atau tempel ID model manual, mis. nvidia/llama-3.3-nemotron-super-49b-v1"
-                    className={`min-w-[200px] flex-1 px-3 py-1.5 font-mono text-xs ${inputCls}`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => assignModel(manualModel, false)}
-                    className={`rounded-full border px-3.5 py-1.5 text-xs font-medium ${secondaryBtnCls}`}
-                  >
-                    Pasang
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => assignModel(manualModel || activeModel, true)}
-                    className={`rounded-full border px-3.5 py-1.5 text-xs font-medium ${secondaryBtnCls}`}
-                  >
-                    Semua tahap
-                  </button>
-                </div>
-              </div>
+                );
+              })}
             </div>
+
+            {/* Radar Bar + Model Catalog + Manual Entry */}
+            <ByokModelCatalog
+              isDay={isDay}
+              provider={config.provider}
+              activeStage={activeStage}
+              activeModel={activeModel}
+              search={search}
+              freeOnly={freeOnly}
+              statusFilter={statusFilter}
+              manualModel={manualModel}
+              displayedModels={displayedModels}
+              totalMatched={matchedModels.length}
+              probes={probes}
+              probeStats={probeStats}
+              allChatCount={allChatCount}
+              scanning={scanning}
+              scanModeLabel={scanModeLabel}
+              scanPct={scanPct}
+              scanProgress={scanProgress}
+              currentlyTesting={currentlyTesting}
+              scanNotice={scanNotice}
+              onSearchChange={setSearch}
+              onStatusFilterChange={setStatusFilter}
+              onFreeOnlyChange={setFreeOnly}
+              onManualModelChange={setManualModel}
+              onAssignModel={assignModel}
+              onTestModel={(modelId) => void handleTestModel(modelId)}
+              onApplyFastest={() => {
+                if (!probeStats.fastestModel) return;
+                assignModel(probeStats.fastestModel, true);
+                onToast(
+                  `Semua tahap dipasang ke ${formatModelName(probeStats.fastestModel)} (${probeStats.fastestMs} ms)`
+                );
+              }}
+              onScanVisible={handleScanVisible}
+              onScanAll={handleScanAllModels}
+              onStopScan={stopScan}
+              onShowMore={() => setVisibleLimit((v) => v + 60)}
+            />
           </section>
         </div>
 
-        {/* Footer */}
+        {/* Footer (Image 1) */}
         <div
           className={`flex items-center justify-between gap-2 border-t px-6 py-3 ${
-            isDay
-              ? "border-[#0f172a]/[0.08] bg-[#f8fafc]"
-              : "border-white/[0.08] bg-[#080a0f]"
+            isDay ? "border-[#0f172a]/[0.08] bg-[#f8fafc]" : "border-white/[0.08] bg-[#080a0f]"
           }`}
         >
-          <span
-            className={`font-mono text-xs ${isDay ? "text-[#475569]" : "text-slate-400"}`}
-          >
-            {profile.label} · effort {config.reasoningEffort.toUpperCase()}
-          </span>
+          <div className="flex items-center gap-2 font-mono text-xs">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                config.provider === "demo" || config.verified ? "bg-emerald-500" : "bg-amber-400"
+              }`}
+            />
+            <span className={isDay ? "font-medium text-[#334155]" : "font-medium text-slate-300"}>
+              {profile.label} · effort {config.reasoningEffort.toUpperCase()}
+            </span>
+          </div>
           <button
             type="button"
-            onClick={() => {
-              onChange({ ...configRef.current, apiKey: keyDraft, baseUrl: baseUrlDraft });
-              onClose();
-            }}
-            className={`rounded-full px-5 py-1.5 text-xs font-semibold transition ${primaryBtnCls}`}
+            onClick={closeAndCommit}
+            className={`h-9 rounded-full px-5 text-xs font-semibold transition ${primaryBtnCls}`}
           >
             Selesai
           </button>
