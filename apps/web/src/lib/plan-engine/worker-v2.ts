@@ -1,0 +1,972 @@
+import type { TaskBehavior } from "./schema.ts";
+
+/**
+ * Pure helper utilities mirroring the PlanForge Worker v2 Supervisor logic so every
+ * Paket B behavior (command dedup, 2-tier hard gates, dynamic port rewrite, sticky
+ * commit guard) is directly unit-tested in TypeScript as well as embedded inside the
+ * zero-dependency `worker.mjs` v2 deployed into connected projects.
+ */
+
+export function normalizeCommandKey(cmd: string): string {
+  return String(cmd || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+export interface TaskGateTierInput {
+  id: string;
+  layer?: string;
+  milestone_ref?: string;
+}
+
+/**
+ * Two-Tier Hard Gates policy:
+ * - Full hard checks (including heavy `npm run build` / `output: "standalone"`):
+ *   run on T-001 / scaffold, deploy layer, milestone-end tasks, the final task, or GILIRAN.
+ * - Fast hard checks (`tsc --noEmit` + `npm test`, skipping redundant `npm run build`):
+ *   run on intermediate tasks to avoid 90-150s build bottlenecks on every single step.
+ */
+export function shouldRunFullHardGates(params: {
+  taskId: string;
+  isGiliran?: boolean;
+  tasks: TaskGateTierInput[];
+  twoTierEnabled?: boolean;
+}): boolean {
+  if (params.twoTierEnabled === false) return true;
+  if (params.isGiliran || /^GILIRAN-/i.test(params.taskId)) return true;
+
+  const list = params.tasks || [];
+  const idx = list.findIndex((t) => String(t.id || "").toUpperCase() === params.taskId.toUpperCase());
+  if (idx <= 0) return true; // T-001 / scaffold or unknown task -> full
+  if (idx === list.length - 1) return true; // final task -> full
+
+  const current = list[idx];
+  const layer = String(current.layer || "").toLowerCase();
+  if (layer === "scaffold" || layer === "deploy" || layer === "build") return true;
+
+  // Milestone boundary -> full build check
+  const next = list[idx + 1];
+  if (current.milestone_ref && next?.milestone_ref && current.milestone_ref !== next.milestone_ref) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Rewrites hardcoded localhost dev ports (e.g. :3000, -p 3000, --port 5173) in a task's
+ * behavior spec to an isolated free ephemeral port so browser verification never collides
+ * with the user's running dev server or zombie processes.
+ */
+export function rewriteBehaviorPort(
+  behavior: TaskBehavior | null | undefined,
+  freePort: number
+): TaskBehavior | null | undefined {
+  if (!behavior || !Number.isInteger(freePort) || freePort < 1024 || freePort > 65535) {
+    return behavior;
+  }
+  const cloned: TaskBehavior = structuredClone(behavior);
+  const urlMatch = String(cloned.url || "").match(/https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)/i);
+  const readyMatch = String(cloned.server?.ready || "").match(/https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)/i);
+  const cmdPortMatch = String(cloned.server?.cmd || "").match(/(?:--port|-p)\s+(\d+)/i);
+  const origPort = urlMatch?.[1] || readyMatch?.[1] || cmdPortMatch?.[1];
+  if (!origPort) return cloned;
+
+  const portStr = String(freePort);
+  const replaceUrlPort = (u: string) =>
+    u.replace(new RegExp(`(https?://(?:127\\.0\\.0\\.1|localhost):)${origPort}\\b`, "gi"), `$1${portStr}`);
+
+  if (cloned.url) cloned.url = replaceUrlPort(cloned.url);
+  if (cloned.server?.ready) cloned.server.ready = replaceUrlPort(cloned.server.ready);
+  if (cloned.server?.cmd) {
+    let nextCmd = cloned.server.cmd
+      .replace(new RegExp(`((?:--port|-p)\\s+)${origPort}\\b`, "gi"), `$1${portStr}`)
+      .replace(new RegExp(`(PORT=)${origPort}\\b`, "gi"), `$1${portStr}`);
+    if (nextCmd === cloned.server.cmd && /\b(next\s+dev|vite|npm\s+run\s+dev)\b/i.test(nextCmd)) {
+      nextCmd = nextCmd.includes("--")
+        ? `${nextCmd} --port ${portStr}`
+        : `${nextCmd} -- --port ${portStr}`;
+    }
+    cloned.server.cmd = nextCmd;
+  }
+  return cloned;
+}
+
+const PLANFORGE_META_RE = /^\.planforge\/(?:state\.json|RUN_LOG\.md|PLAN_AUDIT\.md)$/i;
+const TRANSIENT_PLANFORGE_RE = /^\.planforge\/(?:verify-job\.json|task-snapshots\.json)(?:\.tmp\..*)?$/i;
+const SENSITIVE_NON_WORK_RE =
+  /(^|\/)(\.env(\..+)?|\.DS_Store|Thumbs\.db|node_modules\/|\.next\/|dist\/|build\/)|\.log$/i;
+
+/**
+ * Sticky `kotorAwal` + Anti-Hollow-Commit file selector:
+ * - Commits task changes & PlanForge ledger files while skipping unrelated pre-existing dirt.
+ * - If strict diffing would produce a hollow commit (ONLY `.planforge/*` files) while legitimate
+ *   code files are dirty (e.g. recovery after an MCP disconnect/timeout), recovers non-sensitive
+ *   dirty project files so work is never silently left behind.
+ */
+export function selectCommitFilesWithGuard(
+  kini: Record<string, string>,
+  stickyAwal: Record<string, string> | null | undefined
+): { ikut: string[]; bawaan: string[]; ditinggal: string[]; recoveredHollow: boolean } {
+  const ikut: string[] = [];
+  const bawaan: string[] = [];
+  const ditinggal: string[] = [];
+
+  for (const f of Object.keys(kini)) {
+    const norm = f.replace(/\\/g, "/");
+    if (PLANFORGE_META_RE.test(norm)) {
+      ikut.push(f);
+      continue;
+    }
+    if (TRANSIENT_PLANFORGE_RE.test(norm) || SENSITIVE_NON_WORK_RE.test(norm) || (stickyAwal && stickyAwal[f] === kini[f])) {
+      ditinggal.push(f);
+      continue;
+    }
+    if (stickyAwal && f in stickyAwal) bawaan.push(f);
+    ikut.push(f);
+  }
+
+  const hasNonMeta = ikut.some((f) => !PLANFORGE_META_RE.test(f.replace(/\\/g, "/")));
+  if (!hasNonMeta && ditinggal.length > 0) {
+    const recoverable = ditinggal.filter(
+      (f) => !SENSITIVE_NON_WORK_RE.test(f.replace(/\\/g, "/")) && !f.replace(/\\/g, "/").startsWith(".planforge/")
+    );
+    if (recoverable.length > 0) {
+      for (const f of recoverable) {
+        ikut.push(f);
+        bawaan.push(f);
+      }
+      const remaining = ditinggal.filter((f) => !recoverable.includes(f));
+      return { ikut, bawaan, ditinggal: remaining, recoveredHollow: true };
+    }
+  }
+
+  return { ikut, bawaan, ditinggal, recoveredHollow: false };
+}
+
+/**
+ * Generates the zero-dependency PlanForge Worker v2 Supervisor (`worker.mjs`) deployed into
+ * connected projects. Delegates core audit/connect/CLI to `.planforge/worker-core.mjs`
+ * while adding all 5 Paket B upgrades:
+ *   1. Async MCP verification (`mark_done` 25s hybrid race -> `jobId` + `verify_status` tool)
+ *   2. Per-cycle command deduplication cache (prevents 2-3x redundant `npm test`)
+ *   3. Two-Tier Hard Gates (`tsc` + `test` per task; full `build` at scaffold/milestone/GILIRAN)
+ *   4. Sticky `kotorAwal` snapshots + Anti-Hollow-Commit guard
+ *   5. Dynamic free ephemeral port isolation for browser `runBehavior`
+ */
+export function buildWorkerV2SupervisorScript(): string {
+  return `#!/usr/bin/env node
+// PlanForge Worker Engine v2 Supervisor (zero-dependency)
+// Wraps .planforge/worker-core.mjs with Async MCP verification, command dedup,
+// 2-tier hard gates, sticky kotorAwal anti-hollow-commit, and dynamic behavior port isolation.
+
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const SELF_PATH = fileURLToPath(import.meta.url);
+const SELF_DIR = path.dirname(SELF_PATH);
+const CORE_PATH = path.join(SELF_DIR, ".planforge", "worker-core.mjs");
+
+if (!fs.existsSync(CORE_PATH)) {
+  console.error("PlanForge Worker v2 error: .planforge/worker-core.mjs tidak ditemukan. Jalankan 1-Klik Connect ulang dari PlanForge.");
+  process.exit(1);
+}
+
+const core = await import(pathToFileURL(CORE_PATH).href);
+
+const VERIFY_JOB_FILE = "verify-job.json";
+const SNAPSHOTS_FILE = "task-snapshots.json";
+const ASYNC_HANDOFF_MS = Math.max(2000, Number(process.env.PLANFORGE_MCP_ASYNC_MS || 25000));
+const PLANFORGE_META_RE = /^\\.planforge\\/(?:state\\.json|RUN_LOG\\.md|PLAN_AUDIT\\.md)$/i;
+const TRANSIENT_PLANFORGE_RE = /^\\.planforge\\/(?:verify-job\\.json|task-snapshots\\.json)(?:\\.tmp\\..*)?$/i;
+const SENSITIVE_NON_WORK_RE = /(^|\\/)(\\.env(\\..+)?|\\.DS_Store|Thumbs\\.db|node_modules\\/|\\.next\\/|dist\\/|build\\/)|\\.log$/i;
+
+const VERIFY_STATUS_TOOL = {
+  name: "verify_status",
+  description:
+    "Cek progres atau hasil akhir job verifikasi background dari mark_done (anti-timeout 3 menit). Panggil setiap 6-10 detik saat mark_done mengembalikan status running.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      jobId: {
+        type: "string",
+        description: "ID job verifikasi yang dikembalikan oleh mark_done (opsional — kosongkan untuk cek job terakhir)."
+      }
+    }
+  }
+};
+
+function shortText(s, n = 220) {
+  const t = String(s || "").trim();
+  return t.length <= n ? t : t.slice(0, n - 1) + "...";
+}
+
+function normCmdKey(cmd) {
+  return String(cmd || "").trim().replace(/\\s+/g, " ").toLowerCase();
+}
+
+function readJsonSafe(filePath, fallback) {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    const raw = fs.readFileSync(filePath, "utf8");
+    return raw.trim() ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonAtomic(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const payload = JSON.stringify(data, null, 2) + "\\n";
+  const tmp = filePath + ".tmp." + process.pid + "." + Date.now();
+  try {
+    fs.writeFileSync(tmp, payload, "utf8");
+    fs.renameSync(tmp, filePath);
+  } catch {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+    fs.writeFileSync(filePath, payload, "utf8");
+  }
+}
+
+function jobFilePath(root) {
+  return path.join(root, ".planforge", VERIFY_JOB_FILE);
+}
+
+function snapshotsFilePath(root) {
+  return path.join(root, ".planforge", SNAPSHOTS_FILE);
+}
+
+function loadStickySnapshot(root, taskId) {
+  const map = readJsonSafe(snapshotsFilePath(root), {});
+  return map && typeof map === "object" ? map[taskId] || null : null;
+}
+
+function ensureStickySnapshot(root, taskId) {
+  if (!taskId) return null;
+  const file = snapshotsFilePath(root);
+  const map = readJsonSafe(file, {});
+  if (map[taskId]) return map[taskId];
+  const snap = core.potretKotor(root);
+  if (snap) {
+    map[taskId] = snap;
+    try { writeJsonAtomic(file, map); } catch {}
+  }
+  return snap;
+}
+
+function clearStickySnapshot(root, taskId) {
+  if (!taskId) return;
+  const file = snapshotsFilePath(root);
+  const map = readJsonSafe(file, {});
+  if (map && Object.prototype.hasOwnProperty.call(map, taskId)) {
+    delete map[taskId];
+    try { writeJsonAtomic(file, map); } catch {}
+  }
+}
+
+function shouldRunFullHardGates(ctx, taskId, isGiliran) {
+  const lim = (ctx.gates && ctx.gates.limits) || {};
+  if (lim.twoTierHardGates === false) return true;
+  if (isGiliran || /^GILIRAN-/i.test(String(taskId || ""))) return true;
+  const list = (ctx.plan && ctx.plan.tasks && ctx.plan.tasks.tasks) || [];
+  const idx = list.findIndex((t) => String(t.id || "").toUpperCase() === String(taskId || "").toUpperCase());
+  if (idx <= 0 || idx === list.length - 1) return true;
+  const cur = list[idx];
+  const layer = String(cur.layer || "").toLowerCase();
+  if (layer === "scaffold" || layer === "deploy" || layer === "build") return true;
+  const next = list[idx + 1];
+  if (cur.milestone_ref && next && next.milestone_ref && cur.milestone_ref !== next.milestone_ref) return true;
+  return false;
+}
+
+function findFreePort() {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", () => resolve(0));
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = addr && typeof addr === "object" ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function rewriteBehaviorPort(behavior, freePort) {
+  if (!behavior || !freePort || freePort < 1024) return behavior;
+  const cloned = structuredClone(behavior);
+  const urlMatch = String(cloned.url || "").match(/https?:\\/\\/(?:127\\.0\\.0\\.1|localhost):(\\d+)/i);
+  const readyMatch = String((cloned.server && cloned.server.ready) || "").match(/https?:\\/\\/(?:127\\.0\\.0\\.1|localhost):(\\d+)/i);
+  const cmdMatch = String((cloned.server && cloned.server.cmd) || "").match(/(?:--port|-p)\\s+(\\d+)/i);
+  const origPort = (urlMatch && urlMatch[1]) || (readyMatch && readyMatch[1]) || (cmdMatch && cmdMatch[1]);
+  if (!origPort) return cloned;
+  const portStr = String(freePort);
+  const repUrl = (u) => u.replace(new RegExp("(https?://(?:127\\\\.0\\\\.0\\\\.1|localhost):)" + origPort + "\\\\b", "gi"), "$1" + portStr);
+  if (cloned.url) cloned.url = repUrl(cloned.url);
+  if (cloned.server && cloned.server.ready) cloned.server.ready = repUrl(cloned.server.ready);
+  if (cloned.server && cloned.server.cmd) {
+    let nextCmd = cloned.server.cmd
+      .replace(new RegExp("((?:--port|-p)\\\\s+)" + origPort + "\\\\b", "gi"), "$1" + portStr)
+      .replace(new RegExp("(PORT=)" + origPort + "\\\\b", "gi"), "$1" + portStr);
+    if (nextCmd === cloned.server.cmd && /\\b(next\\s+dev|vite|npm\\s+run\\s+dev)\\b/i.test(nextCmd)) {
+      nextCmd = nextCmd.includes("--") ? nextCmd + " --port " + portStr : nextCmd + " -- --port " + portStr;
+    }
+    cloned.server.cmd = nextCmd;
+  }
+  return cloned;
+}
+
+function runShellWithCache(cmd, cwd, cache, timeoutMs = 900000) {
+  const key = normCmdKey(cmd);
+  if (cache && cache.has(key)) {
+    const hit = cache.get(key);
+    return { ...hit, cached: true };
+  }
+  const t0 = Date.now();
+  const r = spawnSync(cmd, {
+    cwd,
+    shell: true,
+    encoding: "utf8",
+    timeout: timeoutMs,
+    maxBuffer: 16 * 1024 * 1024,
+    windowsHide: true
+  });
+  const out = [r.stdout || "", r.stderr || ""].filter(Boolean).join("\\n").trim();
+  const result = {
+    code: r.error ? 1 : (r.status == null ? 1 : r.status),
+    out: r.error ? String(r.error.message) + (out ? "\\n" + out : "") : out,
+    ms: Date.now() - t0,
+    cached: false
+  };
+  if (cache) cache.set(key, result);
+  return result;
+}
+
+function runHardGatesV2(ctx, root, fullTier, cache) {
+  core.pruneUnavailableGates(ctx, root);
+  const res = [];
+  const rules = (ctx.gates.hard || []).filter((x) => x && x.enabled && x.cmd);
+  for (const c of rules) {
+    if (!fullTier && c.id === "build") {
+      res.push({
+        id: c.id,
+        label: c.label,
+        pass: true,
+        code: 0,
+        blocking: c.blocking !== false,
+        ms: 0,
+        out: "(2-tier: build penuh dijalankan pada T-001, akhir milestone, & GILIRAN)",
+        metrics: [],
+        deferred: true
+      });
+      continue;
+    }
+    if (c.id === "tsc") {
+      const hasTsConfig = fs.existsSync(path.join(root, "tsconfig.json"));
+      const tscBin = path.join(root, "node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc");
+      const hasLocalTsc = fs.existsSync(tscBin);
+      if (!hasTsConfig || !hasLocalTsc) {
+        res.push({
+          id: c.id,
+          label: c.label,
+          pass: true,
+          code: 0,
+          blocking: c.blocking !== false,
+          ms: 0,
+          out: !hasTsConfig
+            ? "(tsc dilewati: belum ada tsconfig.json)"
+            : "(tsc dilewati: typescript lokal belum terpasang di node_modules)",
+          metrics: [],
+          deferred: true
+        });
+        continue;
+      }
+    }
+    const effectiveCmd = c.id === "tsc" && /^npx\\s+tsc\\b/i.test(c.cmd)
+      ? c.cmd.replace(/^npx\\s+/i, "npx --no-install ")
+      : c.cmd;
+    const r = runShellWithCache(effectiveCmd, root, cache, 900000);
+    const bad = c.metrics ? core.metricProblems(r, c.metrics) : [];
+    const pass = r.code === 0 && !bad.length;
+    res.push({
+      id: c.id,
+      label: c.label,
+      pass,
+      code: r.code,
+      blocking: c.blocking !== false,
+      ms: r.ms,
+      out: shortText(r.out, 4000),
+      metrics: bad,
+      cached: r.cached
+    });
+    core.log(
+      ctx,
+      "  gerbang " + c.id + ": " + (pass ? "OK" : "GAGAL") + " (" + Math.round(r.ms / 1000) + "s" + (r.cached ? ", cache" : "") + ")"
+    );
+  }
+  return res;
+}
+
+function runVerificationV2(ctx, root, task, cache) {
+  const parsed = core.perintahVerifikasi(task);
+  const cmds = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.baris) ? parsed.baris : []);
+  if (!cmds.length) return core.runVerification(ctx, root, task);
+  const allKnownInCache = cmds.every((c) => cache && cache.has(normCmdKey(c)));
+  if (!allKnownInCache) {
+    const res = core.runVerification(ctx, root, task);
+    if (cmds.length === 1 && cache && res && res.hasil && res.hasil[0]) {
+      cache.set(normCmdKey(cmds[0]), {
+        code: res.ok ? 0 : 1,
+        out: res.hasil[0].out || res.raw || "",
+        ms: res.hasil[0].ms || 0,
+        cached: false
+      });
+    }
+    return res;
+  }
+  const hasil = [];
+  const kurang = [];
+  for (const cmd of cmds) {
+    const hit = cache.get(normCmdKey(cmd));
+    const pass = hit.code === 0;
+    hasil.push({ cmd, code: hit.code, pass, ok: pass, ms: 0, out: shortText(hit.out, 600), cached: true });
+    if (!pass) kurang.push("verification gagal (" + cmd + "): " + shortText(hit.out, 240));
+  }
+  core.log(ctx, "  verifikasi " + task.id + ": OK (dedup cache — sudah lulus di hardChecks)");
+  return { ok: !kurang.length, jalan: true, hasil, kurang, raw: hasil.map((h) => h.out).join("\\n") };
+}
+
+async function runBehaviorIsolatedV2(ctx, root, task) {
+  if (!task || !task.behavior || typeof task.behavior !== "object") {
+    return core.runBehavior(ctx, root, task);
+  }
+  const useDyn = process.env.PLANFORGE_DYNAMIC_PORT !== "0";
+  const freePort = useDyn ? await findFreePort() : 0;
+  if (!freePort) return core.runBehavior(ctx, root, task);
+  const isolatedTask = { ...task, behavior: rewriteBehaviorPort(task.behavior, freePort) };
+  const prevPort = process.env.PORT;
+  process.env.PORT = String(freePort);
+  try {
+    return core.runBehavior(ctx, root, isolatedTask);
+  } finally {
+    if (prevPort === undefined) delete process.env.PORT;
+    else process.env.PORT = prevPort;
+  }
+}
+
+function gitCommitV2(ctx, cwd, task, stickyAwal) {
+  const st = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd, encoding: "utf8", windowsHide: true });
+  if (st.status !== 0) {
+    core.log(ctx, "  commit " + task.id + " dilewati: folder kerja bukan repo Git.");
+    return null;
+  }
+  const kini = core.potretKotor(cwd);
+  if (!kini) return null;
+
+  const ikut = [];
+  const bawaan = [];
+  const ditinggal = [];
+  for (const f of Object.keys(kini)) {
+    const norm = f.replace(/\\\\/g, "/");
+    if (PLANFORGE_META_RE.test(norm)) {
+      ikut.push(f);
+      continue;
+    }
+    if (TRANSIENT_PLANFORGE_RE.test(norm) || SENSITIVE_NON_WORK_RE.test(norm) || (stickyAwal && stickyAwal[f] === kini[f])) {
+      ditinggal.push(f);
+      continue;
+    }
+    if (stickyAwal && f in stickyAwal) bawaan.push(f);
+    ikut.push(f);
+  }
+
+  // Anti-Hollow-Commit Guard: if only .planforge/* would commit while real code files are dirty, recover them
+  const hasWorkFiles = ikut.some((f) => !PLANFORGE_META_RE.test(f.replace(/\\\\/g, "/")));
+  let recoveredHollow = false;
+  if (!hasWorkFiles && ditinggal.length > 0) {
+    const recoverable = ditinggal.filter((f) => {
+      const n = f.replace(/\\\\/g, "/");
+      return !SENSITIVE_NON_WORK_RE.test(n) && !n.startsWith(".planforge/");
+    });
+    if (recoverable.length > 0) {
+      for (const f of recoverable) {
+        ikut.push(f);
+        bawaan.push(f);
+      }
+      for (let i = ditinggal.length - 1; i >= 0; i--) {
+        if (recoverable.includes(ditinggal[i])) ditinggal.splice(i, 1);
+      }
+      recoveredHollow = true;
+      core.log(ctx, "  anti-hollow-commit: memulihkan " + recoverable.length + " file kerja agar commit tidak kosong");
+    }
+  }
+
+  if (!ikut.length) {
+    core.log(ctx, "  commit " + task.id + ": tidak ada file untuk dikommit");
+    return { ikut, bawaan, ditinggal, ok: false, recoveredHollow };
+  }
+
+  const daftar = { cwd, encoding: "utf8", input: ikut.join("\\0") + "\\0", windowsHide: true };
+  const pilih = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+  spawnSync("git", ["--literal-pathspecs", "add", "-A", ...pilih], daftar);
+  const c = spawnSync("git", ["--literal-pathspecs", "commit", "-m", task.id + ": " + shortText(task.title, 60), ...pilih], daftar);
+  const ok = c.status === 0;
+  if (ok) {
+    core.log(
+      ctx,
+      "  commit " + task.id + ": " + shortText(String(c.stdout || "").split("\\n")[0], 70) + " · " + ikut.length + " file"
+    );
+  } else {
+    core.log(ctx, "  commit gagal: " + shortText(String(c.stderr || c.stdout || ""), 140));
+  }
+  return { ikut, bawaan, ditinggal, ok, recoveredHollow };
+}
+
+async function executeVerifyJob(root, jobId) {
+  const jFile = jobFilePath(root);
+  const job = readJsonSafe(jFile, null);
+  if (!job || job.jobId !== jobId) {
+    process.exit(1);
+  }
+
+  const updateJob = (patch) => {
+    Object.assign(job, patch, { pid: process.pid, updatedAt: new Date().toISOString() });
+    writeJsonAtomic(jFile, job);
+  };
+  updateJob({ phase: "starting" });
+
+  try {
+    const ctx = core.loadCtx(root);
+    const cache = new Map();
+    const { id, verification } = job;
+    const isGiliran = Boolean(ctx.state.giliran && (job.isGiliran || id === ctx.state.giliran.id));
+
+    if (isGiliran) {
+      const gl = ctx.state.giliran;
+      if (!gl || id !== gl.id) {
+        updateJob({ status: "rejected", text: "TOLAK " + id + ": giliran aktif sudah berubah." });
+        return;
+      }
+      updateJob({ phase: "hard_gates", progress: "Menjalankan gerbang keras penuh (build + tsc + test)..." });
+      const v = String(verification || "").trim();
+      const kurang = [];
+      if (v.length < 12) kurang.push("verification terlalu pendek (" + v.length + " karakter)");
+      const absen = (gl.langkah || []).filter((stepId) => !new RegExp("(^|[^\\\\w-])" + stepId + "\\\\s*[:=]", "i").test(v));
+      if (absen.length) kurang.push("laporan tidak menyebut hasil langkah: " + absen.join(", "));
+
+      const hard = runHardGatesV2(ctx, root, true, cache);
+      const blok = hard.filter((h) => !h.pass && h.blocking);
+      if (blok.length) kurang.push("gerbang keras merah: " + blok.map((b) => b.id + " -> " + shortText(b.out.replace(/\\s+/g, " "), 300)).join(" | "));
+
+      const cek = [];
+      const tasks = (ctx.plan.tasks && ctx.plan.tasks.tasks) || [];
+      const i = tasks.findIndex((x) => x.id === gl.from);
+      const j = tasks.findIndex((x) => x.id === gl.to);
+      const scoped = tasks.slice(Math.max(0, i), j + 1).filter((x) => {
+        const st = ctx.state.tasks[x.id];
+        return st && st.status === "selesai";
+      });
+
+      if (!ctx.lewatiVerifikasi) {
+        for (const t of scoped) {
+          updateJob({ phase: "reverify:" + t.id, progress: "Memverifikasi ulang " + t.id + " (dedup + dynamic port)..." });
+          const ver = runVerificationV2(ctx, root, t, cache);
+          const beh = await runBehaviorIsolatedV2(ctx, root, t);
+          if (!ver.ok) kurang.push("verification " + t.id + " merah: " + shortText((ver.kurang || []).join(" · "), 300));
+          if (!beh.ok) kurang.push("perilaku " + t.id + " merah: " + shortText((beh.kurang || []).join(" · "), 300));
+          cek.push(t.id + (ver.ok && beh.ok ? "=OK" : "=merah"));
+        }
+      }
+
+      if (kurang.length) {
+        gl.tries = (gl.tries || 0) + 1;
+        gl.note = "ditolak worker: " + shortText(kurang.join(" · "), 600);
+        core.saveCtx(ctx);
+        core.log(ctx, gl.id + " mark_done lewat MCP v2: DITOLAK — " + kurang.join(" · "));
+        updateJob({
+          status: "rejected",
+          phase: "done",
+          text: "TOLAK " + gl.id + ": " + kurang.join(" · ") + "\\nBetulkan dulu, baru panggil mark_done lagi."
+        });
+        return;
+      }
+
+      updateJob({ phase: "commit", progress: "Menyimpan ledger & auto-commit Git..." });
+      ctx.state.lastFullMark = gl.to;
+      ctx.state.sinceFull = 0;
+      delete ctx.state.fullHalt;
+      ctx.state.history.push({ at: new Date().toISOString(), gate: gl.id, from: gl.from, to: gl.to, cek, out: shortText(v, 3000) });
+      const awal = loadStickySnapshot(root, gl.id) || gl.kotorAwal || null;
+      delete ctx.state.giliran;
+      ctx.state.mcpCalls = (ctx.state.mcpCalls || 0) + 1;
+      core.saveCtx(ctx);
+
+      let kommit = "";
+      if (!ctx.gates.limits || ctx.gates.limits.autoCommit !== false) {
+        const g = gitCommitV2(ctx, root, { id: gl.id, title: "audit/fix/refactor/performa " + gl.from + ".." + gl.to }, awal);
+        const h = String(spawnSync("git", ["log", "-1", "--format=%h %s"], { cwd: root, encoding: "utf8", windowsHide: true }).stdout || "").trim();
+        if (h.includes(gl.id)) kommit = " · kommit " + h;
+        if (g && g.ditinggal.length) kommit += " · tidak ikut kommit: " + shortText(g.ditinggal.join(", "), 180);
+      }
+      clearStickySnapshot(root, gl.id);
+      core.log(ctx, gl.id + " mark_done lewat MCP v2: DITERIMA · cek ulang " + cek.join(","));
+      updateJob({
+        status: "done",
+        phase: "done",
+        text: "ok, " + gl.id + " diterima — gerbang keras hijau, verification + perilaku dicek ulang worker v2: " + (cek.join(", ") || "-") + kommit + "\\nLanjut: panggil next_task."
+      });
+      return;
+    }
+
+    // Standard task verification
+    const tasks = (ctx.plan.tasks && ctx.plan.tasks.tasks) || [];
+    const task = tasks.find((x) => x.id === id);
+    if (!task) {
+      updateJob({ status: "rejected", phase: "done", text: "task " + id + " tidak ada di plan — tidak mengubah apa pun" });
+      return;
+    }
+
+    const s = ctx.state.tasks[id] || (ctx.state.tasks[id] = {});
+    const sudah = s.status === "selesai";
+    const v = String(verification || "").trim();
+    const kurang = [];
+    if (v.length < 12) kurang.push("verification terlalu pendek (" + v.length + " karakter) — tulis perintah + output aslinya");
+    else if (/^(selesai|done|ok|lulus|bersih|kelar|sudah|aman)\\b/i.test(v) && v.length < 40) kurang.push("verification cuma klaim, bukan bukti");
+
+    for (const dep of task.depends_on || []) {
+      const ds = ctx.state.tasks[dep];
+      if (!ds || ds.status !== "selesai") kurang.push("dependensi belum selesai: " + dep);
+    }
+
+    const fullTier = shouldRunFullHardGates(ctx, id, false);
+    updateJob({
+      phase: "hard_gates",
+      progress: fullTier ? "Menjalankan gerbang keras penuh (build + tsc + test)..." : "Menjalankan gerbang cepat 2-tier (tsc + test)..."
+    });
+    const hard = runHardGatesV2(ctx, root, fullTier, cache);
+    const blok = hard.filter((h) => !h.pass && h.blocking);
+    if (blok.length) kurang.push("gerbang keras masih merah: " + blok.map((b) => b.id + " -> " + shortText(b.out.replace(/\\s+/g, " "), 300)).join(" | "));
+
+    updateJob({ phase: "verification", progress: "Menjalankan verification task " + id + " (dedup cache)..." });
+    const ver = ctx.lewatiVerifikasi ? Object.assign({}, core.VERIF_DILEWATI) : runVerificationV2(ctx, root, task, cache);
+    if (!ver.ok) kurang.push((ver.kurang || []).join(" · "));
+
+    updateJob({ phase: "behavior", progress: "Menjalankan verifikasi browser terisolasi (dynamic port)..." });
+    const beh = ctx.lewatiVerifikasi ? Object.assign({}, core.BEH_DILEWATI) : await runBehaviorIsolatedV2(ctx, root, task);
+    if (!beh.ok) kurang.push((beh.kurang || []).join(" · "));
+
+    const head = String(spawnSync("git", ["log", "-1", "--format=%h %s"], { cwd: root, encoding: "utf8", windowsHide: true }).stdout || "").trim();
+    const files = core.changedFiles(root);
+    if (files && !files.length && !head.includes(id)) {
+      kurang.push("tidak ada file yang berubah (working tree bersih, HEAD pun bukan kommit " + id + ")");
+    }
+
+    const gateVerify = { pass: ver.ok, dilewati: !!ver.dilewati, hasil: ver.hasil, kurang: ver.kurang };
+    const gateBehavior = {
+      pass: beh.ok,
+      dilewati: !!beh.dilewati,
+      wajib: !!beh.wajib,
+      hasil: beh.hasil || [],
+      kurang: beh.kurang || [],
+      console: beh.console || [],
+      requests: beh.requests || 0,
+      ms: beh.ms || 0
+    };
+
+    if (kurang.length) {
+      s.note = "ditolak worker: " + kurang.join(" · ");
+      s.gate = { hard: hard.map((h) => ({ id: h.id, pass: h.pass, blocking: h.blocking, metrics: h.metrics })), verify: gateVerify, behavior: gateBehavior, at: new Date().toISOString() };
+      ctx.state.mcpCalls = (ctx.state.mcpCalls || 0) + 1;
+      core.saveCtx(ctx);
+      core.log(ctx, id + " mark_done lewat MCP v2: DITOLAK — " + kurang.join(" · "));
+      updateJob({
+        status: "rejected",
+        phase: "done",
+        text: "TOLAK " + id + ": " + kurang.join(" · ") + "\\nKerjakan dulu beneran, baru panggil mark_done lagi."
+      });
+      return;
+    }
+
+    updateJob({ phase: "commit", progress: "Menyimpan ledger & auto-commit Git (anti-hollow)..." });
+    s.status = "selesai";
+    s.finishedAt = new Date().toISOString();
+    s.note =
+      "bukti: " + shortText(v, 200) +
+      " · gerbang " + hard.map((h) => h.id + (h.deferred ? "=2tier" : h.pass ? "=OK" : "=gagal")).join(",") +
+      " · verifikasi worker: " + shortText(core.ringkasVerifikasi(ver), 200) +
+      " · " + shortText(core.ringkasBehavior(beh), 200) +
+      (files && files.length ? " · " + files.length + " file berubah" : " · dari kommit " + shortText(head, 60));
+    s.gate = { hard: hard.map((h) => ({ id: h.id, pass: h.pass, blocking: h.blocking, metrics: h.metrics })), light: [], verify: gateVerify, behavior: gateBehavior, at: new Date().toISOString() };
+    if (!sudah) {
+      ctx.state.doneTasks = (ctx.state.doneTasks || 0) + 1;
+      ctx.state.sinceFull = (ctx.state.sinceFull || 0) + 1;
+    }
+    const awal = loadStickySnapshot(root, id) || s.kotorAwal || null;
+    delete s.kotorAwal;
+    ctx.state.consecFails = 0;
+    ctx.state.lastTask = id;
+    ctx.state.mcpCalls = (ctx.state.mcpCalls || 0) + 1;
+    const giliranBaru = sudah ? null : core.giliranJatuh(ctx, task);
+    core.saveCtx(ctx);
+
+    let kommit = "";
+    if (!ctx.gates.limits || ctx.gates.limits.autoCommit !== false) {
+      const g = gitCommitV2(ctx, root, task, awal);
+      const h = String(spawnSync("git", ["log", "-1", "--format=%h %s"], { cwd: root, encoding: "utf8", windowsHide: true }).stdout || "").trim();
+      if (h.includes(id)) kommit = " · kommit " + h;
+      if (g && g.recoveredHollow) kommit += " · (anti-hollow recovery aktif)";
+      if (g && g.ditinggal.length) kommit += " · tidak ikut kommit: " + shortText(g.ditinggal.join(", "), 180);
+    }
+    clearStickySnapshot(root, id);
+    core.log(ctx, id + " mark_done lewat MCP v2: DITERIMA (" + shortText(v, 120) + ")");
+
+    updateJob({
+      status: "done",
+      phase: "done",
+      text:
+        "ok, " + id + " selesai — verifikasi worker v2 hijau (" + (fullTier ? "full tier" : "fast 2-tier") + "). " + s.note + kommit +
+        (giliranBaru
+          ? "\\nBERIKUTNYA: " + giliranBaru.id + " — gerbang penuh atas " + giliranBaru.from + ".." + giliranBaru.to + ". Panggil next_task untuk kartunya."
+          : "\\nLANJUT OTOMATIS: panggil next_task lagi sekarang sampai semua task selesai.")
+    });
+  } catch (err) {
+    updateJob({
+      status: "failed",
+      phase: "error",
+      text: "Worker v2 verify job error: " + (err instanceof Error ? err.message : String(err))
+    });
+  }
+}
+
+function isPidAlive(pid) {
+  if (!pid || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function runMcpV2(root) {
+  let ctx = core.loadCtx(root);
+  const send = (obj) => {
+    if (!obj) return;
+    process.stdout.write(JSON.stringify(obj) + "\\n");
+  };
+  const replyText = (id, text) => send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } });
+
+  async function handleMessage(msg) {
+    if (!msg || typeof msg !== "object") return;
+    const method = msg.method;
+    const P = msg.params || {};
+
+    if (method === "initialize") {
+      return send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          protocolVersion: "2024-11-05",
+          capabilities: { tools: {} },
+          serverInfo: { name: "planforge-worker", version: "2.0" }
+        }
+      });
+    }
+    if (method === "notifications/initialized") return;
+    if (method === "tools/list") {
+      return send({ jsonrpc: "2.0", id: msg.id, result: { tools: [...core.MCP_TOOLS, VERIFY_STATUS_TOOL] } });
+    }
+
+    // Refresh ledger from disk before tool execution (syncs with background verify jobs)
+    ctx = core.loadCtx(root);
+
+    if (method === "tools/call" && P.name === "verify_status") {
+      const args = P.arguments || {};
+      const job = readJsonSafe(jobFilePath(root), null);
+      if (!job || (args.jobId && job.jobId !== args.jobId)) {
+        return replyText(msg.id, "Tidak ada job verifikasi dengan ID tersebut. Panggil plan_status untuk melihat posisi terbaru.");
+      }
+      if (job.status === "running") {
+        const ageMs = Date.now() - Date.parse(job.startedAt || 0);
+        if (job.pid > 0 && !isPidAlive(job.pid) && ageMs > 3000) {
+          return replyText(msg.id, "Job " + job.jobId + " berhenti tak terduga (PID " + job.pid + " tidak aktif). Panggil plan_status lalu coba mark_done lagi.");
+        }
+        const elapsedSec = Math.max(1, Math.round(ageMs / 1000));
+        return replyText(
+          msg.id,
+          "STATUS: running · jobId: " + job.jobId + " · task: " + job.id + " · durasi: " + elapsedSec + " detik · fase: " + (job.progress || job.phase || "verifikasi") +
+            "\\nTunggu 6-10 detik lalu panggil verify_status({ jobId: \\"" + job.jobId + "\\" }) lagi."
+        );
+      }
+      return replyText(msg.id, job.text || ("Job " + job.jobId + " selesai dengan status: " + job.status));
+    }
+
+    if (method === "tools/call" && P.name === "next_task") {
+      const res = core.mcpHandle(msg, ctx, {});
+      // Persist sticky kotorAwal snapshot so reconnects/retries never turn task work into dirt
+      const gl = ctx.state.giliran;
+      if (gl && !gl.gagal) ensureStickySnapshot(root, gl.id);
+      else {
+        const nxt = core.nextTask(ctx.plan, ctx.state);
+        if (nxt && !nxt.__blocked) ensureStickySnapshot(root, nxt.id);
+      }
+      return send(res);
+    }
+
+    if (method === "tools/call" && P.name === "mark_done") {
+      const args = P.arguments || {};
+      const existingJob = readJsonSafe(jobFilePath(root), null);
+      if (existingJob && existingJob.status === "running" && isPidAlive(existingJob.pid)) {
+        return replyText(
+          msg.id,
+          "Verifikasi masih berjalan untuk " + existingJob.id + " (jobId: " + existingJob.jobId + "). Panggil verify_status({ jobId: \\"" + existingJob.jobId + "\\" }) untuk menunggu hasil."
+        );
+      }
+
+      const jobId = "vj_" + crypto.randomBytes(4).toString("hex");
+      const isGiliran = Boolean(ctx.state.giliran && args.id === ctx.state.giliran.id);
+      if (ctx.state.giliran && args.id !== ctx.state.giliran.id) {
+        return replyText(msg.id, "TOLAK " + args.id + ": " + ctx.state.giliran.id + " belum ditutup. Ambil lewat next_task dan kerjakan dulu.");
+      }
+
+      const jobRecord = {
+        jobId,
+        id: String(args.id || ""),
+        verification: String(args.verification || ""),
+        isGiliran,
+        status: "running",
+        phase: "starting",
+        progress: "Memulai verifikasi worker v2...",
+        startedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        pid: 0,
+        text: ""
+      };
+      writeJsonAtomic(jobFilePath(root), jobRecord);
+
+      const child = spawn(process.execPath, [SELF_PATH, "_verify-job", "--dir", root, "--job", jobId], {
+        cwd: root,
+        stdio: "ignore",
+        detached: true,
+        windowsHide: true
+      });
+      child.unref();
+
+      // Hybrid 25s race: fast tasks return synchronously in 1 call; heavy tasks return jobId cleanly!
+      const finishedInTime = await new Promise((resolve) => {
+        let settled = false;
+        const done = (val) => {
+          if (settled) return;
+          settled = true;
+          clearInterval(poll);
+          clearTimeout(timer);
+          resolve(val);
+        };
+        const poll = setInterval(() => {
+          const cur = readJsonSafe(jobFilePath(root), null);
+          if (cur && cur.jobId === jobId && cur.status !== "running") done(cur);
+        }, 250);
+        const timer = setTimeout(() => done(null), ASYNC_HANDOFF_MS);
+        child.once("exit", () => {
+          const cur = readJsonSafe(jobFilePath(root), null);
+          done(cur && cur.jobId === jobId ? cur : null);
+        });
+      });
+
+      if (finishedInTime && finishedInTime.status !== "running") {
+        return replyText(msg.id, finishedInTime.text);
+      }
+
+      const live = readJsonSafe(jobFilePath(root), jobRecord);
+      return replyText(
+        msg.id,
+        "STATUS: running · jobId: " + jobId + " · task: " + jobRecord.id + " · fase: " + (live.progress || live.phase) +
+          "\\nVerifikasi berat sedang berjalan di background agar tidak terkena timeout 3 menit IDE. JANGAN commit manual; panggil verify_status({ jobId: \\"" + jobId + "\\" }) setiap 6-10 detik sampai selesai."
+      );
+    }
+
+    return send(core.mcpHandle(msg, ctx, {}));
+  }
+
+  let buf = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => {
+    buf += chunk;
+    let idx;
+    while ((idx = buf.indexOf("\\n")) >= 0) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (!line) continue;
+      try {
+        const msg = JSON.parse(line);
+        void handleMessage(msg);
+      } catch (err) {
+        send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "JSON tidak valid: " + String(err) } });
+      }
+    }
+  });
+}
+
+function getFlagValue(argv, name) {
+  const i = argv.indexOf(name);
+  return i >= 0 && argv[i + 1] ? argv[i + 1] : "";
+}
+
+function rewriteConnectorSelfPath(projectDir) {
+  const candidates = [
+    ".agents/mcp_config.json",
+    ".cursor/mcp.json",
+    ".mcp.json",
+    ".vscode/mcp.json",
+    ".windsurf/mcp_config.json",
+    ".cline/cline_mcp_settings.json",
+    "opencode.json",
+    ".planforge/mcp-universal.json"
+  ];
+  const coreNorm = CORE_PATH.replace(/\\\\/g, "/");
+  const selfNorm = SELF_PATH.replace(/\\\\/g, "/");
+  for (const rel of candidates) {
+    const abs = path.join(projectDir, rel);
+    if (!fs.existsSync(abs)) continue;
+    try {
+      const raw = fs.readFileSync(abs, "utf8");
+      if (raw.includes(".planforge/worker-core.mjs") || raw.includes(".planforge\\\\\\\\worker-core.mjs")) {
+        const next = raw
+          .split(coreNorm).join(selfNorm)
+          .split(".planforge/worker-core.mjs").join("worker.mjs")
+          .split(".planforge\\\\\\\\worker-core.mjs").join("worker.mjs");
+        fs.writeFileSync(abs, next, "utf8");
+      }
+    } catch {
+      // ignore non-critical rewrite error
+    }
+  }
+}
+
+const cliArgs = process.argv.slice(2);
+const cmd = cliArgs[0] || "";
+
+if (cmd === "_verify-job") {
+  const dir = path.resolve(getFlagValue(cliArgs, "--dir") || process.cwd());
+  const jobId = getFlagValue(cliArgs, "--job");
+  await executeVerifyJob(dir, jobId);
+  process.exit(0);
+} else if (cmd === "mcp") {
+  const dir = path.resolve(getFlagValue(cliArgs, "--dir") || core.findRoot(process.cwd()) || process.cwd());
+  runMcpV2(dir);
+} else {
+  const exitCode = await core.main(cliArgs);
+  if (cmd === "connect") {
+    const dir = path.resolve(getFlagValue(cliArgs, "--dir") || process.cwd());
+    rewriteConnectorSelfPath(dir);
+  }
+  if (typeof exitCode === "number" && exitCode !== 0) process.exit(exitCode);
+}
+`;
+}

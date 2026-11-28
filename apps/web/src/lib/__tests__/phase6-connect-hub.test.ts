@@ -65,11 +65,10 @@ test("phase6 bundle & PKZIP: builds .planforge files, injects Watchlist, and pac
   const workerGates = toWorkerGatesJson(gates) as {
     hard: Array<{ id: string }>;
     reviews: Array<{ id: string; enabled: boolean; prompt: string }>;
-    fullGates: Array<{ id: string; enabled: boolean; prompt: string }>;
     limits: { fullEvery: number; autoCommit: boolean };
     agent?: unknown;
   };
-  const watchGate = workerGates.fullGates.find((g) => g.id === "watch");
+  const watchGate = workerGates.reviews.find((g) => g.id === "watch");
   assert.ok(watchGate && watchGate.enabled);
   assert.ok(watchGate.prompt.includes("integer Rupiah"));
   assert.equal(workerGates.limits.fullEvery, 2, "limits.fullEvery must default to 2 inside limits for worker.mjs");

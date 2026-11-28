@@ -11,6 +11,7 @@ import { buildPlanOwnerFilter, verifyOwnedPlan } from "@/lib/plan-history";
 import { formatSafeServerError, isLocalFsBridgeAllowed, validateSafeProjectPath } from "@/lib/security";
 import {
   buildKickoffPromptV2,
+  buildLeanMcpRulesMarkdown,
   buildMcpSnippetV2,
   buildPlanforgeBundleFiles,
   CONNECT_AGENTS,
@@ -22,6 +23,7 @@ import {
 } from "@/lib/plan-engine/connect-bundle";
 import { evaluatePlanHealthV2 } from "@/lib/plan-engine/health";
 import { runWorkerDiagnostics } from "@/lib/plan-engine/worker-diagnostics";
+import { buildWorkerV2SupervisorScript } from "@/lib/plan-engine/worker-v2";
 import {
   parseBriefDoc,
   parsePrdDoc,
@@ -205,24 +207,59 @@ export async function POST(req: Request) {
       filesWritten.push(file.path);
     }
 
-    // Copy real worker.mjs from repo root and run `node worker.mjs connect <agentKey> --dir <projectDir>`
+    // Auto-isolate Git per project folder so parent repos (with sibling projects) never pollute potretKotor
+    const localGitDir = path.join(projectDir, ".git");
+    if (!fs.existsSync(localGitDir)) {
+      try {
+        await execFileAsync("git", ["init"], { cwd: projectDir, timeout: 10000, windowsHide: true });
+        prepared.autoFixes.push(
+          "Menginisialisasi repo Git mandiri (.git) di folder proyek agar terisolasi dari folder induk"
+        );
+        filesWritten.push(".git/ (repo mandiri)");
+      } catch {
+        // git may not be installed; continue cleanly
+      }
+    }
+
+    // Deploy PlanForge Worker v2 Supervisor:
+    // - .planforge/worker-core.mjs = exact untouched root worker.mjs core
+    // - worker.mjs = v2 Supervisor (Async MCP verify_status, command dedup, 2-tier hard gates, sticky git, dynamic port)
     const rootWorker = findRootWorkerFile();
     let cliOutput = "";
     if (rootWorker) {
+      const targetCoreWorker = path.join(projectDir, ".planforge", "worker-core.mjs");
+      fs.mkdirSync(path.dirname(targetCoreWorker), { recursive: true });
+      fs.copyFileSync(rootWorker, targetCoreWorker);
+      filesWritten.push(".planforge/worker-core.mjs");
+
       const targetWorker = path.join(projectDir, "worker.mjs");
-      fs.copyFileSync(rootWorker, targetWorker);
-      filesWritten.push("worker.mjs");
+      fs.writeFileSync(targetWorker, buildWorkerV2SupervisorScript(), "utf8");
+      filesWritten.push("worker.mjs (Engine v2)");
 
       try {
         const { stdout, stderr } = await execFileAsync(
           process.execPath,
           [targetWorker, "connect", agentKey, "--dir", projectDir],
-          { cwd: projectDir, timeout: 15000 }
+          { cwd: projectDir, timeout: 15000, windowsHide: true }
         );
         cliOutput = [stdout, stderr].filter(Boolean).join("\n").trim();
       } catch (err) {
         cliOutput = err instanceof Error ? err.message : String(err);
       }
+    }
+
+    // Write concise, IDE/MCP-focused rules file (without noisy CLI runner flags)
+    const agent = CONNECT_AGENTS[agentKey];
+    if (agent?.rules) {
+      const rulesTarget = path.join(projectDir, agent.rules);
+      fs.mkdirSync(path.dirname(rulesTarget), { recursive: true });
+      const leanRules = buildLeanMcpRulesMarkdown({
+        projectDir,
+        agentKey,
+        projectName: readyBundle.prd?.project_name || readyBundle.brief?.project_name
+      });
+      fs.writeFileSync(rulesTarget, leanRules, "utf8");
+      if (!filesWritten.includes(agent.rules)) filesWritten.push(agent.rules);
     }
 
     // Run real pre-flight `worker.mjs audit` + `doctor` + safe auto-refresh of any stale connector for THIS folder
@@ -232,7 +269,6 @@ export async function POST(req: Request) {
 
     const fingerprint = planFingerprintV2(readyBundle);
     const serverName = mcpServerNameV2(projectDir);
-    const agent = CONNECT_AGENTS[agentKey];
     const mcpSnippet = buildMcpSnippetV2(projectDir, agentKey);
     const kickoffPrompt = buildKickoffPromptV2(projectDir, agentKey);
 

@@ -63,6 +63,10 @@ export const CHECK_TYPE_ALIASES: Record<string, BehaviorCheckType> = {
 export const UI_FILE_RE = /(\.html?|\.css|\.vue|\.svelte|\.jsx|\.tsx)\b|(^|\/)(templates|static|public|assets)\//i;
 export const UI_WORD_RE = /\b(browser|halaman|layar|viewport|responsif|mobile|tombol|klik|click|grafik|chart|canvas|frontend|dom)\b/i;
 export const SCAFFOLD_TITLE_RE = /scaffold|kerangka|skeleton|setup|inisial|struktur dasar|bootstrap|bangun dasar/i;
+export const MANIFEST_FILE_RE =
+  /(^|\/)(package\.json|pyproject\.toml|Cargo\.toml|go\.mod|pom\.xml|build\.gradle|vite\.config\.[cm]?[jt]s|next\.config\.[cm]?[jt]s|astro\.config\.[cm]?[jt]s|tsconfig\.json)$/i;
+export const ASSUMES_EXISTING_STARTER_RE =
+  /(berbasis\s+starter\s+yang\s+sudah\s+ada|di\s+atas\s+starter\s+yang\s+sudah\s+ada|starter\s+(?:sudah|telah)\s+(?:tersedia|ada)|existing\s+starter\s+project)/i;
 export const NEEDS_BUILD_RE = /\bnpm run\b|\byarn\b|\bpnpm\b|\bvite\b|next build|\btsc\b/i;
 
 const STANDARD_NPM_SCRIPTS = new Set(["dev", "build", "test", "preview", "start", "typecheck", "lint"]);
@@ -98,10 +102,27 @@ export function isUiTask(t: Partial<TaskItem> | null | undefined): boolean {
   return UI_WORD_RE.test(text);
 }
 
+/**
+ * Returns true ONLY when a task genuinely bootstraps project foundations on an empty folder
+ * (not a UI/feature task that merely mentions "kerangka" in prose or assumes an existing starter).
+ */
 export function isScaffoldTask(t: Partial<TaskItem> | null | undefined): boolean {
   if (!t) return false;
-  const titleDesc = `${t.title || ""} ${t.description || ""}`;
-  return SCAFFOLD_TITLE_RE.test(titleDesc);
+  const title = String(t.title || "");
+  const desc = String(t.description || "");
+  const prompt = String(t.agent_prompt || "");
+  const fullText = `${title} ${desc} ${prompt}`;
+  if (ASSUMES_EXISTING_STARTER_RE.test(fullText)) return false;
+
+  const files = Array.isArray(t.files_or_areas)
+    ? t.files_or_areas.map((f) => String(f || "").replace(/\\/g, "/"))
+    : [];
+  const touchesManifest = files.some((f) => MANIFEST_FILE_RE.test(f));
+
+  if (t.layer === "scaffold") {
+    return touchesManifest || SCAFFOLD_TITLE_RE.test(`${title} ${desc}`);
+  }
+  return SCAFFOLD_TITLE_RE.test(title) && touchesManifest;
 }
 
 export function validateTaskBehavior(t: Partial<TaskItem> | null | undefined): string[] {
@@ -246,7 +267,7 @@ export function inferProjectRuntime(prd?: PrdDoc | null): InferredRuntime {
       port: 5173,
       baseUrl: "http://127.0.0.1:5173",
       devCmd: "npm run dev -- --host 127.0.0.1 --port 5173",
-      scaffoldFiles: ["package.json", ".gitignore", "tsconfig.json", "vite.config.ts"],
+      scaffoldFiles: ["package.json", ".gitignore", "tsconfig.json", "vite.config.ts", "index.html"],
       stackLabel: "Vite + TypeScript"
     };
   }
@@ -729,13 +750,24 @@ export function ensureWorkerReadyPlan(
       idMap.set(t.id.toUpperCase(), `T-${String(idx + 2).padStart(3, "0")}`);
     });
 
+    const cleanStarterAssumption = (text: string): string =>
+      text
+        .replace(ASSUMES_EXISTING_STARTER_RE, "di atas scaffold proyek dari T-001")
+        .trim();
+
     const shifted: TaskItem[] = tasks.map((t, idx) => {
       const newId = `T-${String(idx + 2).padStart(3, "0")}`;
       const mappedDeps = (t.depends_on || []).map((d) => idMap.get(d.toUpperCase()) || d);
       if (idx === 0 && !mappedDeps.includes("T-001")) {
         mappedDeps.unshift("T-001");
       }
-      return { ...t, id: newId, depends_on: [...new Set(mappedDeps)] };
+      return {
+        ...t,
+        id: newId,
+        description: cleanStarterAssumption(t.description || ""),
+        agent_prompt: cleanStarterAssumption(t.agent_prompt || ""),
+        depends_on: [...new Set(mappedDeps)]
+      };
     });
 
     const stackSummary = (next.prd?.tech_stack || [])
@@ -758,18 +790,18 @@ export function ensureWorkerReadyPlan(
       status: "belum mulai",
       priority: "utama",
       layer: "scaffold",
-      description: `Menyiapkan struktur dasar proyek (${stackSummary || runtime.stackLabel}): package.json dengan skrip dev/build/test, .gitignore, konfigurasi TypeScript/bundler, serta entry point minimal agar build awal hijau.`,
+      description: `Folder proyek masih kosong (belum ada starter di disk). Siapkan struktur dasar proyek dari nol (${stackSummary || runtime.stackLabel}): package.json dengan skrip dev, build, dan test, .gitignore, konfigurasi TypeScript/bundler, serta entry point minimal lalu jalankan npm install agar build awal hijau.`,
       files_or_areas: [...runtime.scaffoldFiles],
       acceptance_criteria: [
-        "File package.json tersedia lengkap dengan skrip dev dan build serta dependensi inti terpasang.",
+        "File package.json tersedia lengkap dengan skrip dev, build, dan test serta dependensi inti sudah terpasang lewat npm install.",
         "File .gitignore mengabaikan node_modules/, dist/, dan folder build sementara.",
         "Perintah npm run build berhasil dengan exit code 0."
       ],
       verification: "npm run build",
-      agent_prompt: `Inisialisasi kerangka dasar proyek (${stackSummary || runtime.stackLabel}) pada folder kosong: buat package.json (skrip dev & build), .gitignore, konfigurasi TypeScript/bundler, dan entry point minimal tanpa menulis fitur bisnis terlebih dahulu. Pastikan npm run build lulus.`,
+      agent_prompt: `Folder proyek ini MASIH KOSONG (tidak ada starter di disk — WAJIB bangun dari nol, jangan memanggil mark_blocked karena folder kosong). Inisialisasi kerangka dasar proyek (${stackSummary || runtime.stackLabel}): buat package.json (lengkapi skrip dev, build, dan test), .gitignore, konfigurasi TypeScript/bundler, dan entry point minimal tanpa menulis fitur bisnis terlebih dahulu. Jalankan npm install lalu pastikan npm run build lulus.`,
       depends_on: [],
       size: "S",
-      agent_hint: "Jaga scaffold tetap minimal dan bersih sesuai tech_stack PRD agar task berikutnya langsung fokus membangun fitur."
+      agent_hint: "Dilarang menyetel ignoreBuildErrors: true. Jaga scaffold tetap minimal dan bersih sesuai tech_stack PRD agar T-002 dan seterusnya langsung fokus membangun fitur."
     };
 
     next.tasks = { tasks: [scaffoldTask, ...shifted] };

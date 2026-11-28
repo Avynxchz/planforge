@@ -45,7 +45,8 @@ export const STARTER_BLUEPRINTS: Record<Exclude<StarterBlueprintId, "">, Starter
     forbiddenSubstitutions: [/\b(laravel|django|flask|rails|mongodb)\b/i],
     lockPromptLines: [
       "STARTER TERKUNCI: Starter Monorepo (apps/customer untuk pengguna publik ringan, apps/admin untuk kasir/staff, apps/api Node.js modular + Drizzle ORM + PostgreSQL, packages/shared untuk tipe & validasi bersama).",
-      "Stack ini bersifat TETAP; pisahkan rute/komponen customer dan admin ke masing-masing app di dalam monorepo."
+      "Stack ini bersifat TETAP; pisahkan rute/komponen customer dan admin ke masing-masing app di dalam monorepo.",
+      "Folder proyek dimulai KOSONG (tidak ada file starter fisik di disk): WAJIB jadikan T-001 sebagai task scaffold penuh dari nol (package.json, workspace config, .gitignore) dan DILARANG menulis 'berbasis starter yang sudah ada'."
     ],
     installPrompt:
       "Inisialisasi struktur monorepo (apps/customer, apps/admin, apps/api, packages/shared) sesuai Folder Blueprint di .planforge/plan.json, pasang dependensi workspace, lalu verifikasi lewat plan_status."
@@ -62,7 +63,8 @@ export const STARTER_BLUEPRINTS: Record<Exclude<StarterBlueprintId, "">, Starter
     forbiddenSubstitutions: [/\b(flutter|kotlin|swiftui|laravel|django)\b/i],
     lockPromptLines: [
       "STARTER TERKUNCI: Starter Mobile Expo (Expo React Native + Expo Router di apps/mobile, Express/Hono + Drizzle ORM + Better Auth di apps/api).",
-      "Stack ini bersifat TETAP; seluruh ID relasi memakai TEXT/UUID yang konsisten dengan Better Auth."
+      "Stack ini bersifat TETAP; seluruh ID relasi memakai TEXT/UUID yang konsisten dengan Better Auth.",
+      "Folder proyek dimulai KOSONG (tidak ada file starter fisik di disk): WAJIB jadikan T-001 sebagai task scaffold penuh dari nol (package.json, konfigurasi Expo & API, .gitignore) dan DILARANG menulis 'berbasis starter yang sudah ada'."
     ],
     installPrompt:
       "Inisialisasi workspace apps/mobile (Expo TypeScript) dan apps/api (Express/Drizzle) sesuai Folder Blueprint PlanForge, lalu cek plan_status sebelum mulai T-001."
@@ -79,7 +81,8 @@ export const STARTER_BLUEPRINTS: Record<Exclude<StarterBlueprintId, "">, Starter
     forbiddenSubstitutions: [/\b(next\.js|nuxt|laravel|django|mongodb)\b/i],
     lockPromptLines: [
       "STARTER TERKUNCI: Starter TanStack Start (TanStack Router, Server Functions, Drizzle ORM, PostgreSQL, Tailwind CSS).",
-      "Stack ini bersifat TETAP; manfaatkan server functions / API routes TanStack Start secara konsisten."
+      "Stack ini bersifat TETAP; manfaatkan server functions / API routes TanStack Start secara konsisten.",
+      "Folder proyek dimulai KOSONG (tidak ada file starter fisik di disk): WAJIB jadikan T-001 sebagai task scaffold penuh dari nol (package.json, tsconfig.json, .gitignore, konfigurasi build) dan DILARANG menulis 'berbasis starter yang sudah ada'."
     ],
     installPrompt:
       "Inisialisasi proyek TanStack Start + Drizzle + Tailwind sesuai Folder Blueprint PlanForge, lalu jalankan plan_status sebelum mengerjakan T-001."
@@ -96,7 +99,8 @@ export const STARTER_BLUEPRINTS: Record<Exclude<StarterBlueprintId, "">, Starter
     forbiddenSubstitutions: [/\b(postgresql|postgres|mysql|prisma|drizzle|express|fastapi|django|laravel|better\s?auth)\b/i],
     lockPromptLines: [
       "STARTER TERKUNCI: Starter Static Web / 3D Canvas (Vite + TypeScript + Three.js/Canvas + LocalStorage). TANPA backend dan TANPA database server.",
-      "WAJIB set storage_mode='local_storage', kosongkan data_schema dan api_contracts, dan simpan seluruh state di local_storage_schema."
+      "WAJIB set storage_mode='local_storage', kosongkan data_schema dan api_contracts, dan simpan seluruh state di local_storage_schema.",
+      "Folder proyek dimulai KOSONG (tidak ada file starter fisik di disk): WAJIB jadikan T-001 sebagai task scaffold penuh dari nol (package.json dengan skrip dev/build/test, vite.config.ts, tsconfig.json, index.html, .gitignore) dan DILARANG menulis 'berbasis starter yang sudah ada'."
     ],
     installPrompt:
       "Inisialisasi proyek Vite + TypeScript (static client-only, tanpa backend) sesuai Folder Blueprint PlanForge, lalu cek plan_status sebelum mengerjakan T-001."

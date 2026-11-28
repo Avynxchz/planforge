@@ -3,11 +3,14 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  buildLeanMcpRulesMarkdown,
   buildPlanforgeBundleFiles,
+  CONNECT_AGENTS,
   createZipBuffer,
   defaultGatesConfig,
   type GatesConfigV2
 } from "@/lib/plan-engine/connect-bundle";
+import { buildWorkerV2SupervisorScript } from "@/lib/plan-engine/worker-v2";
 import {
   parseBriefDoc,
   parsePrdDoc,
@@ -79,8 +82,24 @@ export async function POST(req: Request) {
     const workerPath = findRootWorkerFile();
     if (workerPath) {
       zipEntries.push({
-        name: "worker.mjs",
+        name: ".planforge/worker-core.mjs",
         content: fs.readFileSync(workerPath)
+      });
+      zipEntries.push({
+        name: "worker.mjs",
+        content: buildWorkerV2SupervisorScript()
+      });
+    }
+
+    const agentInfo = CONNECT_AGENTS[input.agentKey];
+    if (agentInfo?.rules) {
+      zipEntries.push({
+        name: agentInfo.rules,
+        content: buildLeanMcpRulesMarkdown({
+          projectDir: input.projectDir || "<folder-proyek>",
+          agentKey: input.agentKey,
+          projectName: bundle.prd?.project_name || bundle.brief?.project_name
+        })
       });
     }
 

@@ -142,6 +142,7 @@ export function defaultGatesConfig(agent = "agy"): GatesConfigV2 {
     agent,
     watchlist: [
       "Pastikan tidak ada error TypeScript, import putus, atau console error saat build & runtime.",
+      "Dilarang menyetel typescript.ignoreBuildErrors: true atau eslint.ignoreDuringBuilds: true di next.config.* atau konfigurasi build.",
       "Pastikan tampilan responsif di mobile (360px) dan desktop tanpa horizontal overflow.",
       "Jangan menyimpan secret/API key secara hardcode di kode frontend."
     ],
@@ -198,20 +199,43 @@ export function defaultGatesConfig(agent = "agy"): GatesConfigV2 {
 }
 
 /**
- * Recommends a safe `fullEvery` cadence so GILIRAN re-verification stays comfortably under
- * the 3-minute IDE MCP RPC timeout:
- * - Heavy SSR apps (Next.js/Nuxt/Remix with ~30s dev server per route): `1` (2 tasks per GILIRAN, ~90s).
- * - Fast Vite/static/non-UI apps: `2` (3 tasks per GILIRAN, ~45-65s).
+ * Detects whether the planned project uses TypeScript so `tsc --noEmit` can be enabled
+ * automatically in gates.json (closing the `ignoreBuildErrors: true` loophole).
  */
-export function recommendedFullEvery(bundle?: PlanBundle | null, starterId = ""): number {
+export function isTypeScriptProject(bundle?: PlanBundle | null, starterId = ""): boolean {
   if (
     starterId === "nextjs-fullstack" ||
     starterId === "monorepo-fnb" ||
-    isHeavySsrProject(bundle?.prd, bundle?.tasks?.tasks)
+    starterId === "mobile-expo" ||
+    starterId === "tanstack-start" ||
+    starterId === "static-3d-web"
   ) {
-    return 1;
+    return true;
   }
-  return 2;
+  const stack = (bundle?.prd?.tech_stack || []).map((s) => `${s.layer} ${s.decision}`).join(" ");
+  const tree = (bundle?.prd?.folder_tree || []).map((f) => f.path).join(" ");
+  const files = (bundle?.tasks?.tasks || []).flatMap((t) => t.files_or_areas || []).join(" ");
+  return /\btypescript\b|tsconfig\.json|\.tsx?\b/i.test(`${stack} ${tree} ${files}`);
+}
+
+/**
+ * Recommends a safe `fullEvery` cadence:
+ * - Legacy sync MCP (`v2Async: false`): Heavy SSR `1`, fast Vite/static `2`.
+ * - Worker v2 Async + 2-Tier Hard Gates (`v2Async: true`): Heavy SSR `4`, fast Vite/static `5`.
+ */
+export function recommendedFullEvery(
+  bundle?: PlanBundle | null,
+  starterId = "",
+  opts?: { v2Async?: boolean }
+): number {
+  const isHeavy =
+    starterId === "nextjs-fullstack" ||
+    starterId === "monorepo-fnb" ||
+    isHeavySsrProject(bundle?.prd, bundle?.tasks?.tasks);
+  if (opts?.v2Async) {
+    return isHeavy ? 4 : 5;
+  }
+  return isHeavy ? 1 : 2;
 }
 
 /**
@@ -423,9 +447,50 @@ export function exportTasksToMarkdown(tasksDoc?: TasksDoc | null, projectName = 
   return lines.join("\n").trim();
 }
 
+/**
+ * Generates a concise, IDE/MCP-focused rules file (AGENTS.md / .cursorrules / CLAUDE.md)
+ * without legacy CLI runner flags, keeping initial agent context lean and sharp.
+ */
+export function buildLeanMcpRulesMarkdown(params: {
+  projectDir: string;
+  agentKey: string;
+  projectName?: string;
+}): string {
+  const normDir = params.projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  const serverName = mcpServerNameV2(normDir);
+  const title = params.projectName?.trim() || "Proyek PlanForge";
+
+  return [
+    `# Aturan Eksekusi PlanForge MCP — ${title}`,
+    "",
+    `Connector MCP aktif: \`${serverName}\` | Folder proyek: \`${normDir}\``,
+    "",
+    "## Alur Wajib (Jalur IDE / MCP)",
+    "1. **Verifikasi Identitas**: Panggil `plan_status` terlebih dahulu. Pastikan `folder proyek` cocok dengan direktori kerja ini. Jika berbeda atau tidak jelas, STOP tanpa mengubah file.",
+    "2. **Audit Awal**: Panggil `audit_plan` (harus 0 error). Jika ada warning lingkungan ringan (mis. `package.json` belum ada sebelum `T-001` scaffold), lanjutkan normal ke `T-001`.",
+    "3. **Loop Kerja Otomatis**: Panggil `next_task` -> kerjakan HANYA 1 task aktif secara tuntas -> jalankan perintah verifikasi di terminal -> panggil `mark_done`.",
+    "4. **Verifikasi Async Anti-Timeout**: Jika `mark_done` (terutama saat `GILIRAN` atau build berat) mengembalikan `status: \"running\"` beserta `jobId`, JANGAN panik dan JANGAN commit manual—panggil `verify_status({ jobId })` setiap 6–10 detik sampai `status` menjadi `done` atau `failed`.",
+    "5. **Jika Gagal / Terkendala**: Bila verifikasi ditolak, perbaiki akar masalah lalu panggil `mark_done` ulang. Panggil `mark_blocked` HANYA untuk kendala eksternal nyata (kredensial/API key rahasia tidak tersedia atau akses sistem ditolak); untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol.",
+    "",
+    "## Aturan Integritas Mandor (Wajib Patuh)",
+    "- **Dilarang `git commit` manual**: seluruh auto-commit Git ditangani otomatis oleh `worker.mjs` saat `mark_done` lulus.",
+    "- **Dilarang mengedit file kontrol PlanForge**: jangan menyentuh `.planforge/state.json`, `.planforge/plan.json`, `.planforge/gates.json`, atau `.planforge/RUN_LOG.md`.",
+    "- **Ketat di kontrak & bukti, luwes di implementasi**: kontrak publik (skema data/API/storage_mode), Acceptance Criteria, dan verifikasi WAJIB hijau; untuk struktur kode internal & kualitas UI kamu bebas memilih pendekatan lebih bersih.",
+    "- **Dilarang bypass type-check**: jangan pernah menyetel `typescript.ignoreBuildErrors: true` atau `eslint.ignoreDuringBuilds: true` di konfigurasi build.",
+    "- **Berhenti bila ragu**: jika `next_task` selesai seluruhnya, tampilkan ringkasan hasil akhir ke pengguna.",
+    ""
+  ].join("\n");
+}
+
 export function toWorkerGatesJson(
   gates: GatesConfigV2,
-  opts?: { taskCount?: number; maxSafeFullEvery?: number; autoScaleBudget?: boolean }
+  opts?: {
+    taskCount?: number;
+    maxSafeFullEvery?: number;
+    autoScaleBudget?: boolean;
+    enableTsc?: boolean;
+    twoTierHardGates?: boolean;
+  }
 ): Record<string, unknown> {
   const watchText = gates.watchlist
     .map((w) => w.trim())
@@ -446,7 +511,12 @@ export function toWorkerGatesJson(
     }
   ];
 
-  const hard = gates.hardChecks.map((h) => ({ ...h, tier: "hard" }));
+  const hard = gates.hardChecks.map((h) => {
+    if (opts?.enableTsc && h.id === "tsc") {
+      return { ...h, enabled: true, blocking: true, tier: "hard" };
+    }
+    return { ...h, tier: "hard" };
+  });
   const reviews = [
     {
       id: "light",
@@ -473,14 +543,12 @@ export function toWorkerGatesJson(
   // Uses exact worker.mjs schema (`hard`, `reviews`, `limits.fullEvery`) while omitting string `agent`
   // so worker.mjs preserves its structured `defaultGates().agent` object.
   return {
-    v: 1,
+    v: 2,
     agentKey: gates.agent || "agy",
     fullEvery,
     lightReview: gates.lightReview,
     hard,
     reviews,
-    hardChecks: hard,
-    fullGates,
     watchlist: gates.watchlist,
     limits: {
       maxCostUsd: gates.limits.maxCostUsd,
@@ -490,7 +558,9 @@ export function toWorkerGatesJson(
       fullAtMilestoneEnd: true,
       maxConsecutiveFails: 3,
       fixRounds: 2,
-      autoCommit: true
+      autoCommit: true,
+      twoTierHardGates: opts?.twoTierHardGates !== false,
+      dedupeCommands: true
     }
   };
 }
@@ -535,12 +605,22 @@ export function buildPlanforgeBundleFiles(params: {
   };
 
   const taskCount = readyBundle.tasks?.tasks.length || 0;
-  const maxSafeFullEvery = recommendedFullEvery(readyBundle, starterId);
+  const maxSafeFullEvery = recommendedFullEvery(readyBundle, starterId, { v2Async: true });
+  const enableTsc = isTypeScriptProject(readyBundle, starterId);
   const files: Array<{ path: string; content: string }> = [
     { path: ".planforge/plan.json", content: JSON.stringify(planJson, null, 2) },
     {
       path: ".planforge/gates.json",
-      content: JSON.stringify(toWorkerGatesJson(gates, { taskCount, maxSafeFullEvery }), null, 2)
+      content: JSON.stringify(
+        toWorkerGatesJson(gates, {
+          taskCount,
+          maxSafeFullEvery,
+          enableTsc,
+          twoTierHardGates: true
+        }),
+        null,
+        2
+      )
     },
     {
       path: ".planforge/PRD.md",
