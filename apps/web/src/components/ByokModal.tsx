@@ -58,6 +58,7 @@ const STAGES: Array<{ key: StageKey; num: number; label: string }> = [
 
 const QUICK_PROVIDERS: Array<{ id: ProviderId; shortLabel: string }> = [
   { id: "openrouter", shortLabel: "OpenRouter" },
+  { id: "nvidia", shortLabel: "NVIDIA NIM" },
   { id: "openai", shortLabel: "OpenAI" },
   { id: "anthropic", shortLabel: "Anthropic" },
   { id: "gemini", shortLabel: "Gemini" },
@@ -115,6 +116,9 @@ export function ByokModal({
 
   const probeAbortRef = useRef<AbortController | null>(null);
   const probeBufferRef = useRef<Record<string, ProbeEntry>>({});
+  const priorProbesRef = useRef<Map<string, ProbeEntry>>(new Map());
+  const probesRef = useRef(probes);
+  probesRef.current = probes;
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const configRef = useRef(config);
@@ -217,10 +221,23 @@ export function ByokModal({
     }, 260);
   }
 
-  const allChatCount = useMemo(
-    () => selectAllChatModels({ provider: config.provider, catalog }).length,
-    [config.provider, catalog]
+  const allChatModels = useMemo(() => {
+    const pool = freeOnly ? catalog.filter((m) => m.free) : catalog;
+    return selectAllChatModels({
+      provider: config.provider,
+      catalog: pool,
+      assignedModels: Object.values(config.stageModels)
+    });
+  }, [config.provider, catalog, freeOnly, config.stageModels]);
+
+  const allChatCount = allChatModels.length;
+
+  const uncheckedChatModels = useMemo(
+    () => allChatModels.filter((id) => probes[id]?.state !== "ok" && probes[id]?.state !== "err"),
+    [allChatModels, probes]
   );
+
+  const uncheckedCount = uncheckedChatModels.length;
 
   const probeStats = useMemo(() => {
     let ok = 0;
@@ -286,10 +303,19 @@ export function ByokModal({
     flushProbesNow();
     setScanning(false);
     setCurrentlyTesting([]);
+    const restored = new Map(priorProbesRef.current);
+    priorProbesRef.current.clear();
     setProbes((prev) => {
       const next = { ...prev };
       for (const [k, v] of Object.entries(next)) {
-        if (v.state === "pending") delete next[k];
+        if (v.state === "pending") {
+          const prior = restored.get(k);
+          if (prior) {
+            next[k] = prior;
+          } else {
+            delete next[k];
+          }
+        }
       }
       return next;
     });
@@ -368,6 +394,16 @@ export function ByokModal({
     const ctrl = new AbortController();
     probeAbortRef.current = ctrl;
 
+    // Snapshot any existing ok/err entries so stopping or hitting a rate-limit never wipes prior results
+    const existingSnapshot = { ...probesRef.current };
+    priorProbesRef.current.clear();
+    for (const m of uniqueAll) {
+      const prev = existingSnapshot[m];
+      if (prev && (prev.state === "ok" || prev.state === "err")) {
+        priorProbesRef.current.set(m, prev);
+      }
+    }
+
     setScanning(true);
     setScanModeLabel(modeLabel);
     setScanNotice("");
@@ -375,12 +411,8 @@ export function ByokModal({
     setScanProgress({ done: 0, total: uniqueAll.length, batch: 1, totalBatches: batches.length });
 
     let completed = 0;
-    let activeFound = 0;
-    let fastestId = "";
-    let fastestMs = Infinity;
     let fatalMsg = "";
-    const failedSet = new Set<string>();
-    const activeSet = new Set<string>();
+    const batchResults: Record<string, ProbeEntry> = {};
     const inflight = new Set<string>();
 
     try {
@@ -456,22 +488,14 @@ export function ByokModal({
                   totalBatches: batches.length
                 });
 
-                if (ev.ok) {
-                  activeFound++;
-                  activeSet.add(ev.model);
-                  if ((ev.latencyMs ?? Infinity) < fastestMs) {
-                    fastestMs = ev.latencyMs ?? Infinity;
-                    fastestId = ev.model;
-                  }
-                } else {
-                  failedSet.add(ev.model);
-                }
-
-                probeBufferRef.current[ev.model] = {
+                const entry: ProbeEntry = {
                   state: ev.ok ? "ok" : "err",
                   latencyMs: ev.latencyMs,
                   reason: ev.reason
                 };
+                batchResults[ev.model] = entry;
+                priorProbesRef.current.delete(ev.model);
+                probeBufferRef.current[ev.model] = entry;
                 scheduleFlushProbes();
               } else if (ev.type === "fatal" && ev.reason) {
                 fatalMsg = ev.reason;
@@ -492,22 +516,64 @@ export function ByokModal({
       }
 
       flushProbesNow();
+      const restoredOnEnd = new Map(priorProbesRef.current);
+      priorProbesRef.current.clear();
+
+      // Build unified merged probe map (existing verified results + new batch results)
+      const mergedProbes: Record<string, ProbeEntry> = { ...existingSnapshot, ...batchResults };
+      for (const m of uniqueAll) {
+        if (!batchResults[m]) {
+          const prior = restoredOnEnd.get(m);
+          if (prior) {
+            mergedProbes[m] = prior;
+          } else if (mergedProbes[m]?.state === "pending") {
+            delete mergedProbes[m];
+          }
+        }
+      }
+
       setProbes((prev) => {
-        const next = { ...prev };
+        const next = { ...prev, ...batchResults };
         for (const m of uniqueAll) {
-          if (next[m]?.state === "pending") delete next[m];
+          if (next[m]?.state === "pending") {
+            const prior = restoredOnEnd.get(m);
+            if (prior) {
+              next[m] = prior;
+            } else {
+              delete next[m];
+            }
+          }
         }
         return next;
       });
 
-      if (activeFound > 0 && fastestId) {
+      // Compute unified accumulated totals across ALL scanned models (previous + current run)
+      let totalActive = 0;
+      let overallFastestId = "";
+      let overallFastestMs = Infinity;
+      const mergedFailedSet = new Set<string>();
+      const mergedActiveSet = new Set<string>();
+      for (const [id, entry] of Object.entries(mergedProbes)) {
+        if (entry.state === "ok") {
+          totalActive++;
+          mergedActiveSet.add(id);
+          if ((entry.latencyMs ?? Infinity) < overallFastestMs) {
+            overallFastestMs = entry.latencyMs ?? Infinity;
+            overallFastestId = id;
+          }
+        } else if (entry.state === "err") {
+          mergedFailedSet.add(id);
+        }
+      }
+
+      if (totalActive > 0 && overallFastestId) {
         const latest = configRef.current;
         const nextModels = { ...latest.stageModels };
         let repaired = false;
         for (const st of STAGES) {
           const curM = nextModels[st.key];
-          if (!curM || (failedSet.has(curM) && !activeSet.has(curM))) {
-            nextModels[st.key] = fastestId;
+          if (!curM || (mergedFailedSet.has(curM) && !mergedActiveSet.has(curM))) {
+            nextModels[st.key] = overallFastestId;
             repaired = true;
           }
         }
@@ -519,9 +585,9 @@ export function ByokModal({
           stageModels: repaired ? nextModels : latest.stageModels
         });
         setTestState("ok");
-        setTestText(`Terverifikasi · ${activeFound} model aktif (tercepat ${fastestMs} ms)`);
+        setTestText(`Terverifikasi · ${totalActive} model aktif (tercepat ${overallFastestMs} ms)`);
         if (repaired) {
-          onToast(`Model yang gagal otomatis diganti ke ${formatModelName(fastestId)} (aktif)`);
+          onToast(`Model yang gagal otomatis diganti ke ${formatModelName(overallFastestId)} (aktif)`);
         }
       } else if (fatalMsg) {
         onChange({ ...configRef.current, verified: false });
@@ -717,10 +783,14 @@ export function ByokModal({
         (!freeOnly || m.free) &&
         (!q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
     );
+    const pool = visiblePool.length ? visiblePool : catalog;
+    const uncheckedPool = pool.filter(
+      (m) => probes[m.id]?.state !== "ok" && probes[m.id]?.state !== "err"
+    );
     const candidates = selectProbeCandidates({
       provider: config.provider,
-      catalog: visiblePool.length ? visiblePool : catalog,
-      assignedModels: q ? [] : Object.values(config.stageModels),
+      catalog: uncheckedPool.length ? uncheckedPool : pool,
+      assignedModels: q || uncheckedPool.length ? [] : Object.values(config.stageModels),
       limit: 16
     });
     if (!candidates.length) {
@@ -730,20 +800,25 @@ export function ByokModal({
     void runMultiBatchProbe(candidates, q ? `Scan "${search.trim()}"` : "Scan Prioritas (16)");
   }
 
+  function handleScanRemaining() {
+    if (!uncheckedChatModels.length) {
+      onToast("Semua model di katalog sudah dicek.");
+      return;
+    }
+    void runMultiBatchProbe(
+      uncheckedChatModels,
+      `Scan Sisa (${uncheckedChatModels.length})`
+    );
+  }
+
   function handleScanAllModels() {
-    const pool = freeOnly ? catalog.filter((m) => m.free) : catalog;
-    const allTargets = selectAllChatModels({
-      provider: config.provider,
-      catalog: pool,
-      assignedModels: Object.values(config.stageModels)
-    });
-    if (!allTargets.length) {
+    if (!allChatModels.length) {
       onToast("Katalog masih kosong — klik Hubungkan & Scan terlebih dahulu.");
       return;
     }
     void runMultiBatchProbe(
-      allTargets,
-      freeOnly ? `Scan Semua Gratis (${allTargets.length})` : `Scan Semua Model (${allTargets.length})`
+      allChatModels,
+      freeOnly ? `Scan Ulang Gratis (${allChatModels.length})` : `Scan Semua (${allChatModels.length})`
     );
   }
 
@@ -1358,6 +1433,7 @@ export function ByokModal({
               probes={probes}
               probeStats={probeStats}
               allChatCount={allChatCount}
+              uncheckedCount={uncheckedCount}
               scanning={scanning}
               scanModeLabel={scanModeLabel}
               scanPct={scanPct}
@@ -1378,6 +1454,7 @@ export function ByokModal({
                 );
               }}
               onScanVisible={handleScanVisible}
+              onScanRemaining={handleScanRemaining}
               onScanAll={handleScanAllModels}
               onStopScan={stopScan}
               onShowMore={() => setVisibleLimit((v) => v + 60)}

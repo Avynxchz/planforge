@@ -165,10 +165,31 @@ export async function POST(req: Request) {
             id.endsWith(":free") ||
             (promptPrice === 0 && completionPrice === 0) ||
             provider === "ollama";
+          const rawOwnedBy =
+            typeof item.owned_by === "string" && item.owned_by.trim()
+              ? item.owned_by.trim()
+              : undefined;
+          const slashIdx = id.indexOf("/");
+          const derivedPrefix =
+            slashIdx > 0 ? id.slice(0, slashIdx).replace(/^~+/, "").trim() : undefined;
+          const ownedBy = rawOwnedBy || derivedPrefix;
+          const rawIconCandidate =
+            typeof item.icon === "string"
+              ? item.icon
+              : typeof item.icon_url === "string"
+                ? item.icon_url
+                : typeof item.logo === "string"
+                  ? item.logo
+                  : "";
+          const iconUrl = /^https:\/\/[^\s"'<>]+$/i.test(rawIconCandidate.trim())
+            ? rawIconCandidate.trim()
+            : undefined;
           return {
             id,
             name: formatModelName(id),
             contextLength: Number(item.context_length || item.max_model_len || 0) || null,
+            ...(ownedBy ? { ownedBy } : {}),
+            ...(iconUrl ? { iconUrl } : {}),
             pricing:
               promptPrice != null || completionPrice != null
                 ? { prompt: promptPrice, completion: completionPrice }

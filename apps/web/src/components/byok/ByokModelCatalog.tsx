@@ -1,12 +1,12 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useState } from "react";
 import {
   Clock,
-  Cpu,
   Loader2,
   Play,
   Radar,
+  RotateCcw,
   ScanSearch,
   Search,
   Square,
@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import {
   formatContextLabel,
+  getVendorMonogram,
   resolveModelLogo
 } from "@/lib/ai/brand-logos";
 import { formatModelName, type ModelCatalogItem, type ProviderId } from "@/lib/ai/providers";
@@ -40,6 +41,7 @@ interface ByokModelCatalogProps {
   probes: Record<string, ProbeEntry>;
   probeStats: { ok: number; err: number; fastestModel: string; fastestMs: number };
   allChatCount: number;
+  uncheckedCount: number;
   scanning: boolean;
   scanModeLabel: string;
   scanPct: number;
@@ -54,6 +56,7 @@ interface ByokModelCatalogProps {
   onTestModel: (modelId: string) => void;
   onApplyFastest: () => void;
   onScanVisible: () => void;
+  onScanRemaining: () => void;
   onScanAll: () => void;
   onStopScan: () => void;
   onShowMore: () => void;
@@ -73,6 +76,7 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
   probes,
   probeStats,
   allChatCount,
+  uncheckedCount,
   scanning,
   scanModeLabel,
   scanPct,
@@ -87,10 +91,15 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
   onTestModel,
   onApplyFastest,
   onScanVisible,
+  onScanRemaining,
   onScanAll,
   onStopScan,
   onShowMore
 }: ByokModelCatalogProps) {
+  const [brokenUrls, setBrokenUrls] = useState<Record<string, true>>({});
+  const checkedCount = Math.max(0, allChatCount - uncheckedCount);
+  const hasPartialScan = checkedCount > 0 && uncheckedCount > 0;
+  const allScanned = allChatCount > 0 && uncheckedCount === 0;
   const inputCls = isDay
     ? "rounded-xl border border-[#0f172a]/[0.10] bg-white text-[#0f172a] placeholder-[#94a3b8] outline-none focus:border-[#2563eb]"
     : "rounded-xl border border-white/12 bg-[#080a0f] text-white placeholder-slate-500 outline-none focus:border-white/30";
@@ -180,6 +189,19 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
                 <span>Gagal: {probeStats.err}</span>
               </span>
 
+              {hasPartialScan && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10.5px] font-medium ${
+                    isDay
+                      ? "border-[#0f172a]/[0.10] bg-white text-[#475569]"
+                      : "border-white/12 bg-white/[0.04] text-slate-300"
+                  }`}
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                  <span>Sisa: {uncheckedCount}</span>
+                </span>
+              )}
+
               {probeStats.fastestModel && (
                 <span
                   className={`inline-flex items-center gap-1 font-mono text-[10.5px] ${
@@ -222,6 +244,27 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
                   <Square className="h-3 w-3 fill-current" />
                   <span>Stop Scan</span>
                 </button>
+              ) : hasPartialScan ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={onScanAll}
+                    title="Pindai ulang seluruh model chat dari awal (hasil sebelumnya tetap aman jika dihentikan)"
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium transition ${secondaryBtnCls}`}
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Scan Ulang ({allChatCount})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onScanRemaining}
+                    title="Pindai sisa model yang belum dicek lalu gabungkan ke hasil Aktif & Gagal saat ini"
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[11px] font-semibold transition ${primaryBtnCls}`}
+                  >
+                    <ScanSearch className="h-3.5 w-3.5" />
+                    <span>Scan Sisa ({uncheckedCount})</span>
+                  </button>
+                </>
               ) : (
                 <>
                   <button
@@ -235,11 +278,21 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
                   <button
                     type="button"
                     onClick={onScanAll}
-                    title="Pindai seluruh model chat di katalog secara bertahap (aman dari rate-limit)"
+                    title={
+                      allScanned
+                        ? "Pindai ulang seluruh model chat di katalog"
+                        : "Pindai seluruh model chat di katalog secara bertahap (aman dari rate-limit)"
+                    }
                     className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[11px] font-semibold transition ${primaryBtnCls}`}
                   >
-                    <ScanSearch className="h-3.5 w-3.5" />
-                    <span>Scan Semua ({allChatCount})</span>
+                    {allScanned ? (
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    ) : (
+                      <ScanSearch className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {allScanned ? `Scan Ulang (${allChatCount})` : `Scan Semua (${allChatCount})`}
+                    </span>
                   </button>
                 </>
               )}
@@ -401,7 +454,9 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
                 const isCur = activeModel === m.id;
                 const probe = probes[m.id];
                 const isFailed = probe?.state === "err";
-                const logo = resolveModelLogo(m.id, provider, isDay);
+                const logo = resolveModelLogo(m, provider, isDay);
+                const validLogo = logo && !brokenUrls[logo.src] ? logo : null;
+                const monogram = !validLogo ? getVendorMonogram(m.id, m.ownedBy) : null;
                 const ctxLabel = formatContextLabel(m.contextLength);
 
                 return (
@@ -423,23 +478,35 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
                     {/* Left: Official WebP Brand Logo + Name + Monospace ID */}
                     <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       <span
+                        title={validLogo ? validLogo.brand : monogram?.label}
                         className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border p-1 ${
                           isDay
                             ? "border-[#0f172a]/[0.08] bg-[#f8fafc]"
                             : "border-white/10 bg-white/[0.05]"
                         }`}
                       >
-                        {logo ? (
+                        {validLogo ? (
                           <img
-                            src={logo.src}
-                            alt={logo.brand}
+                            src={validLogo.src}
+                            alt={validLogo.brand}
                             width={18}
                             height={18}
                             decoding="async"
+                            onError={() =>
+                              setBrokenUrls((prev) =>
+                                prev[validLogo.src] ? prev : { ...prev, [validLogo.src]: true }
+                              )
+                            }
                             className="h-full w-full object-contain"
                           />
                         ) : (
-                          <Cpu className={`h-3.5 w-3.5 ${isDay ? "text-[#64748b]" : "text-slate-400"}`} />
+                          <span
+                            className={`font-mono text-[9.5px] font-bold tracking-tight ${
+                              isDay ? "text-[#475569]" : "text-slate-300"
+                            }`}
+                          >
+                            {monogram?.code || "AI"}
+                          </span>
                         )}
                       </span>
 

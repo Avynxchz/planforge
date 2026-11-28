@@ -25,6 +25,8 @@ export interface ModelCatalogItem {
   id: string;
   name: string;
   contextLength: number | null;
+  ownedBy?: string;
+  iconUrl?: string;
   pricing?: {
     prompt?: number;
     completion?: number;
