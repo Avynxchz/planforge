@@ -1648,6 +1648,7 @@ export function WorkspaceShell() {
                       {studioTab === "brief" &&
                         (plan.brief ? (
                           <BriefStudioView
+                            key={plan.id || "draft-brief"}
                             brief={plan.brief}
                             surfaceTone={surfaceTone}
                             onReopenDiscovery={() => setPendingDiscovery(plan.brief)}
@@ -1671,6 +1672,7 @@ export function WorkspaceShell() {
                       {studioTab === "prd" &&
                         (plan.prd ? (
                           <PrdStudioView
+                            key={plan.id || "draft-prd"}
                             prd={plan.prd}
                             tasksDoc={plan.tasks}
                             surfaceTone={surfaceTone}
@@ -1702,6 +1704,7 @@ export function WorkspaceShell() {
                       {studioTab === "roadmap" &&
                         (plan.roadmap ? (
                           <RoadmapFlowView
+                            key={plan.id || "draft-roadmap"}
                             prd={plan.prd}
                             roadmap={plan.roadmap}
                             tasksDoc={plan.tasks}
@@ -1734,6 +1737,7 @@ export function WorkspaceShell() {
                       {studioTab === "tasks" &&
                         (plan.tasks?.tasks.length ? (
                           <TasksBoardView
+                            key={plan.id || "draft-tasks"}
                             tasksDoc={plan.tasks}
                             prd={plan.prd}
                             targetAgent={plan.targetAgent}
@@ -1804,6 +1808,7 @@ export function WorkspaceShell() {
                       {studioTab === "chat" &&
                         (plan.prd ? (
                           <ChatRefineView
+                            key={plan.id || "draft-chat"}
                             prd={plan.prd}
                             modelLabel={activeTabModelId || "Pilih model"}
                             messages={chatMessages}

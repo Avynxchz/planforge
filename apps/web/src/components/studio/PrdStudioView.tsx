@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { memo, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -15,10 +16,42 @@ import { buildFolderTreeNodes, exportPrdToMarkdown } from "@/lib/plan-engine/stu
 import { useTransientFlag } from "@/lib/use-transient-flag";
 import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
 import { buildPrdToc, type PrdSectionId } from "./prd/prd-helpers";
-import { PrdFeaturesSection, PrdOverviewSection } from "./prd/PrdOverviewAndFeatures";
-import { PrdFlowsSection, PrdRequirementsSection } from "./prd/PrdRequirementsAndFlows";
-import { PrdArchitectureSection, PrdSchemaSection } from "./prd/PrdArchitectureAndData";
-import { PrdApiAndFolderSection, PrdRisksAndMetricsSection } from "./prd/PrdApiAndRisks";
+import { PrdOverviewSection } from "./prd/PrdOverviewAndFeatures";
+
+const PrdSectionLoader = () => (
+  <div className="flex min-h-[180px] items-center justify-center rounded-[22px] border border-[var(--pf-border)] bg-[var(--pf-surface-elevated)] p-6 text-xs text-[var(--pf-text-muted)]">
+    Memuat seksi PRD...
+  </div>
+);
+
+const PrdFeaturesSection = dynamic(
+  () => import("./prd/PrdOverviewAndFeatures").then((m) => m.PrdFeaturesSection),
+  { ssr: false, loading: PrdSectionLoader }
+);
+const PrdRequirementsSection = dynamic(
+  () => import("./prd/PrdRequirementsAndFlows").then((m) => m.PrdRequirementsSection),
+  { ssr: false, loading: PrdSectionLoader }
+);
+const PrdFlowsSection = dynamic(
+  () => import("./prd/PrdRequirementsAndFlows").then((m) => m.PrdFlowsSection),
+  { ssr: false, loading: PrdSectionLoader }
+);
+const PrdArchitectureSection = dynamic(
+  () => import("./prd/PrdArchitectureAndData").then((m) => m.PrdArchitectureSection),
+  { ssr: false, loading: PrdSectionLoader }
+);
+const PrdSchemaSection = dynamic(
+  () => import("./prd/PrdArchitectureAndData").then((m) => m.PrdSchemaSection),
+  { ssr: false, loading: PrdSectionLoader }
+);
+const PrdApiAndFolderSection = dynamic(
+  () => import("./prd/PrdApiAndRisks").then((m) => m.PrdApiAndFolderSection),
+  { ssr: false, loading: PrdSectionLoader }
+);
+const PrdRisksAndMetricsSection = dynamic(
+  () => import("./prd/PrdApiAndRisks").then((m) => m.PrdRisksAndMetricsSection),
+  { ssr: false, loading: PrdSectionLoader }
+);
 
 export const PrdStudioView = memo(function PrdStudioView({
   prd,
@@ -42,10 +75,23 @@ export const PrdStudioView = memo(function PrdStudioView({
   const [viewMode, setViewMode] = useState<"focus" | "all">("focus");
   const [copiedMd, triggerCopiedMd] = useTransientFlag(1800);
 
+  const showFlows = viewMode === "all" || activeSection === "prd-flows";
+  const showSchema = viewMode === "all" || activeSection === "prd-schema";
+  const showApiFolder = viewMode === "all" || activeSection === "prd-api-folder";
+
   const tocItems = useMemo(() => buildPrdToc(prd), [prd]);
-  const sequenceCode = useMemo(() => buildSequenceMermaid(prd), [prd]);
-  const erdCode = useMemo(() => buildErdMermaid(prd), [prd]);
-  const folderNodes = useMemo(() => buildFolderTreeNodes(prd.folder_tree), [prd.folder_tree]);
+  const sequenceCode = useMemo(
+    () => (showFlows ? buildSequenceMermaid(prd) : ""),
+    [prd, showFlows]
+  );
+  const erdCode = useMemo(
+    () => (showSchema ? buildErdMermaid(prd) : ""),
+    [prd, showSchema]
+  );
+  const folderNodes = useMemo(
+    () => (showApiFolder ? buildFolderTreeNodes(prd.folder_tree) : []),
+    [prd.folder_tree, showApiFolder]
+  );
 
   useEffect(() => {
     if (viewMode !== "all" || typeof IntersectionObserver === "undefined") return;
