@@ -123,6 +123,7 @@ export function buildMasterSystemPrompt(cfg: PlanConfig): string {
     "7. JANGAN mikromanajemen kode/helper internal: beri ruang eksplisit bagi agen eksekutor untuk memilih cara implementasi atau kualitas UI (Y) yang lebih bersih/unggul daripada saran awal (X), selama kontrak publik, acceptance criteria, dan verifikasi tetap hijau.",
     "8. Pola eksekusi vertikal (UI-First): bangun UI utama dengan mock data dulu agar nilai cepat terlihat, lalu skema data/migrasi, lalu API/logika bisnis, lalu integrasi end-to-end. Semua requirement MVP & fitur wajib terlacak penuh ke Milestone & Task.",
     "9. Konsistensi harga mati: bila storage_mode='local_storage' atau 'stateless', DILARANG membuat task migrasi database atau API server.",
+    "10. Disiplin Ponytail & Anti-Slop: usulkan dependensi seminimal mungkin (utamakan API native browser/CSS/Canvas 2D; JANGAN mencantumkan library berat seperti three/framer-motion jika tidak benar-benar dipakai), kunci hierarki CTA Hero maks 2 tombol, cegah orphan wrap pada bar filter/tab desktop, dan pastikan kontras tinggi pada mode Terang & Gelap.",
     "",
     `PROFIL DOMAIN AKTIF: ${domain.label} (${domain.id}) | Skala: ${scope.label}`,
     `Default storage_mode: ${domain.defaultStorageMode} | Stack rekomendasi default: ${domain.defaultStackSummary}`,
@@ -344,8 +345,8 @@ export function buildStagePrompt(
       `- features: ${scope.featuresRange} fitur inti (F-001 dst), nama 2-4 kata (dipakai persis di Roadmap & Tasks), masing-masing wajib punya goal, 3-5 done_when ('Selesai bila'), dan 2-4 sub_features.`,
       "- flows: 2-4 alur utama untuk diagram Sequence.",
       `- folder_tree: ${scope.folderTreeRange} entri path utama proyek sebagai peta awal yang jelas (bukan belenggu helper internal).`,
-      "- DESIGN DIRECTION WAJIB (tulis ringkas di akhir `architecture_summary`): cantumkan mood visual, palet warna dominan + aksen (hex), arah tipografi, kepadatan layout mobile/desktop, dan standar kualitas UI anti-generik agar agen coding punya kompas estetika yang kuat.",
-      "- Di `tech_stack`, sertakan `alternatives_rejected` yang jujur apabila ada opsi Y yang lebih baik daripada asumsi awal X.",
+      "- DESIGN DIRECTION WAJIB (tulis ringkas di akhir `architecture_summary`): cantumkan mood visual, palet warna dominan + aksen (hex), arah tipografi, aturan anti-slop (maks 2 CTA Hero, filter/tab 1 baris utuh di desktop, kontras logo/SVG tinggi pada mode Terang & Gelap), dan kepadatan layout mobile/desktop.",
+      "- Di `tech_stack`, sertakan HANYA library yang benar-benar akan dipakai (prinsip Ponytail — jangan masukkan library berat yang tidak perlu) serta `alternatives_rejected` yang jujur apabila ada opsi Y yang lebih baik daripada asumsi awal X.",
       "Skema JSON target:\n" + JSON.stringify(COMPACT_SCHEMAS.prd)
     );
   }
@@ -411,7 +412,7 @@ export function buildStagePrompt(
       scaffoldRule,
       "- KETAT DI KONTRAK & HASIL: `acceptance_criteria` harus menguji perilaku nyata (kontrak data/API, interaksi user, edge case) agar agen tier rendah tidak salah arah.",
       "- LUWES DI CARA INTERNAL (Y > X): `files_or_areas` adalah peta kerja awal yang konsisten dengan `folder_tree`, BUKAN larangan merapikan helper internal. Di `agent_prompt` (1-2 kalimat padat), sebutkan kontrak wajib sekaligus tegaskan bahwa agen boleh memilih pendekatan implementasi atau kualitas UI (Y) yang lebih baik dari saran awal (X) selama kontrak publik, acceptance criteria, dan verifikasi tetap hijau.",
-      "- `agent_hint` berisi jebakan teknis/edge-case nyata (mis. floating-point Rupiah, double-submit, overflow 360px, race condition) — bukan aturan mikromanajemen gaya kode.",
+      "- `agent_hint` berisi jebakan teknis/visual nyata (mis. floating-point Rupiah, double-submit, orphan wrap filter desktop, kontras SVG di mode terang/gelap, dependensi menganggur di package.json, overflow 360px) — bukan aturan mikromanajemen gaya kode.",
       "- depends_on hanya ke ID task yang lebih kecil, priority berimbang (utama/penting/tambahan), dan layer tepat (scaffold/ui/data/api/integration/polish/test).",
       "- WAJIB BEHAVIOR UI: Setiap task yang menyentuh file/halaman UI (.tsx/.jsx/.html/.css, components/, pages/, views/, canvas) WAJIB memiliki objek `behavior` berisi `url` (http://127.0.0.1:PORT/...), `viewport`, `server: { cmd, ready, timeoutSec }`, dan `checks` valid (`visible`, `text` dengan `contains`, `canvasNotBlank` untuk 3D/chart, `noConsoleError`, `noHorizontalOverflow`). Task backend/scaffold murni tidak perlu `behavior`.",
       "- verification wajib berupa satu perintah shell nyata yang aman & mengembalikan exit code (utamakan `npm test` atau `node --test ...` yang cepat untuk task UI/fitur karena gerbang keras sudah menjalankan `npm run build`, pakai `npm run build` pada task scaffold/akhir) — DILARANG instruksi manual, DILARANG akhiran `|| true` / `; echo ok`, DILARANG perintah destruktif/download eksternal (curl|sh, rm -rf /), DILARANG mengarang skrip npm yang tidak ada (mis. `npm run test:e2e`, `npm run test:lighthouse`) kecuali task tersebut secara eksplisit mencantumkan `package.json` di `files_or_areas` dan menambahkan skrip itu, serta hindari operator di dalam kutip tunggal (cmd.exe Windows).",

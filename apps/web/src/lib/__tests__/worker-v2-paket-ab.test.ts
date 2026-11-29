@@ -72,7 +72,7 @@ test("paket A: catches false-positive 'kerangka' UI T-001 on empty static-3d-web
 test("paket A: auto-enables tsc for TS projects, bans ignoreBuildErrors, deduplicates gates schema, and builds lean MCP AGENTS.md", () => {
   const demo = getDemoPlanV2("pos-fnb");
   assert.equal(isTypeScriptProject(demo, "nextjs-fullstack"), true);
-  assert.equal(recommendedFullEvery(demo, "nextjs-fullstack", { v2Async: true }), 4);
+  assert.equal(recommendedFullEvery(demo, "nextjs-fullstack", { v2Async: true }), 5);
   assert.equal(recommendedFullEvery(getDemoPlanV2("game-3d"), "static-3d-web", { v2Async: true }), 5);
 
   const gates = defaultGatesConfig("agy");

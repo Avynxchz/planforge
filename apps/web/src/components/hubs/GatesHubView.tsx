@@ -23,16 +23,20 @@ import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
 
 const WATCHLIST_PRESETS: Array<{ label: string; rule: string }> = [
   {
+    label: "Anti-Slop & Visual Craft",
+    rule: "Hero maks 2 tombol CTA, filter/tab muat 1 baris di desktop tanpa orphan wrap, dan kontras logo/SVG >= 4.5:1 di mode Terang & Gelap"
+  },
+  {
+    label: "Ponytail (0 Unused Deps)",
+    rule: "Utamakan HTML/CSS/Browser API native dan hapus dependensi menganggur di package.json yang tidak di-import di src/"
+  },
+  {
     label: "Integer Rupiah (tanpa koma)",
     rule: "Gunakan integer Rupiah (tanpa float) untuk seluruh perhitungan harga & subtotal"
   },
   {
     label: "Cegah double-submit",
     rule: "Cegah double-submit dengan idempotency key & tombol loading terkunci"
-  },
-  {
-    label: "Zero console error",
-    rule: "Zero console error dan responsif mulus di layar HP 360px"
   },
   {
     label: "Validasi Zod",
@@ -484,7 +488,7 @@ export const GatesHubView = memo(function GatesHubView({
                         .
                       </>
                     ) : (
-                      "Ideal maks. 3 task per Full Gate agar verifikasi tuntas tanpa overbudget."
+                      "Worker v2 Async aktif: ritme ideal tiap 5 atau 10 task tanpa risiko timeout MCP."
                     )}
                   </p>
                 </div>
@@ -517,17 +521,71 @@ export const GatesHubView = memo(function GatesHubView({
               )}
             </div>
 
+            {/* Quick Worker v2 Full Gate Cadence Presets (5 / 8 / 10 tasks) */}
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className={`font-mono text-[10px] uppercase tracking-wider ${isDay ? "text-[#64748b]" : "text-slate-400"}`}>
+                  Ritme GILIRAN cepat:
+                </span>
+                {[
+                  { n: 5, label: "Tiap 5 task (Ideal)" },
+                  { n: 8, label: "Tiap 8 task" },
+                  { n: 10, label: "Tiap 10 task (Super Hemat)" }
+                ].map((preset) => {
+                  const isActive = draft.fullEvery === preset.n;
+                  return (
+                    <button
+                      key={preset.n}
+                      type="button"
+                      onClick={() => commit({ ...draft, fullEvery: preset.n }, true)}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                        isActive
+                          ? isDay
+                            ? "border-[#0f172a] bg-[#0f172a] text-white"
+                            : "border-white bg-white text-[#090b10]"
+                          : isDay
+                            ? "border-[#0f172a]/[0.10] bg-[#f8fafc] text-[#334155] hover:border-[#0f172a]/25"
+                            : "border-white/12 bg-white/[0.04] text-slate-300 hover:border-white/25 hover:text-white"
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.limits.fullAtMilestoneEnd)}
+                  onChange={(e) =>
+                    commit(
+                      {
+                        ...draft,
+                        limits: { ...draft.limits, fullAtMilestoneEnd: e.target.checked }
+                      },
+                      true
+                    )
+                  }
+                  className="h-3.5 w-3.5 rounded accent-[#16a34a]"
+                />
+                <span className={isDay ? "text-[#475569]" : "text-slate-300"}>
+                  Picu juga tiap akhir milestone
+                </span>
+              </label>
+            </div>
+
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               {[
                 {
                   label: "Full Gate (tiap N)",
                   value: draft.fullEvery,
                   min: 1,
-                  max: 15,
+                  max: 20,
                   step: 1,
                   onChange: (v: number) =>
-                    commit({ ...draft, fullEvery: Math.max(1, v || 2) }, true),
-                  note: draft.fullEvery > 3 ? "Risiko timeout MCP (>3)" : "Ideal maks. 3"
+                    commit({ ...draft, fullEvery: Math.max(1, Math.min(20, v || 5)) }, true),
+                  note: draft.fullEvery >= 5 ? "Worker v2 Async aman" : "Sering (hemat kredit di 5-10)"
                 },
                 {
                   label: "Max Cost (USD)",

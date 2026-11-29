@@ -71,7 +71,7 @@ test("phase6 bundle & PKZIP: builds .planforge files, injects Watchlist, and pac
   const watchGate = workerGates.reviews.find((g) => g.id === "watch");
   assert.ok(watchGate && watchGate.enabled);
   assert.ok(watchGate.prompt.includes("integer Rupiah"));
-  assert.equal(workerGates.limits.fullEvery, 2, "limits.fullEvery must default to 2 inside limits for worker.mjs");
+  assert.equal(workerGates.limits.fullEvery, 5, "limits.fullEvery must default to 5 for Worker v2 Async");
   assert.equal(workerGates.agent, undefined, "must not overwrite worker.mjs structured agent object with string");
   assert.ok(workerGates.hard.some((h) => h.id === "build"));
   assert.ok(workerGates.reviews.some((r) => r.id === "watch" && r.enabled));
@@ -86,6 +86,7 @@ test("phase6 bundle & PKZIP: builds .planforge files, injects Watchlist, and pac
   });
   assert.ok(files.some((f) => f.path === ".planforge/plan.json"));
   assert.ok(files.some((f) => f.path === ".planforge/gates.json"));
+  assert.ok(files.some((f) => f.path === ".planforge/DESIGN.md"));
   assert.ok(files.some((f) => f.path === ".planforge/PRD.md"));
   assert.ok(files.some((f) => f.path === ".planforge/ROADMAP.md"));
   assert.ok(files.some((f) => f.path === ".planforge/TASKS.md"));
@@ -263,7 +264,7 @@ test("worker audit_plan compatibility: auto-heals missing scaffold + UI behavior
       };
     };
     const loaded = loadCtx(emptyDir);
-    assert.equal(loaded.gates.limits.fullEvery, 2, "worker loadCtx must read limits.fullEvery = 2 to avoid 3m MCP timeout");
+    assert.equal(loaded.gates.limits.fullEvery, 5, "worker loadCtx must read limits.fullEvery = 5 for Worker v2 Async");
     assert.equal(typeof loaded.gates.agent, "object");
     assert.equal(loaded.gates.agent.name, "agy");
     assert.ok(loaded.gates.hard.some((h) => h.id === "build"));

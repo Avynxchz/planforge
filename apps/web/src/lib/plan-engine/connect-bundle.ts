@@ -1,4 +1,5 @@
 import type { PlanBundle, PrdDoc, RoadmapDoc, TasksDoc } from "./schema.ts";
+import { buildProjectDesignMarkdown } from "./design-system.ts";
 import { exportPrdToMarkdown } from "./studio-helpers.ts";
 import { ensureWorkerReadyPlan, isHeavySsrProject } from "./worker-contract.ts";
 
@@ -30,6 +31,7 @@ export interface GatesConfigV2 {
     maxCostUsd: number;
     maxCallsPerRun: number;
     maxCalls: number;
+    fullAtMilestoneEnd?: boolean;
   };
 }
 
@@ -143,14 +145,16 @@ export function defaultGatesConfig(agent = "agy"): GatesConfigV2 {
     watchlist: [
       "Pastikan tidak ada error TypeScript, import putus, atau console error saat build & runtime.",
       "Dilarang menyetel typescript.ignoreBuildErrors: true atau eslint.ignoreDuringBuilds: true di next.config.* atau konfigurasi build.",
-      "Pastikan tampilan responsif di mobile (360px) dan desktop tanpa horizontal overflow.",
+      "Ikuti .planforge/DESIGN.md: maks 2 tombol CTA di Hero, bar filter/tab muat 1 baris di desktop (0 orphan wrap), kontras logo/SVG >= 4.5:1 pada mode Terang & Gelap, dan 0 overflow di 320px-1440px.",
+      "Disiplin Ponytail: tulis kode minimal, utamakan API native sebelum menambah library, dan hapus dependensi menganggur di package.json yang tidak di-import di src/.",
       "Jangan menyimpan secret/API key secara hardcode di kode frontend."
     ],
-    fullEvery: 2,
+    fullEvery: 5,
     lightReview: [
       "Kamu reviewer, bukan penulis. Nilai HANYA task di atas.",
       "Cek: (1) semua acceptance criteria & kontrak publik terpenuhi, (2) verification dijalankan dan hijau,",
-      "(3) tidak ada file/fungsi mati atau duplikasi baru, (4) tidak ada fitur di luar scope task (improvisasi implementasi internal atau kualitas UI yang lebih bersih TETAP SAH selama kontrak & tes hijau),",
+      "(3) prinsip Ponytail terpenuhi: tidak ada kode mati, duplikasi baru, wrapper spekulatif, atau dependensi menganggur di package.json,",
+      "(4) tampilan UI mematuhi .planforge/DESIGN.md (anti-slop, kontras jelas, tanpa fitur di luar scope; improvisasi kualitas internal/UI Y > X TETAP SAH selama kontrak & tes hijau),",
       "(5) tidak ada TODO sementara yang tertinggal.",
       'Balas HANYA JSON: {"pass": true|false, "issues": ["<temuan + file:line>"], "fix": "<perbaikan>"}'
     ].join("\n"),
@@ -176,24 +180,32 @@ export function defaultGatesConfig(agent = "agy"): GatesConfigV2 {
           'Perbaiki HANYA temuan severity high dan med dari audit barusan satu per satu tanpa mengubah perilaku tampilan atau menambah fitur. Balas JSON: {"fixed":["..."],"skipped":["..."],"reason_skipped":"..."}'
       },
       {
-        id: "refactor",
-        label: "Rapikan & buang kode mati",
+        id: "visual",
+        label: "Visual Polish & Anti-Slop Redline",
         enabled: true,
         prompt:
-          'Refactor tanpa mengubah perilaku: hapus kode mati/duplikasi dan rapikan fungsi panjang. Hasil verifikasi WAJIB tetap hijau. Balas JSON: {"changed":["..."],"removed":["..."]}'
+          'Evaluasi tampilan UI nyata dari task {FROM} sampai {TO} berdasarkan .planforge/DESIGN.md & web-design-guidelines (cek desktop 1440px, mobile 390px, serta mode Terang & Gelap jika ada): pastikan 0 orphan wrap pada bar filter/tab, maks 2 tombol CTA utama di Hero, kontras logo/SVG & teks tajam (bukan kotak gelap seperti skeleton), focus ring & keyboard a11y lengkap, serta label Data contoh jujur. Perbaiki cacat visual yang ditemukan. Balas JSON: {"checked":["1440px","390px"],"fixed":["..."],"notes":"..."}'
+      },
+      {
+        id: "refactor",
+        label: "Rapikan & Ponytail Hygiene",
+        enabled: true,
+        prompt:
+          'Refactor mengikuti prinsip Ponytail tanpa mengubah perilaku: hapus kode mati/duplikasi/abstraksi spekulatif, rapikan fungsi panjang, dan audit dependencies di package.json untuk MENGHAPUS paket menganggur yang tidak pernah di-import di src/. Hasil verifikasi WAJIB tetap hijau. Balas JSON: {"changed":["..."],"removed":["..."],"unused_deps_removed":["..."]}'
       },
       {
         id: "perf",
         label: "Performa & ukuran bundle",
         enabled: true,
         prompt:
-          'Optimalkan performa render, hindari loop sinkron berat, dan jaga ukuran bundle ringan tanpa mengubah fitur. Balas JSON: {"changes":["..."],"measured":"..."}'
+          'Optimalkan performa render, hindari loop sinkron berat atau animasi non-GPU, pastikan modul/modal tidak aktif tidak boros resource, dan jaga ukuran bundle ringan tanpa mengubah fitur. Balas JSON: {"changes":["..."],"measured":"..."}'
       }
     ],
     limits: {
       maxCostUsd: 0,
       maxCallsPerRun: 120,
-      maxCalls: 240
+      maxCalls: 240,
+      fullAtMilestoneEnd: false
     }
   };
 }
@@ -221,20 +233,20 @@ export function isTypeScriptProject(bundle?: PlanBundle | null, starterId = ""):
 /**
  * Recommends a safe `fullEvery` cadence:
  * - Legacy sync MCP (`v2Async: false`): Heavy SSR `1`, fast Vite/static `2`.
- * - Worker v2 Async + 2-Tier Hard Gates (`v2Async: true`): Heavy SSR `4`, fast Vite/static `5`.
+ * - Worker v2 Async + 2-Tier Hard Gates (`v2Async: true`): `5` (safe up to `10` without 3m MCP timeout).
  */
 export function recommendedFullEvery(
   bundle?: PlanBundle | null,
   starterId = "",
   opts?: { v2Async?: boolean }
 ): number {
+  if (opts?.v2Async) {
+    return 5;
+  }
   const isHeavy =
     starterId === "nextjs-fullstack" ||
     starterId === "monorepo-fnb" ||
     isHeavySsrProject(bundle?.prd, bundle?.tasks?.tasks);
-  if (opts?.v2Async) {
-    return isHeavy ? 4 : 5;
-  }
   return isHeavy ? 1 : 2;
 }
 
@@ -477,7 +489,12 @@ export function buildLeanMcpRulesMarkdown(params: {
     "- **Dilarang mengedit file kontrol PlanForge**: jangan menyentuh `.planforge/state.json`, `.planforge/plan.json`, `.planforge/gates.json`, atau `.planforge/RUN_LOG.md`.",
     "- **Ketat di kontrak & bukti, luwes di implementasi**: kontrak publik (skema data/API/storage_mode), Acceptance Criteria, dan verifikasi WAJIB hijau; untuk struktur kode internal & kualitas UI kamu bebas memilih pendekatan lebih bersih.",
     "- **Dilarang bypass type-check**: jangan pernah menyetel `typescript.ignoreBuildErrors: true` atau `eslint.ignoreDuringBuilds: true` di konfigurasi build.",
-    "- **Berhenti bila ragu**: jika `next_task` selesai seluruhnya, tampilkan ringkasan hasil akhir ke pengguna.",
+    "",
+    "## Disiplin Hemat Token (Ponytail) & Desain Anti-Slop",
+    "- **Baca `.planforge/DESIGN.md` sebelum menyentuh file UI**: ikuti 1 kompas desain tunggal tersebut (Hero maks 2 CTA, bar filter/tab 1 baris utuh di desktop tanpa orphan wrap, kontras logo/SVG >=4.5:1 di mode Terang & Gelap, jujur melabeli `Data contoh`).",
+    "- **Tangga Minimal-Code Ponytail**: (1) YAGNI dulu -> (2) reuse kode yang ada -> (3) stdlib & HTML/CSS/Browser API native -> (4) baru tulis kode kustom secukupnya tanpa boilerplate spekulatif.",
+    "- **Zero dependensi menganggur**: DILARANG menambah paket ke `package.json` (`three`, `framer-motion`, dll.) jika tidak benar-benar di-`import` di `src/`; hapus paket tak terpakai sebelum commit.",
+    "- **Berhenti bila tuntas**: jika `next_task` selesai seluruhnya, tampilkan ringkasan hasil akhir ke pengguna.",
     ""
   ].join("\n");
 }
@@ -527,11 +544,15 @@ export function toWorkerGatesJson(
     },
     ...fullGates
   ];
-  const rawFullEvery = Math.max(1, Number(gates.fullEvery) || 2);
+  const rawFullEvery = Math.max(1, Number(gates.fullEvery) || 5);
   const fullEvery =
-    opts?.autoScaleBudget !== false && opts?.maxSafeFullEvery && opts.maxSafeFullEvery >= 1
+    opts?.autoScaleBudget !== false &&
+    opts?.maxSafeFullEvery &&
+    opts.maxSafeFullEvery >= 1 &&
+    opts?.twoTierHardGates !== true
       ? Math.min(rawFullEvery, opts.maxSafeFullEvery)
-      : rawFullEvery;
+      : Math.min(20, rawFullEvery);
+  const fullAtMilestoneEnd = gates.limits?.fullAtMilestoneEnd === true;
   const taskCount = Math.max(0, Number(opts?.taskCount) || 0);
   const autoScale = opts?.autoScaleBudget !== false && taskCount > 0;
   const rec = recommendedCallBudget(taskCount, fullEvery);
@@ -555,7 +576,7 @@ export function toWorkerGatesJson(
       maxCallsPerRun,
       maxCalls,
       fullEvery,
-      fullAtMilestoneEnd: true,
+      fullAtMilestoneEnd,
       maxConsecutiveFails: 3,
       fixRounds: 2,
       autoCommit: true,
@@ -621,6 +642,14 @@ export function buildPlanforgeBundleFiles(params: {
         null,
         2
       )
+    },
+    {
+      path: ".planforge/DESIGN.md",
+      content: buildProjectDesignMarkdown({
+        bundle: readyBundle,
+        domainPack,
+        starterId
+      })
     },
     {
       path: ".planforge/PRD.md",

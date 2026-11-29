@@ -162,6 +162,7 @@ test("recommendedCallBudget and toWorkerGatesJson auto-scale limits for 23-task 
   assert.ok(rec.maxCalls >= rec.maxCallsPerRun * 2);
 
   const legacyGates = defaultGatesConfig("agy");
+  legacyGates.fullEvery = 2;
   legacyGates.limits.maxCallsPerRun = 40;
   legacyGates.limits.maxCalls = 120;
 

@@ -129,8 +129,11 @@ export async function POST(req: Request) {
 
     // 2. Auto-heal anti-timeout guardrails on disk (WITHOUT ever wiping state.json progress!)
     if (parsed.data.optimizeAntiTimeout) {
-      const safeFullEvery = recommendedFullEvery(diskPlan, diskPlan.meta?.starterId || "");
-      const budget = recommendedCallBudget(tasks.length, safeFullEvery);
+      const hasWorkerV2 = fs.existsSync(path.join(pfDir, "worker-core.mjs"));
+      const safeFullEvery = hasWorkerV2
+        ? 10
+        : recommendedFullEvery(diskPlan, diskPlan.meta?.starterId || "");
+      const budget = recommendedCallBudget(tasks.length, hasWorkerV2 ? 5 : safeFullEvery);
 
       if (fs.existsSync(gatesFile)) {
         try {
@@ -140,13 +143,21 @@ export async function POST(req: Request) {
           >;
           let gatesChanged = false;
 
-          const curFullEvery = Math.max(1, Number(limits.fullEvery ?? gates.fullEvery ?? 2));
-          if (curFullEvery > safeFullEvery) {
+          const curFullEvery = Math.max(1, Number(limits.fullEvery ?? gates.fullEvery ?? 5));
+          if (!hasWorkerV2 && curFullEvery > safeFullEvery) {
             limits.fullEvery = safeFullEvery;
             gates.fullEvery = safeFullEvery;
             gatesChanged = true;
             actionsApplied.push(
               `Optimasi fullEvery ${curFullEvery} -> ${safeFullEvery} di gates.json (anti-timeout MCP 3 menit)`
+            );
+          } else if (hasWorkerV2 && curFullEvery <= 2) {
+            limits.fullEvery = 5;
+            gates.fullEvery = 5;
+            limits.fullAtMilestoneEnd = false;
+            gatesChanged = true;
+            actionsApplied.push(
+              `Upgrade ritme Worker v2: fullEvery ${curFullEvery} -> 5 di gates.json (hemat panggilan GILIRAN)`
             );
           }
 
