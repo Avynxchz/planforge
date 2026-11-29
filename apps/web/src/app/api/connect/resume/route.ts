@@ -33,6 +33,7 @@ const execFileAsync = promisify(execFile);
 const ResumeRequestSchema = z.object({
   projectDir: z.string().trim().min(3, "Masukkan path folder proyek yang terhubung."),
   agentKey: z.string().trim().optional().default("agy"),
+  connectMode: z.enum(["global-mcp", "cli-only", "project-mcp"]).optional(),
   optimizeAntiTimeout: z.boolean().optional().default(true)
 });
 
@@ -239,6 +240,7 @@ export async function POST(req: Request) {
     const resumePrompt = buildResumePromptV2({
       projectDir,
       agentKey,
+      connectMode: parsed.data.connectMode,
       doneTasks: done,
       totalTasks: total,
       lastTask: diskState.lastTask || null,

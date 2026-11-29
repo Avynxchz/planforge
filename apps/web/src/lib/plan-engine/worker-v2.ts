@@ -949,6 +949,116 @@ function rewriteConnectorSelfPath(projectDir) {
   }
 }
 
+async function runCliMode(root, rawSubArgs) {
+  const subArgs = [];
+  for (let i = 0; i < rawSubArgs.length; i++) {
+    if (rawSubArgs[i] === "--dir" && rawSubArgs[i + 1]) {
+      i++;
+      continue;
+    }
+    subArgs.push(rawSubArgs[i]);
+  }
+  const action = (subArgs[0] || "status").toLowerCase();
+  const ctx = core.loadCtx(root);
+
+  const printRpc = (res) => {
+    const text =
+      (res && res.result && res.result.content && res.result.content[0] && res.result.content[0].text) ||
+      (res && res.error && res.error.message) ||
+      JSON.stringify(res || {});
+    console.log(text);
+    return text;
+  };
+
+  if (action === "status" || action === "plan_status") {
+    printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "plan_status", arguments: {} } }, ctx, {}));
+    return 0;
+  }
+  if (action === "audit" || action === "audit_plan") {
+    const out = printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "audit_plan", arguments: {} } }, ctx, {}));
+    return /\\b0 error\\b/i.test(out) ? 0 : 1;
+  }
+  if (action === "gates" || action === "gate_list") {
+    printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "gate_list", arguments: {} } }, ctx, {}));
+    return 0;
+  }
+  if (action === "next" || action === "next_task") {
+    const res = core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "next_task", arguments: {} } }, ctx, {});
+    const gl = ctx.state.giliran;
+    if (gl && !gl.gagal) ensureStickySnapshot(root, gl.id);
+    else {
+      const nxt = core.nextTask(ctx.plan, ctx.state);
+      if (nxt && !nxt.__blocked) ensureStickySnapshot(root, nxt.id);
+    }
+    printRpc(res);
+    return 0;
+  }
+  if (action === "get" || action === "get_task") {
+    const id = subArgs[1] || getFlagValue(subArgs, "--id");
+    printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_task", arguments: { id } } }, ctx, {}));
+    return 0;
+  }
+  if (action === "verify-status" || action === "verify_status") {
+    const jobId = subArgs[1] || getFlagValue(subArgs, "--job");
+    const job = readJsonSafe(jobFilePath(root), null);
+    if (!job || (jobId && job.jobId !== jobId)) {
+      console.log("Tidak ada job verifikasi dengan ID tersebut.");
+      return 0;
+    }
+    console.log(job.text || ("STATUS: " + job.status + " · jobId: " + job.jobId + " · fase: " + (job.progress || job.phase)));
+    return job.status === "done" || job.status === "running" ? 0 : 1;
+  }
+  if (action === "done" || action === "mark_done") {
+    const id = subArgs[1] && !subArgs[1].startsWith("--") ? subArgs[1] : getFlagValue(subArgs, "--id");
+    const proof =
+      getFlagValue(subArgs, "--proof") ||
+      getFlagValue(subArgs, "--verification") ||
+      (subArgs[2] && !subArgs[2].startsWith("--") ? subArgs.slice(2).join(" ") : "");
+    if (!id) {
+      console.error("Format: node worker.mjs cli done <TASK_ID|GILIRAN-n> --proof \\"<bukti verifikasi>\\"");
+      return 1;
+    }
+    if (ctx.state.giliran && id !== ctx.state.giliran.id) {
+      console.log("TOLAK " + id + ": " + ctx.state.giliran.id + " belum ditutup. Jalankan: node worker.mjs cli next");
+      return 1;
+    }
+    const jobId = "vj_" + crypto.randomBytes(4).toString("hex");
+    const isGiliran = Boolean(ctx.state.giliran && id === ctx.state.giliran.id);
+    writeJsonAtomic(jobFilePath(root), {
+      jobId,
+      id: String(id),
+      verification: String(proof || ""),
+      isGiliran,
+      status: "running",
+      phase: "starting",
+      progress: "Menjalankan verifikasi CLI worker v2...",
+      startedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      pid: process.pid,
+      text: ""
+    });
+    await executeVerifyJob(root, jobId);
+    const doneJob = readJsonSafe(jobFilePath(root), null);
+    console.log((doneJob && doneJob.text) || "Verifikasi selesai.");
+    return doneJob && doneJob.status === "done" ? 0 : 1;
+  }
+  if (action === "blocked" || action === "mark_blocked") {
+    const id = subArgs[1] && !subArgs[1].startsWith("--") ? subArgs[1] : getFlagValue(subArgs, "--id");
+    const reason = getFlagValue(subArgs, "--reason") || (subArgs[2] && !subArgs[2].startsWith("--") ? subArgs.slice(2).join(" ") : "");
+    printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "mark_blocked", arguments: { id, reason } } }, ctx, {}));
+    return 0;
+  }
+  if (action === "failed" || action === "mark_failed") {
+    const id = subArgs[1] && !subArgs[1].startsWith("--") ? subArgs[1] : getFlagValue(subArgs, "--id");
+    const reason = getFlagValue(subArgs, "--reason") || (subArgs[2] && !subArgs[2].startsWith("--") ? subArgs.slice(2).join(" ") : "");
+    printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "mark_failed", arguments: { id, reason } } }, ctx, {}));
+    return 0;
+  }
+
+  console.log("Perintah CLI Mode Tanpa-MCP: node worker.mjs cli <status|audit|gates|next|get|done|verify-status|blocked|failed>");
+  return 0;
+}
+
 const cliArgs = process.argv.slice(2);
 const cmd = cliArgs[0] || "";
 
@@ -957,6 +1067,10 @@ if (cmd === "_verify-job") {
   const jobId = getFlagValue(cliArgs, "--job");
   await executeVerifyJob(dir, jobId);
   process.exit(0);
+} else if (cmd === "cli") {
+  const dir = path.resolve(getFlagValue(cliArgs, "--dir") || core.findRoot(process.cwd()) || process.cwd());
+  const code = await runCliMode(dir, cliArgs.slice(1));
+  if (code !== 0) process.exit(code);
 } else if (cmd === "mcp") {
   const dir = path.resolve(getFlagValue(cliArgs, "--dir") || core.findRoot(process.cwd()) || process.cwd());
   runMcpV2(dir);

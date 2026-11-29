@@ -35,12 +35,35 @@ export interface GatesConfigV2 {
   };
 }
 
+export type ConnectMode = "global-mcp" | "cli-only" | "project-mcp";
+
+export interface GlobalIdeTargetStatus {
+  key: string;
+  label: string;
+  configPath: string;
+  shape: "mcpServers" | "mcp" | "servers";
+  configExists: boolean;
+  parentExists: boolean;
+  globalInstalled: boolean;
+  legacyPlanforgeCount: number;
+}
+
+export interface GlobalMcpStatusReport {
+  scriptPath: string;
+  scriptInstalled: boolean;
+  activeProjectDir: string | null;
+  targets: GlobalIdeTargetStatus[];
+  installedCount: number;
+  legacyTotalCount: number;
+}
+
 export interface ConnectMetaV2 {
   projectDir: string;
   agentKey: string;
   serverName: string;
   fingerprint: string;
   connectedAt: string;
+  connectMode?: ConnectMode;
 }
 
 export interface ConnectAgentInfo {
@@ -384,9 +407,50 @@ export function buildKickoffPromptV2(projectDir: string, agentKey: string): stri
   return `Baca ${agent.rules}, gunakan connector ${name}. Panggil plan_status: folder proyek harus ${normDir}. Jika berbeda atau tidak jelas, STOP tanpa mengubah task. Jika cocok, panggil audit_plan lalu kerjakan semua task berurutan lewat next_task dan mark_done.`;
 }
 
+export function buildGlobalMcpSnippet(scriptPath: string, agentKey: string): string {
+  const norm = scriptPath.replace(/\\/g, "/");
+  if (agentKey === "vscode") {
+    return JSON.stringify(
+      { servers: { planforge: { type: "stdio", command: "node", args: [norm] } } },
+      null,
+      2
+    );
+  }
+  if (agentKey === "opencode") {
+    return JSON.stringify(
+      {
+        $schema: "https://opencode.ai/config.json",
+        mcp: {
+          servers: {
+            planforge: { type: "local", command: ["node", norm], environment: {}, enabled: true }
+          }
+        }
+      },
+      null,
+      2
+    );
+  }
+  return JSON.stringify(
+    { mcpServers: { planforge: { command: "node", args: [norm], env: {}, disabled: false, timeout: 600 } } },
+    null,
+    2
+  );
+}
+
+export function buildGlobalKickoffPrompt(projectDir: string, rulesFile = "AGENTS.md"): string {
+  const normDir = projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  return `Baca ${rulesFile} & .planforge/DESIGN.md, gunakan connector MCP global \`planforge\` dengan parameter projectDir: "${normDir}". Panggil plan_status({ projectDir: "${normDir}" }) -> audit_plan({ projectDir: "${normDir}" }) lalu kerjakan semua task berurutan lewat next_task dan mark_done (jika status running, pantau lewat verify_status).`;
+}
+
+export function buildZeroMcpCliKickoffPrompt(projectDir: string, rulesFile = "AGENTS.md"): string {
+  const normDir = projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  return `Baca ${rulesFile} & .planforge/DESIGN.md di folder ${normDir}. Mode Tanpa-MCP aktif: jalankan mandor PlanForge langsung lewat terminal -> \`node worker.mjs cli status\`, \`node worker.mjs cli audit\`, lalu ulangi loop \`node worker.mjs cli next\` -> kerjakan 1 task -> verifikasi -> \`node worker.mjs cli done <TASK_ID> --proof "<ringkasan bukti>"\` sampai seluruh task selesai.`;
+}
+
 export function buildResumePromptV2(params: {
   projectDir: string;
   agentKey: string;
+  connectMode?: ConnectMode;
   doneTasks: number;
   totalTasks: number;
   lastTask?: string | null;
@@ -397,6 +461,7 @@ export function buildResumePromptV2(params: {
 }): string {
   const agent = CONNECT_AGENTS[params.agentKey] || CONNECT_AGENTS.generic;
   const normDir = params.projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  const mode = params.connectMode || "project-mcp";
   const name = mcpServerNameV2(normDir);
   const progressBits = [
     `${params.doneTasks}/${params.totalTasks} task selesai`,
@@ -410,6 +475,24 @@ export function buildResumePromptV2(params: {
     : params.nextTaskId
       ? `${params.nextTaskId}${params.nextTaskTitle ? ` (${params.nextTaskTitle})` : ""}`
       : "task berikutnya";
+
+  if (mode === "cli-only") {
+    return [
+      `Lanjutkan autopilot PlanForge (baca ${agent.rules} & .planforge/DESIGN.md) lewat Mode Tanpa-MCP di folder ${normDir}.`,
+      `Status ledger saat ini: ${progressBits}. Pekerjaan berikutnya: ${nextLabel}.`,
+      `1. Jalankan \`node worker.mjs cli status\` di terminal dan pastikan proyek cocok.`,
+      `2. JANGAN mengulang task yang sudah selesai; langsung jalankan \`node worker.mjs cli next\` lalu ulangi loop (kerjakan -> verifikasi -> \`node worker.mjs cli done <ID> --proof "..."\`) sampai seluruh ${params.totalTasks} task selesai.`
+    ].join("\n");
+  }
+
+  if (mode === "global-mcp") {
+    return [
+      `Lanjutkan autopilot PlanForge (baca ${agent.rules} & .planforge/DESIGN.md) menggunakan connector MCP global \`planforge\` dengan projectDir: "${normDir}".`,
+      `Status ledger saat ini: ${progressBits}. Pekerjaan berikutnya: ${nextLabel}.`,
+      `1. Panggil plan_status({ projectDir: "${normDir}" }) dan pastikan folder proyek cocok. Jika tidak cocok, STOP.`,
+      `2. JANGAN mengulang task yang sudah selesai; langsung panggil next_task({ projectDir: "${normDir}" }) lalu lanjutkan loop otomatis (kerjakan -> verifikasi -> mark_done -> next_task) sampai seluruh ${params.totalTasks} task selesai.`
+    ].join("\n");
+  }
 
   return [
     `Lanjutkan autopilot PlanForge (baca ${agent.rules}) menggunakan connector ${name}.`,
@@ -461,31 +544,62 @@ export function exportTasksToMarkdown(tasksDoc?: TasksDoc | null, projectName = 
 
 /**
  * Generates a concise, IDE/MCP-focused rules file (AGENTS.md / .cursorrules / CLAUDE.md)
- * without legacy CLI runner flags, keeping initial agent context lean and sharp.
+ * supporting all 3 connection modes:
+ * - "global-mcp": uses the 1x-installed global `planforge` MCP router with explicit `projectDir`
+ * - "cli-only": zero-MCP terminal mode (`node worker.mjs cli next` / `cli done`)
+ * - "project-mcp": legacy per-project MCP server name (`planforge-<slug>-<hash>`)
  */
 export function buildLeanMcpRulesMarkdown(params: {
   projectDir: string;
   agentKey: string;
   projectName?: string;
+  connectMode?: "global-mcp" | "cli-only" | "project-mcp";
 }): string {
   const normDir = params.projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
-  const serverName = mcpServerNameV2(normDir);
+  const mode = params.connectMode || "project-mcp";
+  const serverName = mode === "global-mcp" ? "planforge" : mcpServerNameV2(normDir);
   const title = params.projectName?.trim() || "Proyek PlanForge";
 
+  const workflowLines =
+    mode === "cli-only"
+      ? [
+          `Mode koneksi aktif: **Tanpa MCP (Universal CLI Terminal)** | Folder proyek: \`${normDir}\``,
+          "",
+          "## Alur Wajib (Mode Terminal — Tanpa Pengaturan MCP)",
+          "1. **Cek Status & Audit**: Jalankan `node worker.mjs cli status` lalu `node worker.mjs cli audit` (harus 0 error).",
+          "2. **Loop Kerja Otomatis**: Jalankan `node worker.mjs cli next` -> kerjakan HANYA 1 task aktif secara tuntas -> verifikasi -> jalankan `node worker.mjs cli done <TASK_ID> --proof \"<perintah & output asli>\"`.",
+          "3. **Ulangi Tanpa Henti**: Setiap kali `cli done` lulus (worker v2 otomatis memverifikasi + auto-commit Git), langsung panggil `node worker.mjs cli next` lagi sampai seluruh task selesai.",
+          "4. **Jika Gagal / Terkendala**: Bila `cli done` menolak, perbaiki akar masalah lalu panggil `cli done` lagi. Gunakan `node worker.mjs cli blocked <ID> --reason \"<alasan>\"` HANYA untuk kendala eksternal nyata; untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol."
+        ]
+      : mode === "global-mcp"
+        ? [
+            `Connector MCP Global: \`planforge\` | Folder proyek: \`${normDir}\``,
+            "",
+            "## Alur Wajib (Global MCP — 1x Pasang untuk Semua Proyek)",
+            `1. **Verifikasi Identitas**: Panggil \`plan_status({ projectDir: "${normDir}" })\`. Pastikan \`folder proyek\` cocok dengan direktori kerja ini. Jika berbeda, STOP tanpa mengubah file.`,
+            `2. **Audit Awal**: Panggil \`audit_plan({ projectDir: "${normDir}" })\` (harus 0 error). Jika ada warning lingkungan ringan sebelum \`T-001\` scaffold, lanjutkan normal ke \`T-001\`.`,
+            `3. **Loop Kerja Otomatis**: Selalu sertakan \`projectDir: "${normDir}"\` pada setiap panggilan: \`next_task\` -> kerjakan HANYA 1 task aktif secara tuntas -> jalankan perintah verifikasi di terminal -> \`mark_done\`.`,
+            `4. **Verifikasi Async Anti-Timeout**: Jika \`mark_done\` mengembalikan \`status: "running"\` beserta \`jobId\`, JANGAN commit manual—panggil \`verify_status({ projectDir: "${normDir}", jobId })\` setiap 6-10 detik sampai \`done\` atau \`failed\`.`,
+            "5. **Jika Gagal / Terkendala**: Bila verifikasi ditolak, perbaiki akar masalah lalu panggil `mark_done` ulang. Panggil `mark_blocked` HANYA untuk kendala eksternal nyata; untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol."
+          ]
+        : [
+            `Connector MCP aktif: \`${serverName}\` | Folder proyek: \`${normDir}\``,
+            "",
+            "## Alur Wajib (Jalur IDE / MCP)",
+            "1. **Verifikasi Identitas**: Panggil `plan_status` terlebih dahulu. Pastikan `folder proyek` cocok dengan direktori kerja ini. Jika berbeda atau tidak jelas, STOP tanpa mengubah file.",
+            "2. **Audit Awal**: Panggil `audit_plan` (harus 0 error). Jika ada warning lingkungan ringan (mis. `package.json` belum ada sebelum `T-001` scaffold), lanjutkan normal ke `T-001`.",
+            "3. **Loop Kerja Otomatis**: Panggil `next_task` -> kerjakan HANYA 1 task aktif secara tuntas -> jalankan perintah verifikasi di terminal -> panggil `mark_done`.",
+            "4. **Verifikasi Async Anti-Timeout**: Jika `mark_done` (terutama saat `GILIRAN` atau build berat) mengembalikan `status: \"running\"` beserta `jobId`, JANGAN panik dan JANGAN commit manual—panggil `verify_status({ jobId })` setiap 6–10 detik sampai `status` menjadi `done` atau `failed`.",
+            "5. **Jika Gagal / Terkendala**: Bila verifikasi ditolak, perbaiki akar masalah lalu panggil `mark_done` ulang. Panggil `mark_blocked` HANYA untuk kendala eksternal nyata (kredensial/API key rahasia tidak tersedia atau akses sistem ditolak); untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol."
+          ];
+
   return [
-    `# Aturan Eksekusi PlanForge MCP — ${title}`,
+    `# Aturan Eksekusi PlanForge — ${title}`,
     "",
-    `Connector MCP aktif: \`${serverName}\` | Folder proyek: \`${normDir}\``,
-    "",
-    "## Alur Wajib (Jalur IDE / MCP)",
-    "1. **Verifikasi Identitas**: Panggil `plan_status` terlebih dahulu. Pastikan `folder proyek` cocok dengan direktori kerja ini. Jika berbeda atau tidak jelas, STOP tanpa mengubah file.",
-    "2. **Audit Awal**: Panggil `audit_plan` (harus 0 error). Jika ada warning lingkungan ringan (mis. `package.json` belum ada sebelum `T-001` scaffold), lanjutkan normal ke `T-001`.",
-    "3. **Loop Kerja Otomatis**: Panggil `next_task` -> kerjakan HANYA 1 task aktif secara tuntas -> jalankan perintah verifikasi di terminal -> panggil `mark_done`.",
-    "4. **Verifikasi Async Anti-Timeout**: Jika `mark_done` (terutama saat `GILIRAN` atau build berat) mengembalikan `status: \"running\"` beserta `jobId`, JANGAN panik dan JANGAN commit manual—panggil `verify_status({ jobId })` setiap 6–10 detik sampai `status` menjadi `done` atau `failed`.",
-    "5. **Jika Gagal / Terkendala**: Bila verifikasi ditolak, perbaiki akar masalah lalu panggil `mark_done` ulang. Panggil `mark_blocked` HANYA untuk kendala eksternal nyata (kredensial/API key rahasia tidak tersedia atau akses sistem ditolak); untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol.",
+    ...workflowLines,
     "",
     "## Aturan Integritas Mandor (Wajib Patuh)",
-    "- **Dilarang `git commit` manual**: seluruh auto-commit Git ditangani otomatis oleh `worker.mjs` saat `mark_done` lulus.",
+    "- **Dilarang `git commit` manual**: seluruh auto-commit Git ditangani otomatis oleh `worker.mjs` saat verifikasi lulus.",
     "- **Dilarang mengedit file kontrol PlanForge**: jangan menyentuh `.planforge/state.json`, `.planforge/plan.json`, `.planforge/gates.json`, atau `.planforge/RUN_LOG.md`.",
     "- **Ketat di kontrak & bukti, luwes di implementasi**: kontrak publik (skema data/API/storage_mode), Acceptance Criteria, dan verifikasi WAJIB hijau; untuk struktur kode internal & kualitas UI kamu bebas memilih pendekatan lebih bersih.",
     "- **Dilarang bypass type-check**: jangan pernah menyetel `typescript.ignoreBuildErrors: true` atau `eslint.ignoreDuringBuilds: true` di konfigurasi build.",
@@ -494,7 +608,7 @@ export function buildLeanMcpRulesMarkdown(params: {
     "- **Baca `.planforge/DESIGN.md` sebelum menyentuh file UI**: ikuti 1 kompas desain tunggal tersebut (Hero maks 2 CTA, bar filter/tab 1 baris utuh di desktop tanpa orphan wrap, kontras logo/SVG >=4.5:1 di mode Terang & Gelap, jujur melabeli `Data contoh`).",
     "- **Tangga Minimal-Code Ponytail**: (1) YAGNI dulu -> (2) reuse kode yang ada -> (3) stdlib & HTML/CSS/Browser API native -> (4) baru tulis kode kustom secukupnya tanpa boilerplate spekulatif.",
     "- **Zero dependensi menganggur**: DILARANG menambah paket ke `package.json` (`three`, `framer-motion`, dll.) jika tidak benar-benar di-`import` di `src/`; hapus paket tak terpakai sebelum commit.",
-    "- **Berhenti bila tuntas**: jika `next_task` selesai seluruhnya, tampilkan ringkasan hasil akhir ke pengguna.",
+    "- **Berhenti bila tuntas**: jika semua task selesai seluruhnya, tampilkan ringkasan hasil akhir ke pengguna.",
     ""
   ].join("\n");
 }

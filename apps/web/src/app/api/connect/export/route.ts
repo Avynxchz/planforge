@@ -3,11 +3,14 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  buildGlobalKickoffPrompt,
   buildLeanMcpRulesMarkdown,
   buildPlanforgeBundleFiles,
+  buildZeroMcpCliKickoffPrompt,
   CONNECT_AGENTS,
   createZipBuffer,
   defaultGatesConfig,
+  type ConnectMode,
   type GatesConfigV2
 } from "@/lib/plan-engine/connect-bundle";
 import { buildWorkerV2SupervisorScript } from "@/lib/plan-engine/worker-v2";
@@ -26,6 +29,7 @@ const ExportRequestSchema = z.object({
   starterId: z.string().optional().default(""),
   domainPack: z.string().optional().default("auto"),
   agentKey: z.string().optional().default("agy"),
+  connectMode: z.enum(["global-mcp", "cli-only", "project-mcp"]).optional().default("global-mcp"),
   projectDir: z.string().optional().default(""),
   gates: z.unknown().optional(),
   docs: z.object({
@@ -74,10 +78,26 @@ export async function POST(req: Request) {
       agentKey: input.agentKey
     });
 
-    const zipEntries: Array<{ name: string; content: string | Uint8Array }> = files.map((f) => ({
-      name: f.path,
-      content: f.content
-    }));
+    const connectMode: ConnectMode = input.connectMode || "global-mcp";
+    const agentInfo = CONNECT_AGENTS[input.agentKey];
+    const rulesFileName = agentInfo?.rules || "AGENTS.md";
+
+    const zipEntries: Array<{ name: string; content: string | Uint8Array }> = files.map((f) => {
+      if (f.path === ".planforge/KICKOFF.txt" && connectMode !== "project-mcp") {
+        const targetDir = input.projectDir || "<folder-proyek>";
+        return {
+          name: f.path,
+          content:
+            (connectMode === "cli-only"
+              ? buildZeroMcpCliKickoffPrompt(targetDir, rulesFileName)
+              : buildGlobalKickoffPrompt(targetDir, rulesFileName)) + "\n"
+        };
+      }
+      return {
+        name: f.path,
+        content: f.content
+      };
+    });
 
     const workerPath = findRootWorkerFile();
     if (workerPath) {
@@ -91,13 +111,13 @@ export async function POST(req: Request) {
       });
     }
 
-    const agentInfo = CONNECT_AGENTS[input.agentKey];
     if (agentInfo?.rules) {
       zipEntries.push({
         name: agentInfo.rules,
         content: buildLeanMcpRulesMarkdown({
           projectDir: input.projectDir || "<folder-proyek>",
           agentKey: input.agentKey,
+          connectMode,
           projectName: bundle.prd?.project_name || bundle.brief?.project_name
         })
       });

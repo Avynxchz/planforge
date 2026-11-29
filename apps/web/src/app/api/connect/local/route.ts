@@ -22,6 +22,14 @@ import {
   type GatesConfigV2
 } from "@/lib/plan-engine/connect-bundle";
 import { evaluatePlanHealthV2 } from "@/lib/plan-engine/health";
+import {
+  buildGlobalKickoffPrompt,
+  buildGlobalMcpSnippet,
+  buildZeroMcpCliKickoffPrompt,
+  getGlobalMcpScriptPath,
+  updateActiveProjectPointer,
+  type ConnectMode
+} from "@/lib/plan-engine/global-mcp";
 import { runWorkerDiagnostics } from "@/lib/plan-engine/worker-diagnostics";
 import { buildWorkerV2SupervisorScript } from "@/lib/plan-engine/worker-v2";
 import {
@@ -40,6 +48,7 @@ const ConnectLocalSchema = z.object({
   planId: z.string().optional().default(""),
   projectDir: z.string().trim().min(3, "Masukkan path absolut folder proyek."),
   agentKey: z.string().trim().default("agy"),
+  connectMode: z.enum(["global-mcp", "cli-only", "project-mcp"]).optional().default("global-mcp"),
   includeStarter: z.boolean().optional().default(false),
   starterId: z.string().optional().default(""),
   domainPack: z.string().optional().default("auto"),
@@ -236,48 +245,81 @@ export async function POST(req: Request) {
       fs.writeFileSync(targetWorker, buildWorkerV2SupervisorScript(), "utf8");
       filesWritten.push("worker.mjs (Engine v2)");
 
-      try {
-        const { stdout, stderr } = await execFileAsync(
-          process.execPath,
-          [targetWorker, "connect", agentKey, "--dir", projectDir],
-          { cwd: projectDir, timeout: 15000, windowsHide: true }
-        );
-        cliOutput = [stdout, stderr].filter(Boolean).join("\n").trim();
-      } catch (err) {
-        cliOutput = err instanceof Error ? err.message : String(err);
+      const connectMode: ConnectMode = input.connectMode || "global-mcp";
+      if (connectMode === "global-mcp") {
+        updateActiveProjectPointer(projectDir);
+        cliOutput =
+          "Mode Global MCP aktif: pointer proyek aktif diperbarui tanpa menambah entri MCP baru di pengaturan IDE.";
+      } else if (connectMode === "cli-only") {
+        cliOutput =
+          "Mode Tanpa-MCP (Universal CLI) aktif: siap dijalankan lewat `node worker.mjs cli next` & `cli done` tanpa konfigurasi IDE.";
+      } else {
+        try {
+          const { stdout, stderr } = await execFileAsync(
+            process.execPath,
+            [targetWorker, "connect", agentKey, "--dir", projectDir],
+            { cwd: projectDir, timeout: 15000, windowsHide: true }
+          );
+          cliOutput = [stdout, stderr].filter(Boolean).join("\n").trim();
+        } catch (err) {
+          cliOutput = err instanceof Error ? err.message : String(err);
+        }
       }
     }
 
-    // Write concise, IDE/MCP-focused rules file (without noisy CLI runner flags)
+    const connectMode: ConnectMode = input.connectMode || "global-mcp";
     const agent = CONNECT_AGENTS[agentKey];
+    const rulesFileName = agent?.rules || "AGENTS.md";
+
+    // Write concise, mode-matched rules file (Global MCP / Zero-MCP CLI / Legacy per-project MCP)
     if (agent?.rules) {
       const rulesTarget = path.join(projectDir, agent.rules);
       fs.mkdirSync(path.dirname(rulesTarget), { recursive: true });
       const leanRules = buildLeanMcpRulesMarkdown({
         projectDir,
         agentKey,
+        connectMode,
         projectName: readyBundle.prd?.project_name || readyBundle.brief?.project_name
       });
       fs.writeFileSync(rulesTarget, leanRules, "utf8");
       if (!filesWritten.includes(agent.rules)) filesWritten.push(agent.rules);
     }
 
-    // Run real pre-flight `worker.mjs audit` + `doctor` + safe auto-refresh of any stale connector for THIS folder
-    const diagnostics = await runWorkerDiagnostics(projectDir, {
-      autoRefreshStale: true
-    });
-
     const fingerprint = planFingerprintV2(readyBundle);
-    const serverName = mcpServerNameV2(projectDir);
-    const mcpSnippet = buildMcpSnippetV2(projectDir, agentKey);
-    const kickoffPrompt = buildKickoffPromptV2(projectDir, agentKey);
+    const serverName =
+      connectMode === "global-mcp"
+        ? "planforge"
+        : connectMode === "cli-only"
+          ? "cli-terminal"
+          : mcpServerNameV2(projectDir);
+    const mcpSnippet =
+      connectMode === "global-mcp"
+        ? buildGlobalMcpSnippet(getGlobalMcpScriptPath(), agentKey)
+        : connectMode === "cli-only"
+          ? `node worker.mjs cli status\nnode worker.mjs cli audit\nnode worker.mjs cli next`
+          : buildMcpSnippetV2(projectDir, agentKey);
+    const kickoffPrompt =
+      connectMode === "global-mcp"
+        ? buildGlobalKickoffPrompt(projectDir, rulesFileName)
+        : connectMode === "cli-only"
+          ? buildZeroMcpCliKickoffPrompt(projectDir, rulesFileName)
+          : buildKickoffPromptV2(projectDir, agentKey);
+
+    // Keep .planforge/KICKOFF.txt synced with the chosen connection mode
+    fs.writeFileSync(path.join(projectDir, ".planforge", "KICKOFF.txt"), kickoffPrompt + "\n", "utf8");
+
+    // Run real pre-flight `worker.mjs audit` + `doctor`
+    const diagnostics = await runWorkerDiagnostics(projectDir, {
+      autoRefreshStale: connectMode === "project-mcp"
+    });
 
     const connectMeta = {
       projectDir,
       agentKey,
       serverName,
       fingerprint,
-      connectedAt: new Date().toISOString()
+      connectedAt: new Date().toISOString(),
+      connectMode
     };
 
     // Persist connectMeta (and any worker-contract auto-patched tasks/health) to plan DB if owned
@@ -305,6 +347,13 @@ export async function POST(req: Request) {
       }
     }
 
+    const modeHint =
+      connectMode === "global-mcp"
+        ? "Global MCP 'planforge' cukup dipasang 1x per IDE. Untuk proyek baru selanjutnya kamu TIDAK perlu buka Pengaturan MCP lagi — cukup klik 1-Klik Siapkan Folder lalu tempel Prompt Kickoff di chat IDE!"
+        : connectMode === "cli-only"
+          ? "Mode Tanpa-MCP aktif: 0% konfigurasi pengaturan IDE. Bisa dipakai di IDE / agen terminal mana pun cukup lewat `node worker.mjs cli next` & `cli done`."
+          : agent.hint.replace("<nama-server>", serverName);
+
     return NextResponse.json({
       ok: true,
       connectMeta,
@@ -317,7 +366,7 @@ export async function POST(req: Request) {
       mcpSnippet,
       kickoffPrompt,
       globalPath: agent.globalPath || null,
-      hint: agent.hint.replace("<nama-server>", serverName),
+      hint: modeHint,
       cliOutput
     });
   } catch (err) {

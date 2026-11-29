@@ -14,6 +14,7 @@ import {
   FolderGit2,
   FolderOpen,
   FolderSearch,
+  Globe,
   Plug,
   RefreshCw,
   ShieldCheck,
@@ -23,13 +24,18 @@ import {
   Zap
 } from "lucide-react";
 import {
+  buildGlobalKickoffPrompt,
+  buildGlobalMcpSnippet,
   buildKickoffPromptV2,
   buildMcpSnippetV2,
+  buildZeroMcpCliKickoffPrompt,
   CONNECT_AGENTS,
   defaultGatesConfig,
   mcpServerNameV2,
   planFingerprintV2,
-  type ConnectMetaV2
+  type ConnectMetaV2,
+  type ConnectMode,
+  type GlobalMcpStatusReport
 } from "@/lib/plan-engine/connect-bundle";
 import { exportPrdToMarkdown } from "@/lib/plan-engine/studio-helpers";
 import type { HealthReport, TasksDoc } from "@/lib/plan-engine/schema";
@@ -113,6 +119,14 @@ export const ConnectHubView = memo(function ConnectHubView({
   const isDay = surfaceTone === "day";
   const cardCls = isDay ? "pf-kiln-card-day" : "pf-kiln-card-night";
 
+  const [connectMode, setConnectMode] = useState<ConnectMode>(
+    plan.connectMeta?.connectMode || "global-mcp"
+  );
+  const [globalStatus, setGlobalStatus] = useState<GlobalMcpStatusReport | null>(null);
+  const [loadingGlobalStatus, setLoadingGlobalStatus] = useState(false);
+  const [installingGlobal, setInstallingGlobal] = useState(false);
+  const [pruneLegacy, setPruneLegacy] = useState(true);
+  const [globalInstallNote, setGlobalInstallNote] = useState("");
   const [agentKey, setAgentKey] = useState(plan.connectMeta?.agentKey || "agy");
   const [projectDir, setProjectDir] = useState(plan.connectMeta?.projectDir || "");
   const [includeStarter, setIncludeStarter] = useState(plan.starterId === "nextjs-fullstack");
@@ -136,6 +150,7 @@ export const ConnectHubView = memo(function ConnectHubView({
 
   // Sync local form & receipts whenever the active session changes so a prior project's path never leaks
   useEffect(() => {
+    setConnectMode(plan.connectMeta?.connectMode || "global-mcp");
     setAgentKey(plan.connectMeta?.agentKey || "agy");
     setProjectDir(plan.connectMeta?.projectDir || "");
     setIncludeStarter(plan.starterId === "nextjs-fullstack");
@@ -143,23 +158,92 @@ export const ConnectHubView = memo(function ConnectHubView({
     setDiagnostics(null);
     setResumeBanner(null);
     setPickedFolderBanner("");
+    setGlobalInstallNote("");
     setError("");
-  }, [plan.id, plan.connectMeta?.projectDir, plan.connectMeta?.agentKey, plan.starterId]);
+  }, [
+    plan.id,
+    plan.connectMeta?.projectDir,
+    plan.connectMeta?.agentKey,
+    plan.connectMeta?.connectMode,
+    plan.starterId
+  ]);
+
+  // Probe local Global MCP status once on mount (aborted cleanly on unmount)
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoadingGlobalStatus(true);
+    fetch("/api/connect/global-setup", { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && data.ok) {
+          setGlobalStatus({
+            scriptPath: data.scriptPath,
+            scriptInstalled: Boolean(data.scriptInstalled),
+            activeProjectDir: data.activeProjectDir || null,
+            targets: Array.isArray(data.targets) ? data.targets : [],
+            installedCount: Number(data.installedCount || 0),
+            legacyTotalCount: Number(data.legacyTotalCount || 0)
+          });
+        }
+      })
+      .catch(() => {
+        // Non-local or aborted; keep graceful fallback preview
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingGlobalStatus(false);
+      });
+    return () => controller.abort();
+  }, []);
 
   const hasTasks = Boolean(plan.tasks?.tasks.length);
   const blockersCount = plan.health?.blockers.length || 0;
   const activeAgent = CONNECT_AGENTS[agentKey] || CONNECT_AGENTS.agy;
 
   const previewDir = projectDir.trim() || "D:\\PROJECTS\\proyek-saya";
-  const previewServerName = useMemo(() => mcpServerNameV2(previewDir), [previewDir]);
-  const previewSnippet = useMemo(
-    () => buildMcpSnippetV2(previewDir, agentKey),
-    [previewDir, agentKey]
-  );
-  const previewKickoff = useMemo(
-    () => buildKickoffPromptV2(previewDir, agentKey),
-    [previewDir, agentKey]
-  );
+  const previewServerName = useMemo(() => {
+    if (connectMode === "global-mcp") return "planforge";
+    if (connectMode === "cli-only") return "cli-terminal";
+    return mcpServerNameV2(previewDir);
+  }, [connectMode, previewDir]);
+
+  const previewSnippet = useMemo(() => {
+    if (connectMode === "global-mcp") {
+      return buildGlobalMcpSnippet(
+        globalStatus?.scriptPath || "~/.planforge/global-mcp.mjs",
+        agentKey
+      );
+    }
+    if (connectMode === "cli-only") {
+      return [
+        "# Tanpa konfigurasi MCP di IDE — jalankan langsung di terminal:",
+        "node worker.mjs cli status",
+        "node worker.mjs cli audit",
+        "node worker.mjs cli next",
+        'node worker.mjs cli done T-001 --proof "npm test -> PASS"'
+      ].join("\n");
+    }
+    return buildMcpSnippetV2(previewDir, agentKey);
+  }, [connectMode, globalStatus?.scriptPath, previewDir, agentKey]);
+
+  const previewKickoff = useMemo(() => {
+    if (connectMode === "global-mcp") {
+      return buildGlobalKickoffPrompt(previewDir, activeAgent.rules);
+    }
+    if (connectMode === "cli-only") {
+      return buildZeroMcpCliKickoffPrompt(previewDir, activeAgent.rules);
+    }
+    return buildKickoffPromptV2(previewDir, agentKey);
+  }, [connectMode, previewDir, agentKey, activeAgent.rules]);
+
+  const previewHint = useMemo(() => {
+    if (connectMode === "global-mcp") {
+      return "Cukup pasang Global MCP 'planforge' 1x di IDE kamu. Untuk proyek berikutnya, tinggal klik '1-Klik Siapkan Folder' dan kirim Prompt Kickoff — tidak perlu buka Pengaturan MCP lagi.";
+    }
+    if (connectMode === "cli-only") {
+      return "0% konfigurasi pengaturan MCP. Cocok dipakai di IDE atau agen terminal mana pun yang belum/tidak memakai MCP.";
+    }
+    return activeAgent.hint.replace("<nama-server>", previewServerName);
+  }, [connectMode, activeAgent.hint, previewServerName]);
   const fingerprint = useMemo(
     () =>
       hasTasks
@@ -273,6 +357,42 @@ export const ConnectHubView = memo(function ConnectHubView({
     }
   }
 
+  async function handleInstallGlobalMcp(forcePrune?: boolean) {
+    setError("");
+    setInstallingGlobal(true);
+    try {
+      const shouldPrune = typeof forcePrune === "boolean" ? forcePrune : pruneLegacy;
+      const res = await fetch("/api/connect/global-setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pruneLegacy: shouldPrune })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setError(data.error || "Gagal memasang Global MCP PlanForge.");
+        return;
+      }
+      if (data.status) {
+        setGlobalStatus(data.status);
+      }
+      const updatedCount = Array.isArray(data.updatedTargets) ? data.updatedTargets.length : 0;
+      const prunedTotal = Array.isArray(data.updatedTargets)
+        ? data.updatedTargets.reduce(
+            (sum: number, item: { prunedCount?: number }) => sum + Number(item.prunedCount || 0),
+            0
+          )
+        : 0;
+      const pruneNote = prunedTotal > 0 ? ` · ${prunedTotal} entri MCP proyek lama dirapikan` : "";
+      const summaryMsg = `Global MCP 'planforge' terpasang di ${updatedCount} IDE${pruneNote}. Reload MCP di IDE cukup 1x ini saja — proyek berikutnya tinggal klik Siapkan Folder!`;
+      setGlobalInstallNote(summaryMsg);
+      onToast(`Global MCP terpasang (${updatedCount} IDE)${pruneNote}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInstallingGlobal(false);
+    }
+  }
+
   async function handleOneClickResumeFromConnect() {
     const dir = projectDir.trim();
     if (!dir) {
@@ -288,6 +408,7 @@ export const ConnectHubView = memo(function ConnectHubView({
         body: JSON.stringify({
           projectDir: dir,
           agentKey,
+          connectMode,
           optimizeAntiTimeout: true
         })
       });
@@ -333,6 +454,7 @@ export const ConnectHubView = memo(function ConnectHubView({
           planId: plan.id,
           projectDir: projectDir.trim(),
           agentKey,
+          connectMode,
           includeStarter,
           starterId: plan.starterId,
           domainPack: plan.domainPack,
@@ -380,6 +502,7 @@ export const ConnectHubView = memo(function ConnectHubView({
           starterId: plan.starterId,
           domainPack: plan.domainPack,
           agentKey,
+          connectMode,
           projectDir: projectDir.trim(),
           gates: plan.gates || defaultGatesConfig(agentKey),
           docs: {
@@ -637,11 +760,290 @@ export const ConnectHubView = memo(function ConnectHubView({
                 : "border-white/10 bg-white/[0.04] text-slate-300"
             }`}
           >
-            server: {previewServerName}
+            {connectMode === "cli-only" ? "mode: cli-terminal" : `server: ${previewServerName}`}
           </span>
         </div>
 
-        {/* Step 1: Agent Selector Grid */}
+        {/* Step 01: Connection Mode Selector (1x Global MCP / Zero-MCP CLI / Legacy Per-Project) */}
+        <div className="mt-5">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span
+                className={`inline-flex h-5 items-center rounded-md px-1.5 font-mono text-[10px] font-semibold ${
+                  isDay ? "bg-[#0f172a] text-white" : "bg-white text-[#090b10]"
+                }`}
+              >
+                01
+              </span>
+              <span
+                className={`font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] ${
+                  isDay ? "text-[#334155]" : "text-slate-300"
+                }`}
+              >
+                Pilih Mode Koneksi
+              </span>
+            </div>
+            <span className={`text-[11px] ${isDay ? "text-[#64748b]" : "text-slate-400"}`}>
+              Bebas ribet edit pengaturan MCP tiap ganti proyek
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+            {(
+              [
+                {
+                  id: "global-mcp" as const,
+                  title: "Global MCP (1x Pasang)",
+                  badge: "Rekomendasi",
+                  desc: "Pasang 1 connector universal di IDE sekali seumur hidup. Proyek baru tinggal klik Siapkan Folder.",
+                  icon: Globe
+                },
+                {
+                  id: "cli-only" as const,
+                  title: "Tanpa MCP (CLI)",
+                  badge: "0% Config",
+                  desc: "Jalan langsung lewat terminal di IDE atau agen coding mana pun tanpa pengaturan MCP.",
+                  icon: Terminal
+                },
+                {
+                  id: "project-mcp" as const,
+                  title: "MCP Per-Proyek",
+                  badge: "Klasik",
+                  desc: "Daftarkan server MCP terpisah khusus proyek ini di pengaturan IDE (mode lama).",
+                  icon: Plug
+                }
+              ] as const
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const active = connectMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setConnectMode(opt.id);
+                    setReceipt(null);
+                  }}
+                  className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
+                    active
+                      ? isDay
+                        ? "border-[#0f172a] bg-[#0f172a] text-white shadow-[0_6px_18px_rgba(15,23,42,0.14)]"
+                        : "border-white bg-white text-[#090b10] shadow-[0_6px_20px_rgba(255,255,255,0.14)]"
+                      : isDay
+                        ? "border-[#0f172a]/[0.10] bg-[#f8fafc] text-[#0f172a] hover:border-[#0f172a]/25 hover:bg-white"
+                        : "border-white/10 bg-white/[0.03] text-white hover:border-white/25 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="text-xs font-bold">{opt.title}</span>
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-[0.06em] ${
+                          opt.id === "global-mcp"
+                            ? "bg-[#16a34a] text-white"
+                            : active
+                              ? isDay
+                                ? "bg-white/18 text-white"
+                                : "bg-[#090b10]/12 text-[#090b10]"
+                              : isDay
+                                ? "bg-[#0f172a]/[0.07] text-[#334155]"
+                                : "bg-white/10 text-slate-300"
+                        }`}
+                      >
+                        {opt.badge}
+                      </span>
+                    </div>
+                    <p
+                      className={`mt-2 text-[11.5px] leading-relaxed ${
+                        active
+                          ? isDay
+                            ? "text-slate-200"
+                            : "text-[#334155]"
+                          : isDay
+                            ? "text-[#475569]"
+                            : "text-slate-400"
+                      }`}
+                    >
+                      {opt.desc}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Contextual Status / 1-Click Global Installer Strip */}
+          {connectMode === "global-mcp" && (
+            <div
+              className={`mt-3 rounded-2xl border p-3.5 sm:p-4 ${
+                isDay
+                  ? "border-[#0f172a]/[0.10] bg-[#f8fafc]"
+                  : "border-white/12 bg-[#080a0f]"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {globalStatus && globalStatus.installedCount > 0 ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#16a34a] px-2.5 py-0.5 font-mono text-[10.5px] font-bold text-white">
+                        <Check className="h-3 w-3 stroke-[2.75]" />
+                        <span>
+                          Global MCP Terpasang ({globalStatus.installedCount} IDE)
+                        </span>
+                      </span>
+                    ) : (
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold ${
+                          isDay
+                            ? "border-[#0f172a]/20 bg-white text-[#0f172a]"
+                            : "border-white/20 bg-white/10 text-white"
+                        }`}
+                      >
+                        <Globe className="h-3 w-3" />
+                        <span>
+                          {loadingGlobalStatus
+                            ? "Memeriksa status IDE..."
+                            : "Belum Terpasang — Pasang 1x Saja"}
+                        </span>
+                      </span>
+                    )}
+
+                    {globalStatus && globalStatus.legacyTotalCount > 0 && (
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium ${
+                          isDay
+                            ? "border-amber-300 bg-white text-amber-900"
+                            : "border-amber-400/35 bg-amber-500/15 text-amber-200"
+                        }`}
+                      >
+                        {globalStatus.legacyTotalCount} entri MCP proyek lama terdeteksi
+                      </span>
+                    )}
+                  </div>
+
+                  <p className={`text-[11.5px] leading-relaxed ${isDay ? "text-[#334155]" : "text-slate-300"}`}>
+                    {globalStatus && globalStatus.installedCount > 0 ? (
+                      <>
+                        Aktif di:{" "}
+                        <strong className={isDay ? "text-[#0f172a]" : "text-white"}>
+                          {globalStatus.targets
+                            .filter((t) => t.globalInstalled)
+                            .map((t) => t.label)
+                            .join(" · ")}
+                        </strong>
+                        . Router universal:{" "}
+                        <code className="font-mono text-[10.5px]">{globalStatus.scriptPath}</code>
+                      </>
+                    ) : (
+                      "Klik tombol di kanan sekali saja untuk mendaftarkan 1 server 'planforge' ke IDE yang terdeteksi di komputermu. Proyek berikutnya tidak perlu otak-atik Pengaturan MCP lagi."
+                    )}
+                  </p>
+
+                  {globalStatus && globalStatus.legacyTotalCount > 0 && (
+                    <label
+                      className={`inline-flex cursor-pointer items-center gap-1.5 pt-0.5 text-[11px] ${
+                        isDay ? "text-[#475569]" : "text-slate-400"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={pruneLegacy}
+                        onChange={(e) => setPruneLegacy(e.target.checked)}
+                        style={{ colorScheme: isDay ? "light" : "dark" }}
+                        className="h-3.5 w-3.5 rounded accent-[#16a34a]"
+                      />
+                      <span>
+                        Sekalian rapikan {globalStatus.legacyTotalCount} entri{" "}
+                        <code className="font-mono">planforge-*</code> lama di konfigurasi IDE
+                      </span>
+                    </label>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={installingGlobal}
+                    onClick={() => void handleInstallGlobalMcp()}
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition disabled:opacity-45 ${
+                      globalStatus &&
+                      globalStatus.installedCount > 0 &&
+                      globalStatus.legacyTotalCount === 0 &&
+                      (!globalStatus.targets.some((t) => t.key === agentKey) ||
+                        globalStatus.targets.some((t) => t.key === agentKey && t.globalInstalled))
+                        ? isDay
+                          ? "border border-[#0f172a]/15 bg-white text-[#0f172a] hover:bg-[#f1f5f9]"
+                          : "border border-white/15 bg-white/10 text-white hover:bg-white/15"
+                        : "bg-[#16a34a] text-white hover:bg-[#15803d]"
+                    }`}
+                  >
+                    <Globe className={`h-3.5 w-3.5 ${installingGlobal ? "animate-spin" : ""}`} />
+                    <span>
+                      {installingGlobal
+                        ? "Memasang Global MCP..."
+                        : globalStatus &&
+                            globalStatus.installedCount > 0 &&
+                            (!globalStatus.targets.some((t) => t.key === agentKey) ||
+                              globalStatus.targets.some((t) => t.key === agentKey && t.globalInstalled))
+                          ? globalStatus.legacyTotalCount > 0
+                            ? `Rapikan ${globalStatus.legacyTotalCount} MCP Lama`
+                            : "Sinkron Ulang Global MCP"
+                          : "Pasang Global MCP 1x ke IDE"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {globalInstallNote && (
+                <div className="mt-3 flex items-start gap-2 rounded-xl bg-[#16a34a] px-3.5 py-2.5 text-xs font-semibold text-white">
+                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 stroke-[2.75]" />
+                  <span>{globalInstallNote}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {connectMode === "cli-only" && (
+            <div
+              className={`mt-3 rounded-2xl border px-4 py-3 text-[11.5px] leading-relaxed ${
+                isDay
+                  ? "border-[#0f172a]/[0.10] bg-[#f8fafc] text-[#334155]"
+                  : "border-white/12 bg-[#080a0f] text-slate-300"
+              }`}
+            >
+              <strong className={isDay ? "text-[#0f172a]" : "text-white"}>
+                0% Konfigurasi Pengaturan IDE:
+              </strong>{" "}
+              PlanForge tidak menyentuh file konfigurasi MCP mana pun. Agen coding langsung
+              menjalankan mandor Worker v2 di terminal proyek lewat{" "}
+              <code className="font-mono font-semibold">node worker.mjs cli next</code> dan{" "}
+              <code className="font-mono font-semibold">node worker.mjs cli done</code> — kompatibel
+              dengan seluruh IDE dan agen terminal.
+            </div>
+          )}
+
+          {connectMode === "project-mcp" && (
+            <div
+              className={`mt-3 rounded-2xl border px-4 py-3 text-[11.5px] leading-relaxed ${
+                isDay
+                  ? "border-[#0f172a]/[0.10] bg-[#f8fafc] text-[#334155]"
+                  : "border-white/12 bg-[#080a0f] text-slate-300"
+              }`}
+            >
+              <strong className={isDay ? "text-[#0f172a]" : "text-white"}>
+                Mode Klasik (Per-Proyek):
+              </strong>{" "}
+              Mendaftarkan server khusus{" "}
+              <code className="font-mono font-semibold">{mcpServerNameV2(previewDir)}</code> ke
+              pengaturan IDE kamu (perlu klik Reload/Refresh MCP setiap kali membuat proyek baru).
+            </div>
+          )}
+        </div>
+
+        {/* Step 02: Agent Selector Grid */}
         <div className="mt-5">
           <div className="mb-2.5 flex items-center gap-2">
             <span
@@ -649,14 +1051,14 @@ export const ConnectHubView = memo(function ConnectHubView({
                 isDay ? "bg-[#0f172a] text-white" : "bg-white text-[#090b10]"
               }`}
             >
-              01
+              02
             </span>
             <label
               className={`font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] ${
                 isDay ? "text-[#334155]" : "text-slate-300"
               }`}
             >
-              Pilih IDE / Agen Coding
+              Pilih IDE / Agen Coding (Format File Aturan)
             </label>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
@@ -733,7 +1135,7 @@ export const ConnectHubView = memo(function ConnectHubView({
           </div>
         </div>
 
-        {/* Step 2: Target Folder Picker + Input */}
+        {/* Step 03: Target Folder Picker + Input */}
         <div className="mt-5">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -742,7 +1144,7 @@ export const ConnectHubView = memo(function ConnectHubView({
                   isDay ? "bg-[#0f172a] text-white" : "bg-white text-[#090b10]"
                 }`}
               >
-                02
+                03
               </span>
               <label
                 htmlFor="connect-project-dir"
@@ -809,7 +1211,13 @@ export const ConnectHubView = memo(function ConnectHubView({
             >
               <Plug className="h-3.5 w-3.5" />
               <span>
-                {connecting ? "Menghubungkan & Audit..." : "1-Klik Connect & Pasang MCP"}
+                {connecting
+                  ? "Menyiapkan & Audit..."
+                  : connectMode === "global-mcp"
+                    ? "1-Klik Siapkan Folder (Global MCP)"
+                    : connectMode === "cli-only"
+                      ? "1-Klik Siapkan Folder (Tanpa MCP)"
+                      : "1-Klik Connect & Pasang MCP"}
               </span>
             </button>
           </div>
@@ -1218,7 +1626,11 @@ export const ConnectHubView = memo(function ConnectHubView({
                     isDay ? "text-[#1d4ed8]" : "text-sky-300"
                   }`}
                 >
-                  Blok MCP ({activeAgent.label})
+                  {connectMode === "cli-only"
+                    ? "Perintah Terminal Mandor (Tanpa MCP)"
+                    : connectMode === "global-mcp"
+                      ? `Global MCP 1x Pasang (${activeAgent.label})`
+                      : `Blok MCP (${activeAgent.label})`}
                 </span>
               </div>
               <button
@@ -1227,7 +1639,7 @@ export const ConnectHubView = memo(function ConnectHubView({
                   void copyText(
                     "mcp",
                     receipt?.mcpSnippet || previewSnippet,
-                    "Blok konfigurasi MCP"
+                    connectMode === "cli-only" ? "Perintah Terminal CLI" : "Blok konfigurasi MCP"
                   )
                 }
                 className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
@@ -1241,7 +1653,13 @@ export const ConnectHubView = memo(function ConnectHubView({
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
-                <span>{copiedField === "mcp" ? "Tersalin" : "Salin JSON"}</span>
+                <span>
+                  {copiedField === "mcp"
+                    ? "Tersalin"
+                    : connectMode === "cli-only"
+                      ? "Salin CLI"
+                      : "Salin JSON"}
+                </span>
               </button>
             </div>
             <pre
@@ -1258,7 +1676,7 @@ export const ConnectHubView = memo(function ConnectHubView({
                 isDay ? "text-[#64748b]" : "text-slate-400"
               }`}
             >
-              {receipt?.hint || activeAgent.hint.replace("<nama-server>", previewServerName)}
+              {receipt?.hint || previewHint}
             </p>
           </div>
 
@@ -1455,9 +1873,9 @@ export const ConnectHubView = memo(function ConnectHubView({
               title: "4. Audit Berkala & Berhenti Aman",
               body: (
                 <>
-                  Tiap milestone / {plan.gates?.fullEvery || 2} task, worker memicu review kualitas
-                  otomatis (audit bug, refactor, performa). Kalau ada kendala nyata, loop berhenti
-                  aman tanpa merusak kode.
+                  Tiap {plan.gates?.fullEvery || 5} task, worker memicu review kualitas
+                  otomatis (audit bug, desain anti-slop, refactor minimal-code, performa). Kalau ada
+                  kendala nyata, loop berhenti aman tanpa merusak kode.
                 </>
               )
             }
