@@ -37,6 +37,8 @@ interface ByokModelCatalogProps {
   statusFilter: "all" | "active" | "failed";
   manualModel: string;
   displayedModels: ModelCatalogItem[];
+  gatewayCombos: ModelCatalogItem[];
+  gatewayLoaded: boolean;
   totalMatched: number;
   probes: Record<string, ProbeEntry>;
   probeStats: { ok: number; err: number; fastestModel: string; fastestMs: number };
@@ -72,6 +74,8 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
   statusFilter,
   manualModel,
   displayedModels,
+  gatewayCombos,
+  gatewayLoaded,
   totalMatched,
   probes,
   probeStats,
@@ -112,6 +116,23 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
 
   return (
     <div className="space-y-3">
+      {gatewayLoaded && (
+        <div className="grid gap-2 rounded-xl border border-current/15 p-3">
+          {gatewayCombos.length ? (
+            <label className="grid gap-1.5 text-xs font-semibold">
+              Combo 9Router
+              <select aria-label="Combo 9Router" className={`h-9 w-full px-2 font-mono text-xs ${inputCls}`}
+                value={gatewayCombos.some(combo => combo.id === activeModel) ? activeModel : ""}
+                onChange={e => onAssignModel(e.target.value, false)}>
+                <option value="" disabled>Pilih combo untuk tahap {activeStage}</option>
+                {gatewayCombos.map(combo => <option key={combo.id} value={combo.id}>{combo.id}</option>)}
+              </select>
+            </label>
+          ) : (
+            <p className="text-xs">Gateway belum mencantumkan combo di katalog. Masukkan nama combo di kolom ID manual jika tersedia.</p>
+          )}
+        </div>
+      )}
       {/* Radar Availability Bar (Image 1 streamlined horizontal bar) */}
       {provider !== "demo" && (
         <div
@@ -670,7 +691,7 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
                   onAssignModel(manualModel, false);
                 }
               }}
-              placeholder="Atau tempel ID model manual, mis. nvidia/llama-3.3-nemotron-super-49b-v1"
+              placeholder={provider === "custom" ? "ID model atau nama combo 9Router" : "Atau tempel ID model manual, mis. nvidia/llama-3.3-nemotron-super-49b-v1"}
               className={`h-9 w-full pl-8 pr-3 font-mono text-xs ${inputCls}`}
             />
           </div>

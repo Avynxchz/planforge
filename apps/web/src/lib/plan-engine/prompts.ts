@@ -1,3 +1,4 @@
+import { PRD_SECTIONS } from "./prd-sections.ts";
 import { detectDomainPack, getDomainPack } from "./domains.ts";
 import { getStarterBlueprint } from "./starters.ts";
 import type {
@@ -5,7 +6,8 @@ import type {
   HealthIssue,
   PlanBundle,
   PlanConfig,
-  PlanStageKey
+  PlanStageKey,
+  PrdDoc
 } from "./schema.ts";
 
 export interface PromptMessage {
@@ -358,6 +360,55 @@ const COMPACT_SCHEMAS = {
     ]
   }
 };
+
+export function buildPrdSectionPrompt(cfg: PlanConfig, docs: PlanBundle, index: number, accepted: Partial<PrdDoc>, maxOutputTokens: number): PromptMessage[] {
+  const section = PRD_SECTIONS[index];
+  const domain = getDomainPack(detectDomainPack(cfg.idea, cfg.constraints, cfg.domainPack));
+  const scope = estimateScopeProfile(domain.id, cfg);
+  const starter = getStarterBlueprint(cfg.starterId);
+  const guidance = {
+    product: "Define the user's problem, first win, goals and MVP boundaries.",
+    features: `Describe ${scope.featuresRange} MVP features using stable IDs F-001 onward and short names. For each, describe the user outcome and observable completion criteria, including the key failure case where relevant.`,
+    requirements: `Cover the agreed features with ${scope.requirementsRange} requirements (R-001 onward) and ${scope.nonFunctionalRange} measurable non-functional targets (N-001 onward). Include acceptance criteria for conflicts and boundary cases.`,
+    flows: "Give 2-4 end-to-end workflows with actors, happy paths and failure or recovery steps. Include concrete risks, mitigations and success metrics.",
+    design: `Choose a minimal stack and ${scope.folderTreeRange} key paths. Explain design direction for the actual product surface. Default baseline if consistent with the brief: ${domain.defaultStorageMode}, ${domain.defaultStackSummary}.`,
+    contracts: "Describe only contracts needed by the accepted features and storage mode. Use exact feature names in API references. Include applicable data integrity and concurrency rules. Use empty arrays for inapplicable contracts."
+  };
+  const schema = Object.fromEntries(section.fields.map(key => [key, COMPACT_SCHEMAS.prd[key]]));
+  const brief = docs.brief;
+  const discovery = brief && {
+    brief: brief.brief, first_win: brief.first_win, primary_workflows: brief.primary_workflows,
+    cut_from_mvp: brief.cut_from_mvp, defaults_chosen: brief.defaults_chosen,
+    assumptions: brief.assumptions, audience: brief.audience, axes_profile: brief.axes_profile,
+    success_signals: brief.success_signals,
+    user_answers: brief.user_answers.map(a => ({
+      question: a.question || [...brief.questions, ...brief.ai_questions].find(q => q.id === a.question_id)?.question || a.question_id,
+      answer: a.answer
+    }))
+  };
+  const context = {
+    first_win: accepted.first_win, goals: accepted.goals, non_goals: accepted.non_goals,
+    features: accepted.features?.map(({ id, name, goal, done_when }) => ({ id, name, goal, done_when })),
+    requirements: accepted.requirements?.map(({ id, title, scope }) => ({ id, title, scope })),
+    storage_mode: accepted.storage_mode, tech_stack: accepted.tech_stack?.map(s => s.decision)
+  };
+  return [
+    { role: "system", content: [
+      `Write one PlanForge PRD section: ${section.label}. Reply with one complete JSON object whose only top-level keys are: ${section.fields.join(", ")}.`,
+      `Write user-facing values in ${cfg.language || "Bahasa Indonesia"} using Latin characters. Keep the exact schema keys and enum values. No markdown or surrounding prose.`,
+      "User answers take precedence over defaults. Use the supplied context as input only. Preserve agreed names and scope.",
+      `The response budget is ${maxOutputTokens} tokens. Prefer the low end of suggested counts and short entries. Cover the mandatory outcomes and close the object in this response.`
+    ].join("\n") },
+    { role: "user", content: [
+      buildBriefContext(cfg), `Domain: ${domain.label}. Scale: ${scope.label}.`,
+      "Discovery decisions: " + JSON.stringify(discovery || {}),
+      "Accepted product decisions: " + JSON.stringify(context),
+      ...(starter && (section.id === "design" || section.id === "contracts") ? [`Locked starter: ${starter.name}. ${starter.summary}`] : []),
+      ...(section.id === "contracts" ? ["Apply relevant domain rules within the requested fields:", ...domain.prdGuidance] : []),
+      guidance[section.id], "Return exactly this object shape:", JSON.stringify(schema)
+    ].join("\n") }
+  ];
+}
 
 export function buildStagePrompt(
   stage: PlanStageKey,

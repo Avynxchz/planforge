@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser, getGuestId, resolveServerSavedKey } from "@/lib/auth";
 import { getDb, schema } from "@/lib/db";
-import { runAiJsonStage } from "@/lib/plan-engine/ai-runner";
+import { PRD_SECTIONS, readPrdPrefix, readPrdSection } from "@/lib/plan-engine/prd-sections";
+import { IncompleteJsonError, ProviderQuotaError, runAiJsonStage } from "@/lib/plan-engine/ai-runner";
 import { getDemoPlanV2 } from "@/lib/plan-engine/demo";
 import { detectDomainPack } from "@/lib/plan-engine/domains";
 import { evaluatePlanHealthV2, sanitizeStrayCjkDeep } from "@/lib/plan-engine/health";
@@ -18,7 +19,7 @@ import {
   parseRoadmapDoc,
   parseTasksDoc
 } from "@/lib/plan-engine/normalize";
-import { buildStagePrompt, type TaskChunkFocus } from "@/lib/plan-engine/prompts";
+import { buildPrdSectionPrompt, buildStagePrompt, type TaskChunkFocus } from "@/lib/plan-engine/prompts";
 import type {
   DomainSelection,
   HealthReport,
@@ -46,8 +47,10 @@ const GenerateRequestSchema = z.object({
   model: z.string().optional().default(""),
   reasoningEffort: z.enum(["low", "balance", "high", "xhigh", "max"]).optional(),
   temperature: z.number().min(0).max(2).nullable().optional(),
+  enforceTokenLimit: z.boolean().optional(),
   maxTokens: z.number().int().positive().nullable().optional(),
   jsonMode: z.boolean().optional().default(false),
+  prdParts: z.array(z.unknown()).max(PRD_SECTIONS.length).optional(),
   milestoneIndex: z.number().int().min(0).optional(),
   config: z.object({
     idea: z.string().min(1),
@@ -210,6 +213,7 @@ export async function POST(req: Request) {
       model: input.model,
       reasoningEffort: input.reasoningEffort,
       temperature: input.temperature,
+      enforceTokenLimit: input.enforceTokenLimit,
       maxTokens: input.maxTokens ?? DEFAULT_GENERATION_MAX_TOKENS,
       jsonMode: input.jsonMode,
       signal: req.signal
@@ -220,7 +224,21 @@ export async function POST(req: Request) {
     let totalCompletion = 0;
     let totalLatency = 0;
 
-    if (input.stage === "tasks" && docs.roadmap && docs.roadmap.milestones.length > 1) {
+    if (input.stage === "prd" && input.prdParts) {
+      const index = input.prdParts.length;
+      const accepted = readPrdPrefix(input.prdParts);
+      if (index < PRD_SECTIONS.length) {
+        const maxTokens = input.maxTokens ?? 4096;
+        const msgs = buildPrdSectionPrompt(cfg, docs, index, accepted, maxTokens);
+        const result = await runAiJsonStage(msgs, {
+          ...aiOpts, recoverInvalidJson: true, jsonMode: true,
+          maxTokens
+        }, raw => readPrdSection(index, raw));
+        return NextResponse.json({ ok: true, part: result.parsed, usage: result.usage, latencyMs: result.latencyMs });
+      }
+      docs.prd = parsePrdDoc(accepted);
+      stageData = docs.prd;
+    } else if (input.stage === "tasks" && docs.roadmap && docs.roadmap.milestones.length > 1) {
       const milestones = docs.roadmap.milestones;
       if (typeof input.milestoneIndex === "number" && input.milestoneIndex < milestones.length) {
         const i = input.milestoneIndex;
@@ -373,6 +391,14 @@ export async function POST(req: Request) {
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {
       return NextResponse.json({ ok: false, error: "Permintaan dihentikan oleh pengguna." }, { status: 499 });
+    }
+    if (err instanceof IncompleteJsonError) {
+      return NextResponse.json({ ok: false, raw: err.raw, error: err.message }, { status: 422 });
+    }
+    if (err instanceof ProviderQuotaError) {
+      return NextResponse.json({ ok: false, upstreamStatus: err.status, error: err.message }, {
+        status: err.status, headers: err.retryAfter ? { "Retry-After": err.retryAfter } : {}
+      });
     }
     const message = formatValidationError(err);
     return NextResponse.json({ ok: false, error: message }, { status: 502 });
