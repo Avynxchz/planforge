@@ -228,10 +228,11 @@ export async function POST(req: Request) {
       const index = input.prdParts.length;
       const accepted = readPrdPrefix(input.prdParts);
       if (index < PRD_SECTIONS.length) {
-        const msgs = buildPrdSectionPrompt(cfg, docs, index, accepted);
+        const maxTokens = input.maxTokens ?? 4096;
+        const msgs = buildPrdSectionPrompt(cfg, docs, index, accepted, maxTokens);
         const result = await runAiJsonStage(msgs, {
           ...aiOpts, recoverInvalidJson: true, jsonMode: true,
-          maxTokens: input.maxTokens ?? 4096
+          maxTokens
         }, raw => readPrdSection(index, raw));
         return NextResponse.json({ ok: true, part: result.parsed, usage: result.usage, latencyMs: result.latencyMs });
       }

@@ -39,6 +39,7 @@ export function PrdRecovery({ plan, onResume }: { plan: ActivePlanRecord; onResu
     <strong>Progres PRD · {index}/{PRD_SECTIONS.length} bagian tersimpan di tab ini</strong>
     {original && <>
       <label>Periksa atau perbaiki JSON bagian {PRD_SECTIONS[index]?.label}
+        <span className="block text-sm">Kolom wajib di objek JSON ini: {PRD_SECTIONS[index]?.fields.join(", ")}.</span>
         <textarea className="block w-full rounded border p-2 font-mono text-xs text-slate-900" rows={5} value={raw} onChange={e => setRaw(e.target.value)} />
       </label>
       <div className="flex flex-wrap gap-4"><button type="button" onClick={() => {

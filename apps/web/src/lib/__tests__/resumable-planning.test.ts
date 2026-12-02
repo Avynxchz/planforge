@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { getDemoPlanV2 } from "../plan-engine/demo.ts";
 import { PRD_SECTIONS, readPrdSection, readPrdPrefix } from "../plan-engine/prd-sections.ts";
+import { buildPrdSectionPrompt } from "../plan-engine/prompts.ts";
 import { PlanningRouter, type BackupConnection, type PlanningConnection } from "../plan-engine/connection-pool.ts";
 import { IncompleteJsonError, ProviderQuotaError, runAiJsonStage } from "../plan-engine/ai-runner.ts";
 import { generatePrdSections, loadPrdCheckpoint } from "../../components/workspace/prd-checkpoint.ts";
@@ -12,6 +13,28 @@ import type { ActivePlanRecord } from "../../components/types.ts";
 const primary: PlanningConnection = { provider: "custom", apiKey: "primary-test", baseUrl: "http://localhost:1000/v1", model: "demo-model" };
 const second: BackupConnection = { ...primary, provider: "groq", baseUrl: "https://example.invalid", id: "b", primaryModel: primary.model, model: "approved-alias", apiKey: "backup-test" };
 const noop = () => {};
+
+test("each PRD section requests exactly its validated keys and respects the section output budget", () => {
+  const cfg = { idea: "Rental kamera dengan dua admin", language: "Bahasa Indonesia" };
+  const docs = getDemoPlanV2("pos-fnb");
+  const sample = docs.prd!;
+  const parts = [];
+  for (const [index, section] of PRD_SECTIONS.entries()) {
+    const [system, user] = buildPrdSectionPrompt(cfg, docs, index, readPrdPrefix(parts), 1800);
+    const shape = JSON.parse(user.content.split("\n").at(-1)!);
+    assert.deepEqual(Object.keys(shape), section.fields);
+    assert.ok(system.content.includes(section.fields.join(", ")));
+    assert.match(system.content, /1800 tokens/);
+    if (section.id === "features") {
+      assert.doesNotMatch(system.content + user.content, /Wajib isi data_schema|Wajib isi api_contracts|data schemas, DB-level constraints/i);
+    }
+    if (section.id === "contracts") {
+      assert.match(user.content, /Wajib isi data_schema/);
+      assert.ok(user.content.includes(sample.features[0].name));
+    }
+    parts.push(readPrdSection(index, sample));
+  }
+});
 
 test("only approved model routes rotate and quota errors fail over once; local throttling never switches keys", async () => {
   const router = new PlanningRouter();

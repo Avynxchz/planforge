@@ -189,6 +189,7 @@ export async function POST(req: Request) {
             name: formatModelName(id),
             contextLength: Number(item.context_length || item.max_model_len || 0) || null,
             ...(ownedBy ? { ownedBy } : {}),
+            ...(provider === "custom" && rawOwnedBy?.toLowerCase() === "combo" ? { isCombo: true } : {}),
             ...(iconUrl ? { iconUrl } : {}),
             pricing:
               promptPrice != null || completionPrice != null
