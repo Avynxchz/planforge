@@ -1803,6 +1803,7 @@ export function WorkspaceShell() {
                     <PrdRecovery
                       key={plan.id}
                       plan={plan}
+                      failed={runError?.stage === "prd"}
                       onLocalSave={() => setRunError(prev => prev?.stage === "prd" ? null : prev)}
                       onResume={() => void runPipelineFrom("prd", plan, byok, true)}
                     />

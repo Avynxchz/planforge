@@ -78,12 +78,13 @@ test("checkpoint resumes only missing sections after invalid JSON and invalidate
     let fail = true;
     const send = async (parts: unknown[]) => {
       visited.push(parts.length);
-      if (fail && parts.length === 2) return Response.json({raw:'{"broken"',error:"parse"}, {status:422});
+      if (fail && parts.length === 2) return Response.json({raw:"",error:"output limit"}, {status:422});
       if (parts.length === PRD_SECTIONS.length) return Response.json(readPrdPrefix(parts));
       return Response.json({part: readPrdSection(parts.length, sample)});
     };
     assert.equal((await generatePrdSections(plan,send,noop)).status,422);
-    assert.equal(loadPrdCheckpoint(plan).raw,'{"broken"');
+    assert.equal(loadPrdCheckpoint(plan).raw, "");
+    assert.equal(loadPrdCheckpoint(plan).parts.length, 2);
     assert.equal(loadPrdCheckpoint({...plan,idea:"changed"}).parts.length,0);
     fail = false;
     const merged = await (await generatePrdSections(plan,send,noop)).json();
@@ -99,6 +100,7 @@ test("checkpoint resumes only missing sections after invalid JSON and invalidate
 
 test("OpenAI-compatible gateway preserves the output cap, raw response and quota status", async () => {
   let status = 200;
+  let stream = false;
   let count = 0;
   const payloads: Record<string,unknown>[] = [];
   const server = createServer(async (req,res) => {
@@ -106,6 +108,11 @@ test("OpenAI-compatible gateway preserves the output cap, raw response and quota
     for await (const b of req) body.push(b);
     payloads.push(JSON.parse(Buffer.concat(body).toString()));
     count++;
+    if (stream) {
+      res.writeHead(200, {"content-type":"text/event-stream"});
+      res.end('data: {"choices":[{"finish_reason":"length","delta":{}}]}\n\ndata: [DONE]\n\n');
+      return;
+    }
     res.writeHead(status, {"content-type":"application/json","retry-after":"30"});
     res.end(JSON.stringify(status === 200 ? {choices:[{message:{content:'{"broken"'}}]} : {error:{message:"quota"}}));
   });
@@ -117,10 +124,14 @@ test("OpenAI-compatible gateway preserves the output cap, raw response and quota
     const opts = {...primary, baseUrl: "http://127.0.0.1:"+addr.port+"/v1", recoverInvalidJson:true, jsonMode:true, maxTokens:1800};
     const request = () => runAiJsonStage([{role:"user",content:"test"}],opts);
     await assert.rejects(request, (e: unknown) => e instanceof IncompleteJsonError && e.raw === '{"broken"');
+    stream = true;
+    await assert.rejects(request, (e: unknown) =>
+      e instanceof IncompleteJsonError && e.raw === "" && /1800 token.*sebelum mengirim hasil/.test(e.message));
+    stream = false;
     for (status of [402,429]) {
       await assert.rejects(request,(e:unknown) => e instanceof ProviderQuotaError && e.status === status && e.retryAfter === "30");
     }
-    assert.equal(count,3);
+    assert.equal(count,4);
     assert.ok(payloads.every(p=>p.max_tokens === 1800));
   } finally { server.close(); }
 });

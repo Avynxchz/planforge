@@ -186,6 +186,14 @@ export class IncompleteJsonError extends Error {
   }
 }
 
+function outputLimitError(opts: AiExecutionOptions, text: string): Error {
+  const limit = opts.maxTokens ? ` (permintaan: ${opts.maxTokens} token)` : "";
+  const message = text.trim()
+    ? `Jawaban model terpotong karena batas panjang jawaban${limit}.`
+    : `Model mencapai batas panjang jawaban${limit} sebelum mengirim hasil.`;
+  return opts.recoverInvalidJson ? new IncompleteJsonError(message, text) : new Error(message);
+}
+
 export class ProviderQuotaError extends Error {
   status: number;
   retryAfter: string | null;
@@ -380,16 +388,8 @@ async function callUpstreamOnce(
     const contentType = (res.headers.get("content-type") || "").toLowerCase();
     if (useStream && res.body && contentType.includes("text/event-stream")) {
       const streamed = await consumeOpenAiSseStream(res.body, () => guard.resetIdle());
-      if (streamed.finishReason === "length" && !streamed.text.trim()) {
-        throw new Error(
-          "Batas token habis saat model masih berpikir (reasoning). Gunakan model yang lebih cepat atau kurangi Reasoning Effort."
-        );
-      }
       if (streamed.finishReason === "length") {
-        if (opts.recoverInvalidJson) throw new IncompleteJsonError("Keluaran bagian PRD terpotong.", streamed.text);
-        throw new Error(
-          "Keluaran model terpotong batas token (finish_reason=length). Pilih model dengan output token lebih besar."
-        );
+        throw outputLimitError(opts, streamed.text);
       }
       if (!streamed.text.trim()) {
         if (streamed.reasoningLength > 0) {
@@ -416,10 +416,7 @@ async function callUpstreamOnce(
     };
     const choice = data.choices?.[0];
     if (choice?.finish_reason === "length") {
-      if (opts.recoverInvalidJson) throw new IncompleteJsonError("Keluaran bagian PRD terpotong.", choice.message?.content || "");
-      throw new Error(
-        "Keluaran model terpotong batas token (finish_reason=length). Pilih model dengan output token lebih besar."
-      );
+      throw outputLimitError(opts, choice.message?.content || "");
     }
     const text = choice?.message?.content || "";
     if (!text) {
