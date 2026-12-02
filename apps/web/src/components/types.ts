@@ -11,9 +11,9 @@ import type {
 } from "@/lib/plan-engine/schema";
 
 export type NavSection = "home" | "studio" | "connect" | "monitor" | "gates" | "templates";
-export type StudioTab = "brief" | "prd" | "roadmap" | "tasks" | "health" | "chat";
+export type StudioTab = "brief" | "prd" | "blueprint" | "roadmap" | "tasks" | "health" | "chat";
 export type ReasoningEffort = "low" | "balance" | "high" | "xhigh" | "max";
-export type StageKey = "clarify" | "prd" | "roadmap" | "tasks" | "audit";
+export type StageKey = "clarify" | "prd" | "blueprint" | "roadmap" | "tasks" | "audit";
 
 export interface RevisionItem {
   id: string;

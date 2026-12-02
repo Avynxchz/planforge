@@ -1,9 +1,9 @@
 import type { PlanBundle, PrdDoc, RoadmapDoc, TasksDoc } from "./schema.ts";
 import { buildProjectDesignMarkdown } from "./design-system.ts";
-import { exportPrdToMarkdown } from "./studio-helpers.ts";
+import { exportPrdToMarkdown, exportSopToMarkdown } from "./studio-helpers.ts";
 import { ensureWorkerReadyPlan, isHeavySsrProject } from "./worker-contract.ts";
 
-export { ensureWorkerReadyPlan };
+export { ensureWorkerReadyPlan, exportSopToMarkdown };
 
 export interface HardCheckRule {
   id: string;
@@ -177,7 +177,7 @@ export function defaultGatesConfig(agent = "agy"): GatesConfigV2 {
       "Kamu reviewer, bukan penulis. Nilai HANYA task di atas.",
       "Cek: (1) semua acceptance criteria & kontrak publik terpenuhi, (2) verification dijalankan dan hijau,",
       "(3) prinsip Ponytail terpenuhi: tidak ada kode mati, duplikasi baru, wrapper spekulatif, atau dependensi menganggur di package.json,",
-      "(4) tampilan UI mematuhi .planforge/DESIGN.md (anti-slop, kontras jelas, tanpa fitur di luar scope; improvisasi kualitas internal/UI Y > X TETAP SAH selama kontrak & tes hijau),",
+      "(4) kepatuhan pada .planforge/SOP.md (state machine sah, anti-race-condition/double-submit, tanpa silent catch, dan 5 kondisi UI) serta .planforge/DESIGN.md (anti-slop, kontras jelas, tanpa fitur di luar scope; improvisasi kualitas internal/UI Y > X TETAP SAH selama kontrak & tes hijau),",
       "(5) tidak ada TODO sementara yang tertinggal.",
       'Balas HANYA JSON: {"pass": true|false, "issues": ["<temuan + file:line>"], "fix": "<perbaikan>"}'
     ].join("\n"),
@@ -193,7 +193,7 @@ export function defaultGatesConfig(agent = "agy"): GatesConfigV2 {
         label: "Audit menyeluruh",
         enabled: true,
         prompt:
-          'Audit kualitas kode dari task {FROM} sampai {TO} tanpa menambah fitur. Cari bug batas (empty/null/0), state tidak konsisten, error ditelan diam-diam, dan celah keamanan dasar. Balas JSON: {"issues":[{"file":"","line":0,"severity":"high|med|low","what":"","why":""}]}'
+          'Audit kualitas kode dari task {FROM} sampai {TO} tanpa menambah fitur. Periksa kepatuhan terhadap .planforge/SOP.md (transisi state machine, pencegahan race condition/double-submit, 5-state UI), cari bug batas (empty/null/0), state tidak konsisten, error ditelan diam-diam, dan celah keamanan dasar. Balas JSON: {"issues":[{"file":"","line":0,"severity":"high|med|low","what":"","why":""}]}'
       },
       {
         id: "fixbug",
@@ -604,7 +604,8 @@ export function buildLeanMcpRulesMarkdown(params: {
     "- **Ketat di kontrak & bukti, luwes di implementasi**: kontrak publik (skema data/API/storage_mode), Acceptance Criteria, dan verifikasi WAJIB hijau; untuk struktur kode internal & kualitas UI kamu bebas memilih pendekatan lebih bersih.",
     "- **Dilarang bypass type-check**: jangan pernah menyetel `typescript.ignoreBuildErrors: true` atau `eslint.ignoreDuringBuilds: true` di konfigurasi build.",
     "",
-    "## Disiplin Hemat Token (Ponytail) & Desain Anti-Slop",
+    "## Disiplin Hemat Token (Ponytail), SOP Proyek & Desain Anti-Slop",
+    "- **Baca `.planforge/SOP.md` sebelum mengeksekusi task**: patuhi 5 Hukum SOP Pro-Builder, gembok integritas data/constraint, aturan transisi state machine, kontrak 5 kondisi UI, dan pencegahan skenario konflik proyek ini.",
     "- **Baca `.planforge/DESIGN.md` sebelum menyentuh file UI**: ikuti 1 kompas desain tunggal tersebut (Hero maks 2 CTA, bar filter/tab 1 baris utuh di desktop tanpa orphan wrap, kontras logo/SVG >=4.5:1 di mode Terang & Gelap, jujur melabeli `Data contoh`).",
     "- **Tangga Minimal-Code Ponytail**: (1) YAGNI dulu -> (2) reuse kode yang ada -> (3) stdlib & HTML/CSS/Browser API native -> (4) baru tulis kode kustom secukupnya tanpa boilerplate spekulatif.",
     "- **Zero dependensi menganggur**: DILARANG menambah paket ke `package.json` (`three`, `framer-motion`, dll.) jika tidak benar-benar di-`import` di `src/`; hapus paket tak terpakai sebelum commit.",
@@ -764,6 +765,10 @@ export function buildPlanforgeBundleFiles(params: {
         domainPack,
         starterId
       })
+    },
+    {
+      path: ".planforge/SOP.md",
+      content: exportSopToMarkdown(readyBundle.prd, projectName)
     },
     {
       path: ".planforge/PRD.md",

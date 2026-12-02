@@ -3,13 +3,15 @@ import { evaluatePlanHealthV2, sanitizeStrayCjkDeep } from "./health.ts";
 import { buildErdMermaid, buildSequenceMermaid } from "./mermaid.ts";
 import { normId, normalizePlanV2 } from "./normalize.ts";
 import type { PromptMessage } from "./prompts.ts";
-import type {
-  HealthReport,
-  PlanBundle,
-  PlanConfig,
-  StarterBlueprintId,
-  StorageMode,
-  TaskItem
+import {
+  BlueprintSopSchema,
+  type BlueprintSop,
+  type HealthReport,
+  type PlanBundle,
+  type PlanConfig,
+  type StarterBlueprintId,
+  type StorageMode,
+  type TaskItem
 } from "./schema.ts";
 
 export const RefinePatchItemSchema = z.object({
@@ -43,7 +45,8 @@ export const RefinePatchResponseSchema = z.object({
       summary: z.string().optional(),
       storage_mode: z.enum(["database", "local_storage", "hybrid", "stateless"]).optional(),
       architecture_summary: z.string().optional(),
-      starter_note: z.string().optional()
+      starter_note: z.string().optional(),
+      blueprint_sop: BlueprintSopSchema.partial().optional()
     })
     .optional(),
   patches: z.array(RefinePatchItemSchema).default([]),
@@ -222,6 +225,37 @@ export function cascadeSyncPlanV2(
       }
       syncLog.push("PRD Tech Stack: mengganti layer database backend ke penyimpanan client-side.");
       stageSet.add("prd");
+    }
+
+    // Sync blueprint_sop.database_locks_md so local/stateless mode never contradicts SQL server locks
+    if (prd.blueprint_sop?.database_locks_md) {
+      const locksText = prd.blueprint_sop.database_locks_md;
+      const alreadyClientOnlyLock =
+        /sinkronisasi\s+client-only|\bzero\s+server\s+db\b|\btanpa\s+database\s+server\b|\bdilarang\s+membuat\s+migrasi\s+sql\b/i.test(
+          locksText
+        );
+      const mentionsServerDb =
+        /\b(postgres|postgresql|mysql|sqlite|drizzle|prisma|sql\b|foreign\s+key|row\s+lock|for\s+update|exclude\s+using|unique\s*\(|check\s*\(|migrasi\s+(?:db|database|sql|skema)|database\s+server|sisi\s+server|tabel\s+`?[a-z0-9_]+`?)/i.test(
+          locksText
+        );
+      const mentionsLocalClient = /\b(local[_ ]?storage|indexeddb|client-only|stateless)\b/i.test(
+        locksText
+      );
+      if (!alreadyClientOnlyLock && (mentionsServerDb || !mentionsLocalClient)) {
+        prd.blueprint_sop = {
+          ...prd.blueprint_sop,
+          database_locks_md: [
+            `### Sinkronisasi Client-Only (\`${prd.storage_mode}\`)`,
+            `- Mode penyimpanan dikunci ke \`${prd.storage_mode}\` tanpa database server atau migrasi SQL.`,
+            "- **Validasi Skema State Lokal**: setiap pembacaan `localStorage` wajib dibungkus `try/catch` + validasi skema berversi (`version: 1`) agar JSON korup otomatis pulih ke nilai aman.",
+            "- **Pencegahan Double-Submit**: kunci tombol aksi selama penulisan state dan deduplikasi ID entitas di sisi klien."
+          ].join("\n")
+        };
+        syncLog.push(
+          `Blueprint SOP: menyelaraskan database_locks_md agar cocok dengan mode client-only (${prd.storage_mode}).`
+        );
+        stageSet.add("prd");
+      }
     }
 
     // Cascade into Tasks: convert or prune backend DB/API tasks so ZERO storage-desync occurs!
@@ -503,6 +537,40 @@ function applyPrdMetaUpdates(
     target.prd.starter_note = updates.starter_note;
     applied++;
     changedPrd = true;
+  }
+  if (updates.blueprint_sop && typeof updates.blueprint_sop === "object") {
+    const existingSop: BlueprintSop = {
+      stack_rationale_md: target.prd.blueprint_sop?.stack_rationale_md || "",
+      database_locks_md: target.prd.blueprint_sop?.database_locks_md || "",
+      state_machine_md: target.prd.blueprint_sop?.state_machine_md || "",
+      ui_states_contract_md: target.prd.blueprint_sop?.ui_states_contract_md || "",
+      pro_builder_sop_md: target.prd.blueprint_sop?.pro_builder_sop_md || "",
+      conflict_matrix_md: target.prd.blueprint_sop?.conflict_matrix_md || "",
+      rollback_plan_md: target.prd.blueprint_sop?.rollback_plan_md || ""
+    };
+    const nextSop: BlueprintSop = { ...existingSop };
+    let sopChanged = false;
+    const keys: Array<keyof BlueprintSop> = [
+      "stack_rationale_md",
+      "database_locks_md",
+      "state_machine_md",
+      "ui_states_contract_md",
+      "pro_builder_sop_md",
+      "conflict_matrix_md",
+      "rollback_plan_md"
+    ];
+    for (const k of keys) {
+      const incoming = updates.blueprint_sop[k];
+      if (typeof incoming === "string" && incoming.trim()) {
+        nextSop[k] = incoming.trim();
+        sopChanged = true;
+      }
+    }
+    if (sopChanged) {
+      target.prd.blueprint_sop = nextSop;
+      applied++;
+      changedPrd = true;
+    }
   }
   return { applied, changedPrd };
 }
@@ -941,10 +1009,10 @@ export function buildRefinePrompt(
     "Aturan WAJIB:",
     "1. Keluarkan HANYA JSON valid (tanpa markdown fence). STRICT LATIN-ONLY: DILARANG KERAS menyelipkan karakter CJK (Mandarin, Jepang, Korea) atau tanda baca full-width di field mana pun.",
     "2. Gunakan Bahasa Indonesia yang ringkas, jelas, dan teknis pada field `reply`.",
-    "3. Lakukan perubahan secara sinkron lintas dokumen: jika menambah/menghapus fitur atau mengubah storage_mode (mis. ke local_storage tanpa backend), sertakan `prd_meta_updates` dan `patches` yang relevan untuk PRD, Roadmap, dan Tasks.",
+    "3. Lakukan perubahan secara sinkron lintas dokumen: jika menambah/menghapus fitur atau mengubah storage_mode/aturan bisnis/state machine, sertakan `prd_meta_updates` (termasuk field `blueprint_sop` bila arsitektur/SOP/state machine berubah) dan `patches` yang relevan untuk PRD, Roadmap, dan Tasks.",
     "4. Saat memakai `action: \"update\"`, HANYA isi field yang diubah dan JANGAN pernah mengosongkan `id`, `name`, `verification`, `acceptance_criteria`, atau `requirement_refs` yang sudah ada.",
     "5. Format output JSON WAJIB mengikuti struktur:",
-    `{"reply":"Penjelasan singkat perubahan","prd_meta_updates":{"storage_mode":"..."},"patches":[{"document":"prd|roadmap|tasks","collection":"features|requirements|non_functional|api_contracts|data_schema|local_storage_schema|folder_tree|tech_stack|milestones|tasks","action":"add|update|remove","target_id":"ID atau nama target","object":{}}],"sync_notes":["Ringkasan sinkronisasi 1"]}`,
+    `{"reply":"Penjelasan singkat perubahan","prd_meta_updates":{"storage_mode":"...","blueprint_sop":{"state_machine_md":"..."}},"patches":[{"document":"prd|roadmap|tasks","collection":"features|requirements|non_functional|api_contracts|data_schema|local_storage_schema|folder_tree|tech_stack|milestones|tasks","action":"add|update|remove","target_id":"ID atau nama target","object":{}}],"sync_notes":["Ringkasan sinkronisasi 1"]}`,
     "6. Jangan mengubah hal yang tidak diminta user. Jika user hanya bertanya tanpa minta ubah dokumen, kembalikan patches: []."
   ].join("\n");
 

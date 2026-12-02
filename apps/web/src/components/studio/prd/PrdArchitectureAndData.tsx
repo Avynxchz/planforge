@@ -21,6 +21,7 @@ import type { PrdDoc } from "@/lib/plan-engine/schema";
 import { useTransientFlag } from "@/lib/use-transient-flag";
 import type { StudioSurfaceTone } from "../../workspace/WorkspaceHeader";
 import { MermaidDiagram } from "../MermaidDiagram";
+import { StudioMarkdown } from "../StudioMarkdown";
 import { generateSqlFromSchema, prettyJson, resolveStackLogo } from "./prd-helpers";
 
 export const PrdArchitectureSection = memo(function PrdArchitectureSection({
@@ -253,14 +254,15 @@ export const PrdArchitectureSection = memo(function PrdArchitectureSection({
                   </div>
                 </div>
               ) : (
-                <p
-                  className={`mt-2.5 text-xs leading-relaxed ${
-                    isDay ? "text-[#334155]" : "text-slate-300"
-                  }`}
-                >
-                  {prd.architecture_summary ||
-                    "Arsitektur disusun modular sesuai keputusan stack dan mode penyimpanan PRD."}
-                </p>
+                <div className="mt-2.5">
+                  <StudioMarkdown
+                    content={
+                      prd.architecture_summary ||
+                      "Arsitektur disusun modular sesuai keputusan stack dan mode penyimpanan PRD."
+                    }
+                    isDay={isDay}
+                  />
+                </div>
               )}
             </div>
 

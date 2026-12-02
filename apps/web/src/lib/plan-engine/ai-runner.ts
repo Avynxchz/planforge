@@ -201,13 +201,13 @@ async function callUpstreamOnce(
       const nonSystem = messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
       const body: Record<string, unknown> = {
         model: opts.model,
-        max_tokens: opts.maxTokens || 8192,
+        max_tokens: opts.maxTokens || 12288,
         messages: nonSystem
       };
       if (systemText) body.system = systemText;
       if (opts.temperature != null) body.temperature = opts.temperature;
 
-      const res = await safeUpstreamFetch(
+      let res = await safeUpstreamFetch(
         `${cleanBase}/messages`,
         {
           method: "POST",
@@ -220,7 +220,28 @@ async function callUpstreamOnce(
       );
       if (!res.ok) {
         const txt = await res.text().catch(() => "");
-        throw new Error(diagnoseUpstreamError(res.status, txt.slice(0, 260), provider));
+        const currentMax = Number(body.max_tokens) || 12288;
+        if (res.status === 400 && /max_tokens/i.test(txt) && currentMax > 4096) {
+          body.max_tokens = /4096/.test(txt) ? 4096 : currentMax > 8192 ? 8192 : 4096;
+          guard.resetIdle();
+          res = await safeUpstreamFetch(
+            `${cleanBase}/messages`,
+            {
+              method: "POST",
+              headers,
+              body: JSON.stringify(body),
+              signal: guard.signal,
+              cache: "no-store"
+            },
+            provider
+          );
+          if (!res.ok) {
+            const retryTxt = await res.text().catch(() => "");
+            throw new Error(diagnoseUpstreamError(res.status, retryTxt.slice(0, 260), provider));
+          }
+        } else {
+          throw new Error(diagnoseUpstreamError(res.status, txt.slice(0, 260), provider));
+        }
       }
       const data = (await res.json()) as {
         content?: Array<{ type?: string; text?: string }>;
@@ -242,7 +263,12 @@ async function callUpstreamOnce(
     }
 
     const effort = opts.reasoningEffort && opts.reasoningEffort !== "balance" ? opts.reasoningEffort : "";
-    const makeBody = (includeEffort: boolean, includeJsonMode: boolean, useStream: boolean) => {
+    const makeBody = (
+      includeEffort: boolean,
+      includeJsonMode: boolean,
+      useStream: boolean,
+      maxTokensOverride?: number | null
+    ) => {
       const body: Record<string, unknown> = {
         model: opts.model,
         messages,
@@ -256,11 +282,12 @@ async function callUpstreamOnce(
         }
       }
       if (opts.temperature != null) body.temperature = opts.temperature;
-      if (opts.maxTokens) {
+      const effectiveMaxTokens = maxTokensOverride === undefined ? opts.maxTokens : maxTokensOverride;
+      if (effectiveMaxTokens) {
         if (usesMaxCompletionTokens(provider, opts.model)) {
-          body.max_completion_tokens = opts.maxTokens;
+          body.max_completion_tokens = effectiveMaxTokens;
         } else {
-          body.max_tokens = opts.maxTokens;
+          body.max_tokens = effectiveMaxTokens;
         }
       }
       if (includeJsonMode) body.response_format = { type: "json_object" };
@@ -270,35 +297,39 @@ async function callUpstreamOnce(
     let useEffort = Boolean(effort);
     let useJson = Boolean(opts.jsonMode);
     let useStream = true;
+    let maxTokensOverride: number | null | undefined = undefined;
 
     let res = await safeUpstreamFetch(
       `${cleanBase}/chat/completions`,
       {
         method: "POST",
         headers,
-        body: JSON.stringify(makeBody(useEffort, useJson, useStream)),
+        body: JSON.stringify(makeBody(useEffort, useJson, useStream, maxTokensOverride)),
         signal: guard.signal,
         cache: "no-store"
       },
       provider
     );
 
-    if (!res.ok && (res.status === 400 || res.status === 422) && (useEffort || useJson || useStream)) {
+    if (!res.ok && (res.status === 400 || res.status === 422) && (useEffort || useJson || useStream || Boolean(opts.maxTokens))) {
       const errTxt = await res.text().catch(() => "");
       const badEffort = useEffort && /reasoning|effort|unknown|unrecognized|extra_forbidden/i.test(errTxt);
       const badJson = useJson && /response_format|json_object/i.test(errTxt);
       const badStream = useStream && /stream/i.test(errTxt);
-      if (badEffort || badJson || badStream) {
+      const badMaxTokens =
+        Boolean(opts.maxTokens) && /max_tokens|max_completion_tokens|maximum.*token/i.test(errTxt);
+      if (badEffort || badJson || badStream || badMaxTokens) {
         if (badEffort) useEffort = false;
         if (badJson) useJson = false;
         if (badStream) useStream = false;
+        if (badMaxTokens) maxTokensOverride = null;
         guard.resetIdle();
         res = await safeUpstreamFetch(
           `${cleanBase}/chat/completions`,
           {
             method: "POST",
             headers,
-            body: JSON.stringify(makeBody(useEffort, useJson, useStream)),
+            body: JSON.stringify(makeBody(useEffort, useJson, useStream, maxTokensOverride)),
             signal: guard.signal,
             cache: "no-store"
           },

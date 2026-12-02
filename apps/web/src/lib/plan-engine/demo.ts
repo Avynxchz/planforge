@@ -5,6 +5,13 @@ const DEMO_POS_FNB: PlanBundle = {
     project_name: "WarungKasir Pro",
     one_liner: "Aplikasi kasir & QR menu warung yang cepat di HP, akurat mencatat transaksi, dan tetap lancar saat internet putus.",
     domain_pack: "pos-fnb",
+    axes_profile: {
+      runtime_target: "Next.js 15 App Router + PWA Mobile-First",
+      state_persistence: "Hybrid (IndexedDB/LocalStorage Offline Queue + SQL Drizzle ORM)",
+      concurrency_risk: "Tinggi: double-submit kasir & perubahan harga menu di jam sibuk",
+      ux_surface: "Layar kasir ketuk cepat 1 tangan (360px+) + dashboard rekap desktop",
+      scale_tier: "deep"
+    },
     audience: "Pemilik warung makan & kasir harian dengan HP Android",
     first_win: "Kasir mengetuk 3 menu di HP, melihat subtotal otomatis, menekan Simpan, dan rekap omzet hari ini langsung bertambah meski offline.",
     brief: "WarungKasir Pro menggantikan pencatatan buku tulis yang rawan salah hitung dengan antarmuka ketuk cepat di HP, dilengkapi snapshot harga di tiap transaksi, pencegahan double-submit, dan rekap harian siap ekspor CSV.",
@@ -163,6 +170,53 @@ const DEMO_POS_FNB: PlanBundle = {
       { layer: "Database", decision: "SQLite / PostgreSQL + Drizzle ORM", rationale: "Type-safe, mendukung transaksi atomik dan unique constraint idempotency.", alternatives_rejected: ["MongoDB — kurang ideal untuk relasi transaksi & snapshot agregasi"] }
     ],
     starter_note: "Auto stack (offline-first hybrid)",
+    blueprint_sop: {
+      stack_rationale_md: [
+        "### Rasionalisasi Stack WarungKasir Pro",
+        "- **Next.js 15 App Router + Tailwind CSS 4**: satu basis kode TypeScript untuk layar kasir responsif 360px sekaligus Route Handler API idempotent tanpa overhead microservice.",
+        "- **Drizzle ORM + SQLite/PostgreSQL**: mendukung transaksi atomik dan `UNIQUE(client_tx_id)` di level mesin database dengan ukuran bundle ringan.",
+        "- **IndexedDB/LocalStorage Offline Queue**: menjaga kasir tetap mencatat pesanan ketika sinyal warung putus, lalu menyinkronkan otomatis saat online."
+      ].join("\n"),
+      database_locks_md: [
+        "### Gembok Integritas Transaksi",
+        "- **Idempotency Key Unik**: kolom `transactions.client_tx_id` dikunci `UNIQUE NOT NULL` agar klik ganda atau retry antrean offline mustahil membuat transaksi ganda.",
+        "- **Snapshot Harga & Nama**: `transaction_items` wajib menyalin `item_name_snapshot` dan `unit_price_snapshot` langsung dari tabel `menu_items` di sisi server (dilarang mempercayai total dari browser).",
+        "- **Uang Bilangan Bulat**: seluruh harga, subtotal, dan kembalian disimpan sebagai `INTEGER` Rupiah utuh tanpa floating-point."
+      ].join("\n"),
+      state_machine_md: [
+        "### Siklus Status Pesanan & Antrean",
+        "- **Antrean Lokal**: `QUEUED_OFFLINE` -> `SYNCING` -> `SYNCED` (atau `SYNC_FAILED` dengan tombol retry eksplisit).",
+        "- **Transaksi Server**: `PAID` (immutable untuk riwayat omzet; koreksi hanya lewat transaksi balik/void eksplisit, bukan edit nominal historis).",
+        "- **Transisi Terlarang**: dilarang menimpa transaksi `SYNCED` yang sudah punya `client_tx_id` di server."
+      ].join("\n"),
+      ui_states_contract_md: [
+        "### Kontrak 5 Kondisi Layar Kasir & Rekap",
+        "- **Loading**: tampilkan skeleton grid menu proporsional tanpa loncatan layout.",
+        "- **Empty**: bila katalog menu kosong, tampilkan ajakan jelas dengan CTA langsung ke `/menu` untuk menambah menu pertama.",
+        "- **Populated**: tombol menu minimal 44px tinggi dengan `tabular-nums` pada harga/subtotal dan keranjang sticky di bawah pada layar 360px.",
+        "- **Error**: bila API gagal, tampilkan banner ramah + tombol Coba Lagi dan tawarkan simpan ke antrean offline.",
+        "- **Offline / Double-Submit Guard**: kunci tombol Bayar saat request berlangsung dan tampilkan badge status antrean offline."
+      ].join("\n"),
+      pro_builder_sop_md: [
+        "### 5 Hukum Wajib Pro-Builder WarungKasir Pro",
+        "- **1. Single Source of Truth**: gunakan skema tipe menu & transaksi bersama antara UI dan API Route Handler.",
+        "- **2. Validasi Input Ketat**: tolak `qty <= 0`, `price < 0`, atau `paid_amount < total_amount` dengan status `400/422`.",
+        "- **3. Transaksi Atomik & Idempotency**: tulis `transactions` + `transaction_items` dalam 1 transaksi DB dengan lookup `client_tx_id`.",
+        "- **4. Zero Silent Catch**: dilarang menelan error jaringan atau parsing `localStorage` tanpa status pemulihan jelas.",
+        "- **5. Disiplin Ponytail**: gunakan API native Web/Node (`Intl.NumberFormat`, `crypto.randomUUID`), nol dependensi menganggur di `package.json`."
+      ].join("\n"),
+      conflict_matrix_md: [
+        "### Simulasi Konflik & Skenario Batas",
+        "- **Double-Tap Tombol Bayar saat Sinyal Lambat** -> Dampak: omzet terhitung ganda -> Pertahanan: kunci tombol submit di UI + `UNIQUE(client_tx_id)` di DB yang mengembalikan transaksi lama (200/409 idempotent).",
+        "- **Pemilik Ubah Harga Menu saat Transaksi Offline Belum Sinkron** -> Dampak: total historis meleset -> Pertahanan: simpan `unit_price_snapshot` saat transaksi dicatat dan audit selisih.",
+        "- **Nama Menu Mengandung Koma/Kutipan saat Ekspor CSV** -> Dampak: kolom Excel berantakan -> Pertahanan: escape RFC 4180 pada generator CSV dengan unit test khusus."
+      ].join("\n"),
+      rollback_plan_md: [
+        "### Rencana Rollback & Pemulihan Aman",
+        "- Gunakan migrasi Drizzle terversi; jika migrasi gagal, jalankan rollback tabel baru tanpa menghapus `transactions` historis.",
+        "- Sediakan skrip seed menu contoh terpisah untuk dev agar reset database lokal tidak menyentuh data produksi."
+      ].join("\n")
+    },
     risks: [{ risk: "Transaksi ganda saat sinyal putus-nyambung", impact: "high", mitigation: "Unique constraint pada client_tx_id di database" }],
     metrics: [{ name: "Kecepatan input pesanan", target: "< 10 detik per transaksi" }]
   },
@@ -192,7 +246,8 @@ const DEMO_POS_FNB: PlanBundle = {
         files_or_areas: ["package.json", ".gitignore", "src/app/page.tsx", "src/components/CartDrawer.tsx"],
         acceptance_criteria: ["Mengetuk menu menambah qty dan subtotal secara real-time"],
         verification: "npm run typecheck && npm run build",
-        agent_prompt: "Inisialisasi kerangka proyek Next.js (package.json, .gitignore) lalu buat halaman kasir mobile-first di src/app/page.tsx dengan grid menu mock data, kontrol +/- qty, dan kalkulasi kembalian instan.",
+        agent_prompt:
+          "Inisialisasi proyek Next.js 15 App Router + Tailwind CSS 4 + TypeScript (package.json, .gitignore, tsconfig.json) lalu bangun layar kasir mobile-first di src/app/page.tsx dan src/components/CartDrawer.tsx dengan grid menu 360px, kontrol +/- qty, serta kalkulasi subtotal dan kembalian berbasis INTEGER Rupiah. Wajib terapkan 5 kondisi UI (Loading skeleton, Empty dengan CTA, Populated dengan tabular-nums, Error dengan tombol retry, dan pengunci tombol Bayar saat submit). Kamu bebas memilih struktur helper internal atau visual polish (pendekatan Y > X) selama kontrak UI, responsivitas 360px, dan build/typecheck lulus hijau. Buktikan dengan unit test kalkulasi subtotal/kembalian termasuk kasus uang bayar kurang.",
         depends_on: [],
         size: "M",
         agent_hint: "Gunakan integer Rupiah agar tidak terkena presisi floating-point.",
@@ -207,8 +262,44 @@ const DEMO_POS_FNB: PlanBundle = {
           ]
         }
       },
-      { id: "T-002", title: "Buat skema database menu & transaksi snapshot", feature: "Kelola Menu", milestone_ref: "M-001", requirement_refs: ["R-001", "R-003"], status: "belum mulai", priority: "utama", layer: "data", description: "Definisikan tabel menu_items, transactions (unique client_tx_id), dan transaction_items dengan kolom snapshot.", files_or_areas: ["src/db/schema.ts"], acceptance_criteria: ["Skema mendukung unique client_tx_id dan snapshot nama+harga"], verification: "npm run typecheck", agent_prompt: "Tulis skema Drizzle di src/db/schema.ts sesuai data_schema PRD termasuk unique index pada client_tx_id.", depends_on: ["T-001"], size: "S", agent_hint: "Pastikan foreign key transaction_id terpasang dengan cascade delete." },
-      { id: "T-003", title: "Buat API CRUD menu & simpan transaksi idempotent", feature: "Layar Kasir Cepat", milestone_ref: "M-001", requirement_refs: ["R-001", "R-003"], status: "belum mulai", priority: "utama", layer: "api", description: "Implementasikan /api/menu dan POST /api/transactions yang mengembalikan transaksi lama jika client_tx_id sudah ada.", files_or_areas: ["src/app/api/menu/route.ts", "src/app/api/transactions/route.ts"], acceptance_criteria: ["Request POST ganda dengan client_tx_id identik hanya membuat 1 baris transaksi"], verification: "npm test", agent_prompt: "Implementasikan route /api/menu dan /api/transactions secara atomik dengan pengecekan idempotency client_tx_id serta unit test-nya.", depends_on: ["T-002"], size: "M", agent_hint: "Ambil harga resmi dari DB saat menyimpan snapshot, jangan percaya total dari client." },
+      {
+        id: "T-002",
+        title: "Buat skema database menu & transaksi snapshot",
+        feature: "Kelola Menu",
+        milestone_ref: "M-001",
+        requirement_refs: ["R-001", "R-003"],
+        status: "belum mulai",
+        priority: "utama",
+        layer: "data",
+        description: "Definisikan tabel menu_items, transactions (unique client_tx_id), dan transaction_items dengan kolom snapshot harga dan nama agar riwayat penjualan tidak berubah saat katalog diperbarui.",
+        files_or_areas: ["src/db/schema.ts"],
+        acceptance_criteria: ["Skema mendukung unique client_tx_id dan snapshot nama+harga"],
+        verification: "npm run typecheck",
+        agent_prompt:
+          "Tulis skema Drizzle ORM di src/db/schema.ts sesuai kontrak data_schema PRD: tabel menu_items (id PK, name NOT NULL, price INTEGER NOT NULL, is_available, updated_at), transactions (id PK, client_tx_id UNIQUE NOT NULL, total_amount INTEGER, paid_amount INTEGER, created_at), dan transaction_items (FK transaction_id & menu_item_id, item_name_snapshot, unit_price_snapshot INTEGER, qty INTEGER). Pastikan seluruh nominal uang memakai integer Rupiah tanpa float serta constraint foreign key cascade rapi. Kamu bebas menyusun helper koneksi/migrasi internal (pendekatan Y > X) selama tipe ekspor dan npm run typecheck lulus 0 error.",
+        depends_on: ["T-001"],
+        size: "S",
+        agent_hint: "Pastikan foreign key transaction_id terpasang dengan cascade delete."
+      },
+      {
+        id: "T-003",
+        title: "Buat API CRUD menu & simpan transaksi idempotent",
+        feature: "Layar Kasir Cepat",
+        milestone_ref: "M-001",
+        requirement_refs: ["R-001", "R-003"],
+        status: "belum mulai",
+        priority: "utama",
+        layer: "api",
+        description: "Implementasikan /api/menu dan POST /api/transactions secara atomik yang mengambil harga resmi dari DB untuk snapshot dan mengembalikan transaksi lama jika client_tx_id sudah tercatat.",
+        files_or_areas: ["src/app/api/menu/route.ts", "src/app/api/transactions/route.ts"],
+        acceptance_criteria: ["Request POST ganda dengan client_tx_id identik hanya membuat 1 baris transaksi"],
+        verification: "npm test",
+        agent_prompt:
+          "Implementasikan route handler GET/POST /api/menu di src/app/api/menu/route.ts dan POST /api/transactions di src/app/api/transactions/route.ts sesuai kontrak api_contracts PRD. Di POST /api/transactions, bungkus insert transactions + transaction_items dalam satu transaksi atomik, ambil harga resmi dari menu_items untuk mengisi item_name_snapshot dan unit_price_snapshot, tolak qty <= 0 atau paid_amount < total_amount dengan HTTP 400/422, dan kembalikan transaksi eksisting secara idempotent bila client_tx_id sudah tersimpan. Kamu bebas memilih abstraksi service/validator internal (pendekatan Y > X) selama kontrak HTTP & test lulus. Buktikan lewat unit test mencakup happy path, double-submit client_tx_id identik, dan payload tidak valid.",
+        depends_on: ["T-002"],
+        size: "M",
+        agent_hint: "Ambil harga resmi dari DB saat menyimpan snapshot, jangan percaya total dari client."
+      },
       {
         id: "T-004",
         title: "Sambungkan halaman Kelola Menu & Rekap Harian CSV",
@@ -218,11 +309,12 @@ const DEMO_POS_FNB: PlanBundle = {
         status: "belum mulai",
         priority: "penting",
         layer: "integration",
-        description: "Bangun halaman Kelola Menu, API /api/reports/daily, dan halaman Rekap dengan tombol unduh CSV.",
+        description: "Bangun halaman Kelola Menu (/menu), API GET /api/reports/daily, dan halaman Rekap (/rekap) lengkap dengan ringkasan omzet akurat dan tombol unduh CSV ber-escape RFC 4180.",
         files_or_areas: ["src/app/menu/page.tsx", "src/app/rekap/page.tsx", "src/app/api/reports/daily/route.ts"],
         acceptance_criteria: ["Total omzet di Rekap cocok dengan penjumlahan transaksi hari berjalan dan ekspor CSV valid"],
         verification: "npm run typecheck && npm test && npm run build",
-        agent_prompt: "Lengkapi halaman /menu dan /rekap beserta endpoint GET /api/reports/daily dan utilitas ekspor CSV yang di-escape aman.",
+        agent_prompt:
+          "Bangun halaman Kelola Menu di src/app/menu/page.tsx, endpoint GET /api/reports/daily?date=YYYY-MM-DD di src/app/api/reports/daily/route.ts, serta halaman Rekap Harian di src/app/rekap/page.tsx lengkap dengan ekspor CSV. Terapkan 5 kondisi UI (Loading, Empty, Populated dengan angka tabular-nums, Error + retry, tombol terkunci saat submit) dan escape koma serta kutip ganda secara aman pada sel CSV. Kamu bebas memperhalus visual dan struktur helper (pendekatan Y > X) selama kontrak API, perilaku UI, dan seluruh verifikasi lulus hijau. Buktikan lewat unit test agregasi omzet harian, kasus tanggal kosong, dan escaping nama menu mengandung koma/tanda kutip.",
         depends_on: ["T-003"],
         size: "M",
         agent_hint: "Escape koma dan tanda kutip ganda pada nama menu saat membuat CSV.",
@@ -246,6 +338,13 @@ const DEMO_GAME_3D: PlanBundle = {
     project_name: "Jelajah Antariksa 3D",
     one_liner: "Game eksplorasi ruang angkasa 3D di browser berbasis Three.js yang langsung jalan 60 FPS tanpa backend.",
     domain_pack: "game-3d",
+    axes_profile: {
+      runtime_target: "Browser Client-Only (Vite + Three.js WebGL)",
+      state_persistence: "LocalStorage berversi (zero backend)",
+      concurrency_risk: "Rendah: state lokal pemain tunggal dengan proteksi JSON korup",
+      ux_surface: "Viewport Canvas 3D penuh + overlay HUD minimalis",
+      scale_tier: "standard"
+    },
     audience: "Pemain kasual desktop & mobile browser",
     first_win: "Pemain membuka halaman dan langsung mengemudikan pesawat mengelilingi 3 planet 3D dengan HUD jarak live di bawah 3 detik.",
     brief: "Game web statis zero-backend menggunakan Three.js dan LocalStorage untuk menyimpan progres planet yang telah dikunjungi serta preferensi audio/kontrol.",
@@ -309,6 +408,48 @@ const DEMO_GAME_3D: PlanBundle = {
       { layer: "3D Engine", decision: "Three.js 0.174 + Vite 6 + TypeScript", rationale: "Bundle ringan, dokumentasi luas, performa WebGL solid.", alternatives_rejected: ["Unity WebGL — ukuran bundle terlalu besar (>20MB)"] }
     ],
     starter_note: "Static 3D Web (Zero-Backend)",
+    blueprint_sop: {
+      stack_rationale_md: [
+        "### Rasionalisasi Stack Jelajah Antariksa 3D",
+        "- **Vite 6 + TypeScript + Three.js**: ukuran bundle ringkas (< 500 KB) dengan geometri prosedural sehingga scene tampil < 3 detik pada GPU terintegrasi.",
+        "- **LocalStorage Zero-Backend**: meniadakan biaya server dan hambatan login agar pemain langsung terbang di ruang 3D."
+      ].join("\n"),
+      database_locks_md: [
+        "### Validasi State Lokal & Pemulihan Korup",
+        "- **Zero Server DB**: `storage_mode` dikunci ke `local_storage`; dilarang membuat migrasi SQL atau endpoint backend.",
+        "- **Safe JSON Parsing**: seluruh baca/tulis pada `antariksa_game_state_v1` dan `antariksa_settings_v1` wajib memakai `try/catch` + validasi skema berversi agar data korup otomatis kembali ke state default."
+      ].join("\n"),
+      state_machine_md: [
+        "### Siklus Status Game",
+        "- `LOADING_WEBGL` -> `EXPLORING` -> `PLANET_SCANNED` (atau `PAUSED` saat tab tidak aktif) -> `COMPLETED`.",
+        "- Transisi terlarang: game loop tidak boleh menumpuk `deltaTime > 0.05s` setelah tab kembali aktif dari background."
+      ].join("\n"),
+      ui_states_contract_md: [
+        "### Kontrak 5 Kondisi Layar 3D & HUD",
+        "- **Loading**: overlay muat minimal dengan progress singkat sebelum canvas siap.",
+        "- **Empty (Belum Scan Planet)**: HUD radar menunjukkan panduan arah ke planet terdekat + kontrol WASD/Sentuh.",
+        "- **Populated**: HUD monospace kontras tinggi menampilkan jarak live dan jumlah planet ditemukan.",
+        "- **Error / WebGL Fallback**: bila WebGL tidak didukung, tampilkan pesan ramah tanpa crash konsol.",
+        "- **Paused / Auto-Clamp**: jeda otomatis saat `document.hidden` aktif."
+      ].join("\n"),
+      pro_builder_sop_md: [
+        "### 5 Hukum Wajib Pro-Builder Jelajah Antariksa 3D",
+        "- **1. Single Source of Truth**: definisi daftar planet, radius scan, dan skema state terpusat di satu modul tipe.",
+        "- **2. Delta-Time Clamping**: wajib clamp `dt <= 0.05` dan `devicePixelRatio <= 1.5` demi stabilitas 60 FPS.",
+        "- **3. Zero Backend Desync**: seluruh persistensi hanya lewat `src/storage/localState.ts`.",
+        "- **4. Zero Silent Catch**: tangani kegagalan quota `localStorage` dengan fallback memori + indikator HUD.",
+        "- **5. Disiplin Ponytail**: geometri prosedural native Three.js tanpa mengunduh aset berat puluhan MB atau paket menganggur."
+      ].join("\n"),
+      conflict_matrix_md: [
+        "### Simulasi Skenario Batas & Performa",
+        "- **Tab Browser Ditinggal Lalu Dibuka Lagi** -> Dampak: pesawat melompat jauh keluar peta -> Pertahanan: clamp `deltaTime <= 0.05` dan jeda loop saat `visibilitychange`.",
+        "- **LocalStorage Korup atau Mode Private** -> Dampak: game crash saat startup -> Pertahanan: bungkus akses `localStorage` dengan `try/catch` + fallback state memori."
+      ].join("\n"),
+      rollback_plan_md: [
+        "### Rencana Rollback & Reset Aman",
+        "- Simpan kunci state berversi (`_v1`); sediakan tombol Reset Progres aman untuk mengosongkan progres pemain tanpa menyentuh preferensi audio."
+      ].join("\n")
+    },
     risks: [{ risk: "Frame drop di layar beresolusi tinggi", impact: "medium", mitigation: "Batasi devicePixelRatio maksimal 1.5" }],
     metrics: [{ name: "FPS rata-rata", target: ">= 55 FPS" }]
   },
@@ -334,7 +475,8 @@ const DEMO_GAME_3D: PlanBundle = {
         files_or_areas: ["package.json", ".gitignore", "index.html", "src/main.ts", "src/engine/scene.ts", "src/engine/controls.ts"],
         acceptance_criteria: ["Scene merender 3 planet dan pesawat merespons input WASD"],
         verification: "npm run typecheck && npm run build",
-        agent_prompt: "Inisialisasi proyek Vite + TS lalu bangun scene Three.js ringan di src/engine/scene.ts dan kontrol berbasis delta time di src/engine/controls.ts dengan clamp DPR <= 1.5.",
+        agent_prompt:
+          "Inisialisasi proyek Vite + TypeScript (package.json dengan skrip dev/build/test, tsconfig.json, .gitignore, index.html) lalu bangun scene Three.js ringan di src/engine/scene.ts dan kontrol gerak pesawat di src/engine/controls.ts. Wajib batasi devicePixelRatio <= 1.5, clamp deltaTime <= 0.05 detik, jeda game loop saat document.hidden, dan sediakan fallback pesan rapi jika WebGL tidak tersedia. Kamu bebas menyusun modul helper dan efek pencahayaan (pendekatan Y > X) selama ukuran bundle tetap ringan, zero backend/DB, dan build/typecheck lulus. Buktikan dengan unit test clamping deltaTime dan respon kontrol WASD.",
         depends_on: [],
         size: "M",
         agent_hint: "Jangan gunakan backend atau database; semua aset prosedural.",
@@ -358,11 +500,12 @@ const DEMO_GAME_3D: PlanBundle = {
         status: "belum mulai",
         priority: "utama",
         layer: "integration",
-        description: "Hitung jarak pesawat ke planet terdekat, tampilkan di HUD, dan simpan planet yang di-scan ke localStorage.",
+        description: "Hitung jarak pesawat ke planet terdekat secara real-time, tampilkan overlay HUD kontras tinggi, dan simpan status penemuan planet serta pengaturan ke localStorage dengan pemulihan JSON korup.",
         files_or_areas: ["src/ui/hud.ts", "src/storage/localState.ts"],
         acceptance_criteria: ["Status planet ditemukan bertahan setelah reload halaman"],
         verification: "npm test && npm run build",
-        agent_prompt: "Implementasikan kalkulasi jarak planet + helper aman localStorage di src/storage/localState.ts lengkap dengan unit test.",
+        agent_prompt:
+          "Implementasikan kalkulasi jarak planet dan overlay HUD kontras tinggi di src/ui/hud.ts serta adapter aman localStorage di src/storage/localState.ts sesuai kunci antariksa_game_state_v1 dan antariksa_settings_v1. Bungkus seluruh baca/tulis localStorage dalam try/catch dengan validasi skema berversi agar JSON korup atau mode Private tidak membuat game crash, serta tampilkan empty state panduan awal sebelum planet pertama dipindai. Kamu bebas memperhalus tampilan HUD (pendekatan Y > X) selama zero backend, zero horizontal overflow, dan seluruh tes lulus. Buktikan lewat unit test fungsi jarak, simpan/muat state valid, dan pemulihan saat JSON localStorage rusak.",
         depends_on: ["T-001"],
         size: "S",
         agent_hint: "Bungkus JSON.parse localStorage dalam try/catch agar data korup tidak crash.",

@@ -9,7 +9,10 @@ import { formatSafeServerError } from "@/lib/security";
 export const runtime = "nodejs";
 
 const UpdatePlanSchema = z.object({
-  title: z.string().max(120).optional(),
+  title: z
+    .string()
+    .transform((s) => s.trim().slice(0, 120) || "Sesi baru")
+    .optional(),
   idea: z.string().optional(),
   domainPack: z.string().optional(),
   starterId: z.string().optional(),

@@ -14,12 +14,15 @@ import {
 } from "../plan-engine/connect-bundle.ts";
 import { getDemoPlanV2 } from "../plan-engine/demo.ts";
 import { ensureWorkerReadyPlan, isScaffoldTask } from "../plan-engine/worker-contract.ts";
+import { parseWorkerDoctorOutput } from "../plan-engine/worker-diagnostics.ts";
 import {
   buildWorkerV2SupervisorScript,
+  formatServerFailureDiagnostic,
   normalizeCommandKey,
   rewriteBehaviorPort,
   selectCommitFilesWithGuard,
-  shouldRunFullHardGates
+  shouldRunFullHardGates,
+  WORKER_V2_VERSION
 } from "../plan-engine/worker-v2.ts";
 import type { PlanBundle } from "../plan-engine/schema.ts";
 
@@ -285,10 +288,19 @@ test("paket B end-to-end: deployed Worker v2 Supervisor runs real MCP async mark
       });
 
     try {
-      // Check tools/list exposes verify_status (9 tools total)
+      // Check tools/list exposes verify_status, retry_blocked, and doctor (11 tools total)
       const toolsRes = (await rpc("tools/list")) as { result: { tools: Array<{ name: string }> } };
-      assert.equal(toolsRes.result.tools.length, 9);
+      assert.equal(toolsRes.result.tools.length, 11);
       assert.ok(toolsRes.result.tools.some((t) => t.name === "verify_status"));
+      assert.ok(toolsRes.result.tools.some((t) => t.name === "retry_blocked"));
+      assert.ok(toolsRes.result.tools.some((t) => t.name === "doctor"));
+
+      // Check plan_status includes active version & PID diagnostics
+      const statusRes = (await rpc("tools/call", { name: "plan_status", arguments: {} })) as {
+        result: { content: Array<{ text: string }> };
+      };
+      assert.match(statusRes.result.content[0].text, new RegExp(`aktif=v${WORKER_V2_VERSION}`));
+      assert.match(statusRes.result.content[0].text, /PID \d+/);
 
       // Call next_task -> creates sticky snapshot
       await rpc("tools/call", { name: "next_task", arguments: {} });
@@ -311,7 +323,7 @@ test("paket B end-to-end: deployed Worker v2 Supervisor runs real MCP async mark
       // Poll verify_status until completed
       let finalText = "";
       let lastPollText = "";
-      for (let attempt = 0; attempt < 50; attempt++) {
+      for (let attempt = 0; attempt < 80; attempt++) {
         await new Promise((r) => setTimeout(r, 600));
         const stRes = (await rpc("tools/call", {
           name: "verify_status",
@@ -352,4 +364,92 @@ test("paket B end-to-end: deployed Worker v2 Supervisor runs real MCP async mark
       // ignore Windows handle release delay
     }
   }
+});
+
+test("T-008 incident fixes: Astro/preview port rewrite, server failure diagnostics, retry_blocked, and doctor", () => {
+  const astroRewritten = rewriteBehaviorPort(
+    {
+      url: "http://127.0.0.1:4321/",
+      checks: [{ type: "url", status: 200 }],
+      server: { cmd: "astro preview", ready: "http://127.0.0.1:4321/" }
+    },
+    53896
+  );
+  assert.equal(astroRewritten?.url, "http://127.0.0.1:53896/");
+  assert.equal(astroRewritten?.server?.ready, "http://127.0.0.1:53896/");
+  assert.equal(astroRewritten?.server?.cmd, "astro preview --port 53896");
+
+  const npmPreviewRewritten = rewriteBehaviorPort(
+    {
+      url: "http://127.0.0.1:4321/",
+      checks: [{ type: "url", status: 200 }],
+      server: { cmd: "npm run preview", ready: "http://127.0.0.1:4321/" }
+    },
+    58089
+  );
+  assert.equal(npmPreviewRewritten?.server?.cmd, "npm run preview -- --port 58089");
+
+  const eqPortRewritten = rewriteBehaviorPort(
+    {
+      url: "http://127.0.0.1:4321/",
+      checks: [{ type: "url", status: 200 }],
+      server: { cmd: "npx astro dev --port=4321", ready: "http://127.0.0.1:4321/" }
+    },
+    65232
+  );
+  assert.equal(eqPortRewritten?.server?.cmd, "npx astro dev --port=65232");
+
+  const npmHostFlagRewritten = rewriteBehaviorPort(
+    {
+      url: "http://127.0.0.1:4321/",
+      checks: [{ type: "url", status: 200 }],
+      server: { cmd: "npm run dev --host", ready: "http://127.0.0.1:4321/" }
+    },
+    50194
+  );
+  assert.equal(npmHostFlagRewritten?.server?.cmd, "npm run dev --host -- --port 50194");
+
+  const diag = formatServerFailureDiagnostic({
+    cmd: "npm run preview -- --port 50194",
+    readyUrl: "http://127.0.0.1:50194/",
+    port: 50194,
+    pid: 9912,
+    exitCode: 1,
+    signal: null,
+    stdoutTail: "astro preview starting...",
+    stderrTail: "EADDRINUSE: address already in use",
+    localhostFallbackOk: true,
+    detectedBoundUrl: "http://localhost:4321"
+  });
+  assert.match(diag, /port 50194/);
+  assert.match(diag, /pid=9912/);
+  assert.match(diag, /exit=1/);
+  assert.match(diag, /EADDRINUSE/);
+  assert.match(diag, /IPv4\/IPv6 mismatch/);
+  assert.match(diag, /bind di http:\/\/localhost:4321/);
+
+  const parsedDoc = parseWorkerDoctorOutput([
+    "ok pid 4242 · proyek sesuai",
+    "ok browser: msedge.exe",
+    "[Worker v2 Doctor]",
+    "1. Koneksi MCP & File Proyek: OK (Global MCP router aktif)",
+    "2. Worker Aktif vs Disk: aktif=v2.2.0 (PID 4242), disk=v2.2.0 -> OK",
+    "3. Server Dev & Port Dinamis: OK (port ephemeral 53896 siap)",
+    "4. Browser Headless/CDP: OK (msedge.exe headless + CDP port 61111)",
+    "5. Task Terkendala: T-008 -> gunakan retry_blocked"
+  ].join("\n"));
+  assert.equal(parsedDoc.state, "connected_fresh");
+  assert.equal(parsedDoc.pid, 4242);
+  assert.ok(parsedDoc.v2Checks?.mcp.includes("Global MCP"));
+  assert.ok(parsedDoc.v2Checks?.workerVersion.includes("v2.2.0"));
+  assert.ok(parsedDoc.v2Checks?.dynamicPort.includes("53896"));
+  assert.ok(parsedDoc.v2Checks?.browserCdp.includes("CDP port 61111"));
+  assert.ok(parsedDoc.v2Checks?.blockedTasks.includes("T-008"));
+
+  const script = buildWorkerV2SupervisorScript();
+  assert.match(script, /retry_blocked/);
+  assert.match(script, /runDoctorV2/);
+  assert.match(script, /probeHeadlessBrowserCdp/);
+  assert.match(script, /detectBoundUrlFromLogs/);
+  assert.match(script, /appendStatusDiagnostics/);
 });

@@ -26,6 +26,7 @@ import {
 import type { PrdDoc, TaskItem, TasksDoc } from "@/lib/plan-engine/schema";
 import { buildCopyableTaskPrompt } from "@/lib/plan-engine/studio-helpers";
 import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
+import { StudioMarkdown } from "./StudioMarkdown";
 
 type TaskStatus = TaskItem["status"];
 
@@ -1275,6 +1276,18 @@ export const TasksBoardView = memo(function TasksBoardView({
                       className={`font-mono ${editFieldCls}`}
                     />
                   </label>
+
+                  <label className="block">
+                    <span className={`mb-1 block font-mono text-[10px] uppercase ${subtleCls}`}>
+                      Resep Eksekusi Agen (agent_prompt)
+                    </span>
+                    <textarea
+                      rows={5}
+                      value={taskDraft.agent_prompt}
+                      onChange={(e) => setTaskDraft({ ...taskDraft, agent_prompt: e.target.value })}
+                      className={editFieldCls}
+                    />
+                  </label>
                 </div>
               ) : (
                 /* Read View — 100% Zero Content Loss */
@@ -1316,9 +1329,27 @@ export const TasksBoardView = memo(function TasksBoardView({
                       <h4 className={`mb-1.5 font-mono text-[10.5px] uppercase tracking-wider ${subtleCls}`}>
                         Deskripsi
                       </h4>
-                      <p className={`leading-relaxed ${isDay ? "text-[#334155]" : "text-slate-200"}`}>
-                        {selectedTask.description}
-                      </p>
+                      <StudioMarkdown content={selectedTask.description} isDay={isDay} />
+                    </div>
+                  )}
+
+                  {selectedTask.agent_prompt?.trim() && (
+                    <div
+                      className={`rounded-2xl border p-3.5 ${
+                        isDay
+                          ? "border-indigo-200/80 bg-indigo-50/55"
+                          : "border-sky-400/20 bg-sky-500/[0.06]"
+                      }`}
+                    >
+                      <h4
+                        className={`mb-2 flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider ${
+                          isDay ? "text-[#1d4ed8]" : "text-sky-300"
+                        }`}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>Resep Eksekusi Agen (agent_prompt)</span>
+                      </h4>
+                      <StudioMarkdown content={selectedTask.agent_prompt} isDay={isDay} />
                     </div>
                   )}
 

@@ -297,7 +297,9 @@ test("paket D end-to-end: Global MCP router dynamically routes tools/call by pro
     const listRes = (await rpc("tools/list")) as {
       result: { tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }> };
     };
-    assert.equal(listRes.result.tools.length, 9);
+    assert.equal(listRes.result.tools.length, 11);
+    assert.ok(listRes.result.tools.some((t) => t.name === "retry_blocked"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "doctor"));
     for (const tool of listRes.result.tools) {
       assert.ok(tool.inputSchema.properties.projectDir, `Tool ${tool.name} must accept projectDir`);
     }

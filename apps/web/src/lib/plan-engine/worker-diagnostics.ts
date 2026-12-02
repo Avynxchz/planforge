@@ -189,6 +189,13 @@ export interface WorkerDoctorSummary {
   missingUiBehavior: number;
   summary: string;
   raw: string;
+  v2Checks?: {
+    mcp: string;
+    workerVersion: string;
+    dynamicPort: string;
+    browserCdp: string;
+    blockedTasks: string;
+  } | null;
 }
 
 export interface WorkerDiagnosticsReport {
@@ -258,6 +265,22 @@ export function parseWorkerDoctorOutput(raw: string): WorkerDoctorSummary {
     missingUiBehavior = Number(behMatch[2]);
   }
 
+  const v2Mcp = lines.find((l) => /^1\.\s*Koneksi MCP/i.test(l)) || "";
+  const v2Ver = lines.find((l) => /^2\.\s*Worker Aktif vs Disk/i.test(l)) || "";
+  const v2Port = lines.find((l) => /^3\.\s*Server Dev & Port Dinamis/i.test(l)) || "";
+  const v2Cdp = lines.find((l) => /^4\.\s*Browser Headless\/CDP/i.test(l)) || "";
+  const v2Blocked = lines.find((l) => /^5\.\s*Task Terkendala/i.test(l)) || "";
+  const v2Checks =
+    v2Mcp || v2Ver || v2Port || v2Cdp || v2Blocked
+      ? {
+          mcp: v2Mcp.replace(/^1\.\s*Koneksi MCP[^:]*:\s*/i, ""),
+          workerVersion: v2Ver.replace(/^2\.\s*Worker Aktif vs Disk:\s*/i, ""),
+          dynamicPort: v2Port.replace(/^3\.\s*Server Dev & Port Dinamis:\s*/i, ""),
+          browserCdp: v2Cdp.replace(/^4\.\s*Browser Headless\/CDP:\s*/i, ""),
+          blockedTasks: v2Blocked.replace(/^5\.\s*Task Terkendala:\s*/i, "")
+        }
+      : null;
+
   const staleMatch = /!!\s*pid\s+(\d+).*(KODE LAMA|KARTU LAMA)/i.exec(text);
   if (staleMatch) {
     return {
@@ -267,8 +290,9 @@ export function parseWorkerDoctorOutput(raw: string): WorkerDoctorSummary {
       browserPath,
       behaviorTasks,
       missingUiBehavior,
-      summary: `Connector lama (PID ${staleMatch[1]}) masih aktif dengan ${staleMatch[2]}. Klik Refresh Koneksi untuk menyegarkannya.`,
-      raw: text.trim()
+      summary: `Connector lama (PID ${staleMatch[1]}) masih aktif dengan ${staleMatch[2]}. Reload Window saja belum tentu mengganti proses lama — klik Refresh Koneksi untuk menyegarkannya.`,
+      raw: text.trim(),
+      v2Checks
     };
   }
 
@@ -282,7 +306,8 @@ export function parseWorkerDoctorOutput(raw: string): WorkerDoctorSummary {
       behaviorTasks,
       missingUiBehavior,
       summary: `Connector MCP aktif & sinkron (PID ${freshMatch[1]}). IDE siap langsung mengeksekusi task.`,
-      raw: text.trim()
+      raw: text.trim(),
+      v2Checks
     };
   }
 
@@ -295,7 +320,8 @@ export function parseWorkerDoctorOutput(raw: string): WorkerDoctorSummary {
     missingUiBehavior,
     summary:
       "File & rencana sudah siap. Connector MCP akan otomatis menyala begitu kamu reload MCP atau tempel Prompt Kickoff di IDE.",
-    raw: text.trim()
+    raw: text.trim(),
+    v2Checks
   };
 }
 

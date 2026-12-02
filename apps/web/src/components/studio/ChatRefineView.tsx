@@ -5,17 +5,22 @@ import {
   ArrowUp,
   ArrowUpRight,
   BookmarkPlus,
+  Check,
   CheckCircle2,
+  Copy,
   FileText,
   GitBranch,
   History,
   KeyRound,
   ListChecks,
+  MessageSquareText,
   RotateCcw,
   ShieldCheck,
-  Sparkles
+  Sparkles,
+  X
 } from "lucide-react";
-import type { PrdDoc } from "@/lib/plan-engine/schema";
+import type { BriefDoc, PrdDoc, RoadmapDoc, TasksDoc } from "@/lib/plan-engine/schema";
+import { buildWebChatRevisionPrompt } from "@/lib/plan-engine/webchat-bridge";
 import type { ChatMessageItem, RevisionItem, StudioTab } from "../types";
 import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
 
@@ -45,27 +50,37 @@ const SYNC_DISCS: Array<{ key: string; label: string; icon: typeof FileText }> =
  * receipt cards, pill input bar with circular send arrow, and vertical Version Timeline rail.
  */
 export const ChatRefineView = memo(function ChatRefineView({
+  brief,
   prd,
+  roadmap,
+  tasksDoc,
   modelLabel,
+  hasByokKey = true,
   messages,
   revisions,
   sending,
   restoringId,
   surfaceTone = "night",
   onSendMessage,
+  onWebChatRevise,
   onRestoreRevision,
   onSaveManualSnapshot,
   onOpenByok,
   onJumpTab
 }: {
+  brief?: BriefDoc | null;
   prd: PrdDoc;
+  roadmap?: RoadmapDoc | null;
+  tasksDoc?: TasksDoc | null;
   modelLabel: string;
+  hasByokKey?: boolean;
   messages: ChatMessageItem[];
   revisions: RevisionItem[];
   sending: boolean;
   restoringId: string | null;
   surfaceTone?: StudioSurfaceTone;
   onSendMessage: (message: string) => void;
+  onWebChatRevise?: (instruction: string, rawJsonText: string) => Promise<boolean>;
   onRestoreRevision: (revisionId: string) => void;
   onSaveManualSnapshot: () => void;
   onOpenByok: () => void;
@@ -74,11 +89,17 @@ export const ChatRefineView = memo(function ChatRefineView({
   const isDay = surfaceTone === "day";
 
   const [draft, setDraft] = useState("");
+  const [webChatMode, setWebChatMode] = useState(!hasByokKey);
+  const [pendingInstruction, setPendingInstruction] = useState("");
+  const [webChatPrompt, setWebChatPrompt] = useState("");
+  const [webChatJson, setWebChatJson] = useState("");
+  const [copiedWcPrompt, setCopiedWcPrompt] = useState(false);
+  const [applyingWc, setApplyingWc] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, sending]);
+  }, [messages.length, sending, webChatPrompt]);
 
   const quickPrompts = useMemo(() => {
     const list: string[] = [];
@@ -96,11 +117,60 @@ export const ChatRefineView = memo(function ChatRefineView({
     return list;
   }, [prd]);
 
+  async function startWebChatRevision(instruction: string) {
+    const prompt = buildWebChatRevisionPrompt({
+      instruction,
+      bundle: {
+        brief: brief || undefined,
+        prd,
+        roadmap: roadmap || undefined,
+        tasks: tasksDoc || undefined
+      }
+    });
+    setPendingInstruction(instruction);
+    setWebChatPrompt(prompt);
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopiedWcPrompt(true);
+      setTimeout(() => setCopiedWcPrompt(false), 2000);
+    } catch {
+      setCopiedWcPrompt(false);
+    }
+  }
+
+  async function handleApplyWebChatJson() {
+    if (!onWebChatRevise || !webChatJson.trim() || applyingWc) return;
+    setApplyingWc(true);
+    try {
+      const ok = await onWebChatRevise(
+        pendingInstruction || "Pembaruan rencana lewat Web Chat",
+        webChatJson
+      );
+      if (ok) {
+        setPendingInstruction("");
+        setWebChatPrompt("");
+        setWebChatJson("");
+      }
+    } finally {
+      setApplyingWc(false);
+    }
+  }
+
+  function triggerPrompt(promptText: string) {
+    const clean = promptText.trim();
+    if (!clean || sending) return;
+    if (webChatMode && onWebChatRevise) {
+      void startWebChatRevision(clean);
+      return;
+    }
+    onSendMessage(clean);
+  }
+
   function handleSubmit() {
     const clean = draft.trim();
     if (!clean || sending) return;
     setDraft("");
-    onSendMessage(clean);
+    triggerPrompt(clean);
   }
 
   // Dual-Theme Surface Tokens (60 FPS zero heavy backdrop-filter)
@@ -156,14 +226,51 @@ export const ChatRefineView = memo(function ChatRefineView({
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenByok}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] transition ${pillBtnCls}`}
-          >
-            <KeyRound className={`h-3 w-3 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
-            <span className="max-w-[170px] truncate">{modelLabel}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onWebChatRevise && (
+              <div
+                className={`inline-flex rounded-full border p-0.5 ${
+                  isDay
+                    ? "border-slate-200 bg-slate-100"
+                    : "border-white/12 bg-white/[0.04]"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setWebChatMode(false)}
+                  className={`rounded-full px-2.5 py-0.5 font-mono text-[10.5px] transition ${
+                    !webChatMode
+                      ? isDay
+                        ? "bg-[#0f172a] font-semibold text-white"
+                        : "bg-white font-semibold text-[#090b10]"
+                      : mutedCls
+                  }`}
+                >
+                  BYOK
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWebChatMode(true)}
+                  className={`rounded-full px-2.5 py-0.5 font-mono text-[10.5px] transition ${
+                    webChatMode
+                      ? "bg-[#16a34a] font-semibold text-white"
+                      : mutedCls
+                  }`}
+                >
+                  Web Chat
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenByok}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] transition ${pillBtnCls}`}
+            >
+              <KeyRound className={`h-3 w-3 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
+              <span className="max-w-[170px] truncate">{modelLabel}</span>
+            </button>
+          </div>
         </div>
 
         {/* Message Thread */}
@@ -233,7 +340,7 @@ export const ChatRefineView = memo(function ChatRefineView({
                     key={idx}
                     type="button"
                     disabled={sending}
-                    onClick={() => onSendMessage(prompt)}
+                    onClick={() => triggerPrompt(prompt)}
                     className={`group flex items-start gap-2.5 rounded-2xl border p-3.5 text-xs transition disabled:opacity-45 ${
                       isDay
                         ? "border-slate-200/90 bg-slate-50/75 text-[#334155] hover:border-blue-300 hover:bg-white hover:text-[#0f172a]"
@@ -352,7 +459,7 @@ export const ChatRefineView = memo(function ChatRefineView({
                               Auto-Sync
                             </span>
                             {msg.patchSummary.changedStages.map((st) => {
-                              const validTab = (["prd", "roadmap", "tasks", "health"].includes(st)
+                              const validTab = (["prd", "blueprint", "roadmap", "tasks", "health"].includes(st)
                                 ? st
                                 : "prd") as StudioTab;
                               return (
@@ -464,6 +571,82 @@ export const ChatRefineView = memo(function ChatRefineView({
                 }`}
               >
                 <div className="pf-shimmer-bar absolute inset-y-0 left-0 w-2/5 rounded-full" />
+              </div>
+            </div>
+          )}
+
+          {/* Web Chat Revision Panel (zero API key needed — generates prompt + imports JSON reply) */}
+          {webChatMode && webChatPrompt && (
+            <div
+              className={`rounded-2xl border p-4 text-xs ${
+                isDay
+                  ? "border-[#0f172a]/12 bg-[#f8fafc] text-[#0f172a]"
+                  : "border-white/14 bg-white/[0.04] text-slate-100"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <MessageSquareText
+                    className={`h-4 w-4 ${isDay ? "text-[#16a34a]" : "text-emerald-400"}`}
+                  />
+                  <strong>
+                    Prompt Revisi Web Chat Siap ({copiedWcPrompt ? "Tersalin ke Clipboard!" : "Salin manual"})
+                  </strong>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(webChatPrompt);
+                      setCopiedWcPrompt(true);
+                      setTimeout(() => setCopiedWcPrompt(false), 1800);
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium ${pillBtnCls}`}
+                  >
+                    {copiedWcPrompt ? (
+                      <Check className="h-3 w-3 text-[#16a34a]" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    <span>{copiedWcPrompt ? "Tersalin" : "Salin Prompt"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWebChatPrompt("");
+                      setWebChatJson("");
+                    }}
+                    aria-label="Tutup panel revisi Web Chat"
+                    className={`rounded-full p-1 ${mutedCls}`}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              <p className={`mt-1.5 text-[11px] ${mutedCls}`}>
+                1. Tempel prompt ini di chatweb AI (Claude / DeepSeek / Gemini / ChatGPT). 2. Tempel balik JSON balasannya di bawah agar riwayat &amp; snapshot versi tersimpan:
+              </p>
+              <textarea
+                rows={4}
+                value={webChatJson}
+                onChange={(e) => setWebChatJson(e.target.value)}
+                placeholder="Tempel JSON hasil revisi dari Web Chat di sini..."
+                className={`mt-2 w-full rounded-xl border p-2.5 font-mono text-[11px] outline-none ${
+                  isDay
+                    ? "border-slate-200 bg-white text-[#0f172a]"
+                    : "border-white/12 bg-[#080a0f] text-white"
+                }`}
+              />
+              <div className="mt-2.5 flex justify-end">
+                <button
+                  type="button"
+                  disabled={applyingWc || !webChatJson.trim()}
+                  onClick={() => void handleApplyWebChatJson()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#16a34a] px-4 text-xs font-semibold text-white transition hover:bg-[#15803d] disabled:opacity-45"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>{applyingWc ? "Menerapkan..." : "Terapkan & Simpan Riwayat"}</span>
+                </button>
               </div>
             </div>
           )}

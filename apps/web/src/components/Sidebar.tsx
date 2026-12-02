@@ -9,6 +9,7 @@ import {
   ChevronsRight,
   FileText,
   Folder,
+  FolderOpen,
   KeyRound,
   LogIn,
   LogOut,
@@ -42,6 +43,7 @@ interface SidebarProps {
   onCloseMobile: () => void;
   onOpenCmdk: () => void;
   onNewPlan: () => void;
+  onOpenFolderSession?: () => void;
   onNavigate: (dest: NavSection) => void;
   onSelectSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
@@ -94,6 +96,7 @@ export const Sidebar = memo(function Sidebar({
   onCloseMobile,
   onOpenCmdk,
   onNewPlan,
+  onOpenFolderSession,
   onNavigate,
   onSelectSession,
   onDeleteSession,
@@ -292,18 +295,36 @@ export const Sidebar = memo(function Sidebar({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onNewPlan();
-              onCloseMobile();
-            }}
-            title="New Plan"
-            className={`flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border text-[12.5px] font-medium transition ${newPlanBtnCls}`}
-          >
-            <Plus className="h-3.5 w-3.5 shrink-0" />
-            {!rail && <span>New Plan</span>}
-          </button>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onNewPlan();
+                onCloseMobile();
+              }}
+              title="New Plan"
+              className={`flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border text-[12.5px] font-medium transition ${newPlanBtnCls}`}
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              {!rail && <span>New Plan</span>}
+            </button>
+
+            {!rail && onOpenFolderSession && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenFolderSession();
+                  onCloseMobile();
+                }}
+                title="Buka atau pulihkan proyek dari folder lokal (.planforge/plan.json)"
+                aria-label="Buka proyek dari folder lokal"
+                className={`inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-lg border px-2.5 text-[11.5px] font-medium transition ${searchCls}`}
+              >
+                <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                <span>Folder</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Section: WORKSPACE (Clean, Compact, ZERO Right-Side Badges!) */}
@@ -406,13 +427,28 @@ export const Sidebar = memo(function Sidebar({
           ) : (
             <div className="flex flex-col gap-0.5 px-2.5" role="list" aria-label="Daftar sesi proyek">
               {sessions.length === 0 ? (
-                <p
-                  className={`px-2 py-2.5 text-[11.5px] leading-relaxed ${
-                    isDay ? "text-[#64748b]" : "text-slate-500"
-                  }`}
-                >
-                  Belum ada riwayat proyek. Tulis ide untuk membuat sesi pertama.
-                </p>
+                <div className="px-2 py-2.5">
+                  <p
+                    className={`text-[11.5px] leading-relaxed ${
+                      isDay ? "text-[#64748b]" : "text-slate-500"
+                    }`}
+                  >
+                    Belum ada riwayat proyek di browser ini.
+                  </p>
+                  {onOpenFolderSession && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenFolderSession();
+                        onCloseMobile();
+                      }}
+                      className={`mt-2 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${searchCls}`}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      <span>Muat dari Folder Proyek</span>
+                    </button>
+                  )}
+                </div>
               ) : (
                 sessions.map((s) => {
                   const isActive = s.id === activePlanId;

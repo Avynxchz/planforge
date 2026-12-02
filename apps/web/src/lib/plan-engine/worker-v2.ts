@@ -59,6 +59,56 @@ export function shouldRunFullHardGates(params: {
  * behavior spec to an isolated free ephemeral port so browser verification never collides
  * with the user's running dev server or zombie processes.
  */
+export const WORKER_V2_VERSION = "2.2.0";
+
+export interface ServerDiagnosticInfo {
+  cmd: string;
+  readyUrl: string;
+  port: number;
+  pid: number | null;
+  exitCode: number | null;
+  signal: string | null;
+  stdoutTail: string;
+  stderrTail: string;
+  localhostFallbackOk?: boolean;
+  detectedBoundUrl?: string | null;
+}
+
+export function formatServerFailureDiagnostic(info: ServerDiagnosticInfo): string {
+  const parts: string[] = [
+    `server \`${info.cmd.slice(0, 80)}\` gagal siap di ${info.readyUrl} (port ${info.port})`,
+    `pid=${info.pid ?? "-"}`,
+    `exit=${info.exitCode === null ? "masih-hidup/timeout" : String(info.exitCode)}${info.signal ? ` (${info.signal})` : ""}`
+  ];
+  if (info.detectedBoundUrl) {
+    parts.push(`CATATAN: server terdeteksi bind di ${info.detectedBoundUrl} bukan port ${info.port}`);
+  }
+  if (info.localhostFallbackOk) {
+    parts.push("CATATAN: localhost merespons tetapi 127.0.0.1 tidak (kemungkinan IPv4/IPv6 mismatch)");
+  }
+  const errTail = info.stderrTail.trim().slice(-600);
+  const outTail = info.stdoutTail.trim().slice(-400);
+  if (errTail) parts.push(`stderr: ${errTail}`);
+  if (outTail) parts.push(`stdout: ${outTail}`);
+  return parts.join(" | ");
+}
+
+function appendPortFlagToCmd(cmd: string, portStr: string): string {
+  if (/\bnpm\s+run\s+(?:dev|preview|start)\b/i.test(cmd)) {
+    return /\s--\s/.test(cmd) ? `${cmd} --port ${portStr}` : `${cmd} -- --port ${portStr}`;
+  }
+  if (/\b(?:npx\s+(?:--yes\s+)?)?(?:serve)\b/i.test(cmd)) {
+    return `${cmd} -l ${portStr}`;
+  }
+  if (/\bhttp-server\b/i.test(cmd)) {
+    return `${cmd} -p ${portStr}`;
+  }
+  if (/\b(?:next\s+dev|next\s+start|vite(?:\s+preview)?|astro\s+(?:dev|preview)|pnpm\s+(?:run\s+)?(?:dev|preview)|yarn\s+(?:dev|preview)|bun\s+run\s+(?:dev|preview))\b/i.test(cmd)) {
+    return `${cmd} --port ${portStr}`;
+  }
+  return cmd;
+}
+
 export function rewriteBehaviorPort(
   behavior: TaskBehavior | null | undefined,
   freePort: number
@@ -69,7 +119,7 @@ export function rewriteBehaviorPort(
   const cloned: TaskBehavior = structuredClone(behavior);
   const urlMatch = String(cloned.url || "").match(/https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)/i);
   const readyMatch = String(cloned.server?.ready || "").match(/https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)/i);
-  const cmdPortMatch = String(cloned.server?.cmd || "").match(/(?:--port|-p)\s+(\d+)/i);
+  const cmdPortMatch = String(cloned.server?.cmd || "").match(/(?:--port|-p|-l)(?:\s+|=)(\d+)/i);
   const origPort = urlMatch?.[1] || readyMatch?.[1] || cmdPortMatch?.[1];
   if (!origPort) return cloned;
 
@@ -81,12 +131,10 @@ export function rewriteBehaviorPort(
   if (cloned.server?.ready) cloned.server.ready = replaceUrlPort(cloned.server.ready);
   if (cloned.server?.cmd) {
     let nextCmd = cloned.server.cmd
-      .replace(new RegExp(`((?:--port|-p)\\s+)${origPort}\\b`, "gi"), `$1${portStr}`)
+      .replace(new RegExp(`((?:--port|-p|-l)(?:\\s+|=))${origPort}\\b`, "gi"), `$1${portStr}`)
       .replace(new RegExp(`(PORT=)${origPort}\\b`, "gi"), `$1${portStr}`);
-    if (nextCmd === cloned.server.cmd && /\b(next\s+dev|vite|npm\s+run\s+dev)\b/i.test(nextCmd)) {
-      nextCmd = nextCmd.includes("--")
-        ? `${nextCmd} --port ${portStr}`
-        : `${nextCmd} -- --port ${portStr}`;
+    if (nextCmd === cloned.server.cmd) {
+      nextCmd = appendPortFlagToCmd(nextCmd, portStr);
     }
     cloned.server.cmd = nextCmd;
   }
@@ -180,6 +228,7 @@ if (!fs.existsSync(CORE_PATH)) {
 
 const core = await import(pathToFileURL(CORE_PATH).href);
 
+const WORKER_V2_VERSION = "${WORKER_V2_VERSION}";
 const VERIFY_JOB_FILE = "verify-job.json";
 const SNAPSHOTS_FILE = "task-snapshots.json";
 const ASYNC_HANDOFF_MS = Math.max(2000, Number(process.env.PLANFORGE_MCP_ASYNC_MS || 25000));
@@ -199,6 +248,30 @@ const VERIFY_STATUS_TOOL = {
         description: "ID job verifikasi yang dikembalikan oleh mark_done (opsional — kosongkan untuk cek job terakhir)."
       }
     }
+  }
+};
+
+const RETRY_BLOCKED_TOOL = {
+  name: "retry_blocked",
+  description:
+    "Buka kunci task yang berstatus terkendala/gagal agar bisa dicoba ulang tanpa mengulang task yang sudah selesai. Jika parameter verification diisi, langsung menjalankan ulang gerbang verifikasi.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "ID task yang terkendala/gagal (mis. T-008)." },
+      verification: { type: "string", description: "Opsional: bukti/perintah verifikasi untuk langsung menjalankan mark_done." }
+    },
+    required: ["id"]
+  }
+};
+
+const DOCTOR_TOOL = {
+  name: "doctor",
+  description:
+    "Diagnostik menyeluruh PlanForge: cek koneksi MCP, versi & PID worker aktif vs disk, port dinamis server dev, dan kesiapan browser headless/CDP.",
+  inputSchema: {
+    type: "object",
+    properties: {}
   }
 };
 
@@ -298,12 +371,28 @@ function findFreePort() {
   });
 }
 
+function appendPortFlagToCmd(cmd, portStr) {
+  if (/\\bnpm\\s+run\\s+(?:dev|preview|start)\\b/i.test(cmd)) {
+    return /\\s--\\s/.test(cmd) ? cmd + " --port " + portStr : cmd + " -- --port " + portStr;
+  }
+  if (/\\b(?:npx\\s+(?:--yes\\s+)?)?(?:serve)\\b/i.test(cmd)) {
+    return cmd + " -l " + portStr;
+  }
+  if (/\\bhttp-server\\b/i.test(cmd)) {
+    return cmd + " -p " + portStr;
+  }
+  if (/\\b(?:next\\s+dev|next\\s+start|vite(?:\\s+preview)?|astro\\s+(?:dev|preview)|pnpm\\s+(?:run\\s+)?(?:dev|preview)|yarn\\s+(?:dev|preview)|bun\\s+run\\s+(?:dev|preview))\\b/i.test(cmd)) {
+    return cmd + " --port " + portStr;
+  }
+  return cmd;
+}
+
 function rewriteBehaviorPort(behavior, freePort) {
   if (!behavior || !freePort || freePort < 1024) return behavior;
   const cloned = structuredClone(behavior);
   const urlMatch = String(cloned.url || "").match(/https?:\\/\\/(?:127\\.0\\.0\\.1|localhost):(\\d+)/i);
   const readyMatch = String((cloned.server && cloned.server.ready) || "").match(/https?:\\/\\/(?:127\\.0\\.0\\.1|localhost):(\\d+)/i);
-  const cmdMatch = String((cloned.server && cloned.server.cmd) || "").match(/(?:--port|-p)\\s+(\\d+)/i);
+  const cmdMatch = String((cloned.server && cloned.server.cmd) || "").match(/(?:--port|-p|-l)(?:\\s+|=)(\\d+)/i);
   const origPort = (urlMatch && urlMatch[1]) || (readyMatch && readyMatch[1]) || (cmdMatch && cmdMatch[1]);
   if (!origPort) return cloned;
   const portStr = String(freePort);
@@ -312,10 +401,10 @@ function rewriteBehaviorPort(behavior, freePort) {
   if (cloned.server && cloned.server.ready) cloned.server.ready = repUrl(cloned.server.ready);
   if (cloned.server && cloned.server.cmd) {
     let nextCmd = cloned.server.cmd
-      .replace(new RegExp("((?:--port|-p)\\\\s+)" + origPort + "\\\\b", "gi"), "$1" + portStr)
+      .replace(new RegExp("((?:--port|-p|-l)(?:\\\\s+|=))" + origPort + "\\\\b", "gi"), "$1" + portStr)
       .replace(new RegExp("(PORT=)" + origPort + "\\\\b", "gi"), "$1" + portStr);
-    if (nextCmd === cloned.server.cmd && /\\b(next\\s+dev|vite|npm\\s+run\\s+dev)\\b/i.test(nextCmd)) {
-      nextCmd = nextCmd.includes("--") ? nextCmd + " --port " + portStr : nextCmd + " -- --port " + portStr;
+    if (nextCmd === cloned.server.cmd) {
+      nextCmd = appendPortFlagToCmd(nextCmd, portStr);
     }
     cloned.server.cmd = nextCmd;
   }
@@ -442,19 +531,238 @@ function runVerificationV2(ctx, root, task, cache) {
   return { ok: !kurang.length, jalan: true, hasil, kurang, raw: hasil.map((h) => h.out).join("\\n") };
 }
 
+async function probeHttpReady(url, timeoutMs = 1500) {
+  try {
+    const res = await fetch(url, { method: "GET", signal: AbortSignal.timeout(timeoutMs) });
+    return Boolean(res && res.status < 500);
+  } catch {
+    return false;
+  }
+}
+
+function killServerTree(proc) {
+  if (!proc || !proc.pid) return;
+  try {
+    if (process.platform === "win32") {
+      spawnSync("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { encoding: "utf8", timeout: 8000, windowsHide: true });
+    } else {
+      try { process.kill(-proc.pid, "SIGTERM"); } catch { try { proc.kill("SIGTERM"); } catch {} }
+    }
+  } catch {}
+}
+
+function detectBoundUrlFromLogs(text, expectedPort) {
+  const matches = String(text || "").match(/https?:\\/\\/(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):(\\d+)/gi) || [];
+  for (const m of matches) {
+    const pm = /:(\\d+)$/.exec(m);
+    if (pm && Number(pm[1]) !== Number(expectedPort)) return m;
+  }
+  return null;
+}
+
+function formatServerFailMsg(info) {
+  const parts = [
+    "server \`" + shortText(info.cmd, 80) + "\` gagal siap di " + info.readyUrl + " (port " + info.port + ")",
+    "pid=" + (info.pid == null ? "-" : info.pid),
+    "exit=" + (info.exitCode == null ? "masih-hidup/timeout" : String(info.exitCode)) + (info.signal ? " (" + info.signal + ")" : "")
+  ];
+  if (info.detectedBoundUrl) {
+    parts.push("CATATAN: server terdeteksi bind di " + info.detectedBoundUrl + " bukan port " + info.port);
+  }
+  if (info.localhostFallbackOk) {
+    parts.push("CATATAN: localhost merespons tetapi 127.0.0.1 tidak (IPv4/IPv6 mismatch)");
+  }
+  const errTail = String(info.stderrTail || "").trim().slice(-600);
+  const outTail = String(info.stdoutTail || "").trim().slice(-400);
+  if (errTail) parts.push("stderr: " + errTail);
+  if (outTail) parts.push("stdout: " + outTail);
+  return parts.join(" | ");
+}
+
+async function probeHeadlessBrowserCdp(timeoutMs = 10000) {
+  const bin = typeof core.cariBrowser === "function" ? core.cariBrowser() : "";
+  if (!bin) {
+    return { ok: false, bin: "", summary: "GAGAL (Edge/Chrome tidak ditemukan di PATH/lokasi standar)" };
+  }
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pf-doc-"));
+  let brOut = "";
+  let brErr = "";
+  let brExit = null;
+  let brSignal = null;
+  let brProc = null;
+  try {
+    brProc = spawn(
+      bin,
+      [
+        "--headless=new",
+        "--disable-gpu",
+        "--disable-extensions",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--remote-debugging-port=0",
+        "--remote-allow-origins=*",
+        "--user-data-dir=" + tmpDir,
+        "about:blank"
+      ],
+      { stdio: ["ignore", "pipe", "pipe"], windowsHide: true }
+    );
+    brProc.stdout.on("data", (d) => { brOut = (brOut + String(d)).slice(-1536); });
+    brProc.stderr.on("data", (d) => { brErr = (brErr + String(d)).slice(-1536); });
+    brProc.on("exit", (c, sig) => { brExit = c; brSignal = sig || null; });
+    const wsLine = await new Promise((resolve) => {
+      const deadline = Date.now() + timeoutMs;
+      const timer = setInterval(() => {
+        const m = /DevTools listening on (ws:\\/\\/[^\\s]+)/i.exec(brErr + "\\n" + brOut);
+        if (m) { clearInterval(timer); resolve(m[1]); }
+        else if (brExit !== null || Date.now() > deadline) { clearInterval(timer); resolve(null); }
+      }, 150);
+    });
+    if (wsLine) {
+      const cdpPort = new URL(wsLine).port;
+      const verOk = await probeHttpReady("http://127.0.0.1:" + cdpPort + "/json/version", 2000);
+      return {
+        ok: true,
+        bin,
+        summary: "OK (" + path.basename(bin) + " headless + CDP port " + cdpPort + (verOk ? " /json/version 200" : "") + ")"
+      };
+    }
+    const detailParts = [
+      path.basename(bin),
+      "pid=" + (brProc && brProc.pid ? brProc.pid : "-"),
+      "exit=" + (brExit === null ? "timeout" : String(brExit)) + (brSignal ? " (" + brSignal + ")" : "")
+    ];
+    if (brErr.trim()) detailParts.push("stderr: " + shortText(brErr, 240));
+    if (brOut.trim()) detailParts.push("stdout: " + shortText(brOut, 160));
+    return { ok: false, bin, summary: "GAGAL (" + detailParts.join(", ") + ")" };
+  } catch (err) {
+    return { ok: false, bin, summary: "ERROR: " + (err instanceof Error ? err.message : String(err)) };
+  } finally {
+    killServerTree(brProc);
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
 async function runBehaviorIsolatedV2(ctx, root, task) {
   if (!task || !task.behavior || typeof task.behavior !== "object") {
     return core.runBehavior(ctx, root, task);
   }
   const useDyn = process.env.PLANFORGE_DYNAMIC_PORT !== "0";
   const freePort = useDyn ? await findFreePort() : 0;
-  if (!freePort) return core.runBehavior(ctx, root, task);
-  const isolatedTask = { ...task, behavior: rewriteBehaviorPort(task.behavior, freePort) };
+  const isolatedTask = freePort ? { ...task, behavior: rewriteBehaviorPort(task.behavior, freePort) } : structuredClone(task);
   const prevPort = process.env.PORT;
-  process.env.PORT = String(freePort);
+  if (freePort) process.env.PORT = String(freePort);
+
+  let managedServer = null;
+  let stdoutBuf = "";
+  let stderrBuf = "";
+  let exitCode = null;
+  let exitSignal = null;
+
   try {
-    return core.runBehavior(ctx, root, isolatedTask);
+    const srv = isolatedTask.behavior && isolatedTask.behavior.server;
+    const readyUrl = (srv && srv.ready) || isolatedTask.behavior.url || "";
+    if (srv && srv.cmd && readyUrl && !(await probeHttpReady(readyUrl, 1000))) {
+      managedServer = spawn(srv.cmd, {
+        cwd: root,
+        shell: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: process.platform !== "win32",
+        windowsHide: true,
+        env: { ...process.env, ...(freePort ? { PORT: String(freePort) } : {}) }
+      });
+      managedServer.stdout.on("data", (chunk) => {
+        stdoutBuf = (stdoutBuf + String(chunk || "")).slice(-4096);
+      });
+      managedServer.stderr.on("data", (chunk) => {
+        stderrBuf = (stderrBuf + String(chunk || "")).slice(-4096);
+      });
+      managedServer.on("exit", (code, sig) => {
+        exitCode = code == null ? 0 : code;
+        exitSignal = sig || null;
+      });
+
+      const timeoutMs = (Number(srv.timeoutSec) || 40) * 1000;
+      const deadline = Date.now() + timeoutMs;
+      let isReady = false;
+      let localhostFallbackOk = false;
+      const altHostUrl = readyUrl.includes("127.0.0.1")
+        ? readyUrl.replace("127.0.0.1", "localhost")
+        : readyUrl.includes("localhost")
+          ? readyUrl.replace("localhost", "127.0.0.1")
+          : "";
+
+      while (Date.now() < deadline) {
+        if (await probeHttpReady(readyUrl, 1000)) {
+          isReady = true;
+          break;
+        }
+        if (altHostUrl && (await probeHttpReady(altHostUrl, 1000))) {
+          localhostFallbackOk = readyUrl.includes("127.0.0.1");
+          isReady = true;
+          const fromHost = readyUrl.includes("127.0.0.1") ? "127.0.0.1" : "localhost";
+          const toHost = fromHost === "127.0.0.1" ? "localhost" : "127.0.0.1";
+          if (isolatedTask.behavior.url) {
+            isolatedTask.behavior.url = isolatedTask.behavior.url.replace(fromHost, toHost);
+          }
+          if (isolatedTask.behavior.server && isolatedTask.behavior.server.ready) {
+            isolatedTask.behavior.server.ready = isolatedTask.behavior.server.ready.replace(fromHost, toHost);
+          }
+          core.log(ctx, "  behavior " + task.id + ": server merespons di " + toHost + " (dual-stack), URL disesuaikan otomatis");
+          break;
+        }
+        if (exitCode !== null) break;
+        await new Promise((r) => setTimeout(r, 350));
+      }
+
+      if (!isReady) {
+        const detectedBoundUrl = detectBoundUrlFromLogs(stdoutBuf + "\\n" + stderrBuf, freePort || 0);
+        const diag = formatServerFailMsg({
+          cmd: srv.cmd,
+          readyUrl,
+          port: freePort || 0,
+          pid: managedServer.pid || null,
+          exitCode,
+          signal: exitSignal,
+          stdoutTail: stdoutBuf,
+          stderrTail: stderrBuf,
+          localhostFallbackOk,
+          detectedBoundUrl
+        });
+        core.log(ctx, "  behavior " + task.id + " GAGAL START SERVER: " + diag);
+        return { ok: false, jalan: true, kurang: [diag], hasil: [] };
+      }
+    }
+
+    let res = await core.runBehavior(ctx, root, isolatedTask);
+    if (res && !res.ok) {
+      const errJoined = (res.kurang || []).join(" ");
+      const isTransientBrowserErr = /browser.*(?:code 0|keluar|tidak memberi target)|devtools|cdp tidak menjawab/i.test(errJoined);
+      if (isTransientBrowserErr) {
+        core.log(ctx, "  behavior " + task.id + ": browser headless exit/CDP transien terdeteksi — mencoba ulang 1x...");
+        await new Promise((r) => setTimeout(r, 1200));
+        res = await core.runBehavior(ctx, root, isolatedTask);
+      }
+      if (res && !res.ok) {
+        const finalJoined = (res.kurang || []).join(" ");
+        const extra = [];
+        if (managedServer) {
+          if (stderrBuf.trim()) extra.push("server stderr: " + stderrBuf.trim().slice(-400));
+          if (stdoutBuf.trim()) extra.push("server stdout: " + stdoutBuf.trim().slice(-300));
+          if (exitCode !== null) extra.push("server exit=" + exitCode + (exitSignal ? " (" + exitSignal + ")" : ""));
+        }
+        if (/browser|cdp|devtools|websocket|code 0/i.test(finalJoined)) {
+          const brProbe = await probeHeadlessBrowserCdp(6000);
+          extra.push("diagnostik browser: " + brProbe.summary);
+        }
+        if (extra.length) {
+          core.log(ctx, "  behavior " + task.id + " log diagnostik: " + extra.join(" | "));
+          res.kurang = [...(res.kurang || []), ...extra];
+        }
+      }
+    }
+    return res;
   } finally {
+    if (managedServer) killServerTree(managedServer);
     if (prevPort === undefined) delete process.env.PORT;
     else process.env.PORT = prevPort;
   }
@@ -754,6 +1062,318 @@ function isPidAlive(pid) {
   }
 }
 
+function readDiskWorkerVersion(root) {
+  try {
+    const file = path.join(root, "worker.mjs");
+    if (!fs.existsSync(file)) return null;
+    const head = fs.readFileSync(file, "utf8").slice(0, 4096);
+    const m = /const\\s+WORKER_V2_VERSION\\s*=\\s*"([^"]+)"/.exec(head);
+    return m ? m[1] : "legacy";
+  } catch {
+    return null;
+  }
+}
+
+function listBlockedTaskIds(ctx) {
+  const tasksMap = (ctx && ctx.state && ctx.state.tasks) || {};
+  return Object.keys(tasksMap).filter((id) => {
+    const st = String((tasksMap[id] && tasksMap[id].status) || "").toLowerCase();
+    return st === "terkendala" || st === "blocked" || st === "gagal" || st === "failed";
+  });
+}
+
+function appendStatusDiagnostics(root, ctx, baseText) {
+  const diskVer = readDiskWorkerVersion(root);
+  const stale = Boolean(diskVer && diskVer !== WORKER_V2_VERSION);
+  const blockedIds = listBlockedTaskIds(ctx);
+  const lines = [
+    baseText,
+    "",
+    "[Worker Diagnostics] aktif=v" + WORKER_V2_VERSION + " (PID " + process.pid + ") · disk=" + (diskVer ? "v" + diskVer : "tidak ditemukan") +
+      (stale ? " · PERINGATAN: worker di RAM lebih lama dari file di disk! Reload Window saja belum tentu mengganti proses MCP — matikan proses PID " + process.pid + " atau toggle off/on MCP connector di IDE." : " · cocok")
+  ];
+  if (blockedIds.length > 0) {
+    lines.push(
+      "[Blocked Tasks] " + blockedIds.join(", ") + " berstatus terkendala/gagal. next_task berhenti sesuai kontrak, tetapi kamu bisa langsung panggil retry_blocked({ id: \\"" + blockedIds[0] + "\\" }) atau mark_done({ id: \\"" + blockedIds[0] + "\\", verification: \\"...\\" }) tanpa mengulang task yang sudah selesai."
+    );
+  }
+  return lines.join("\\n");
+}
+
+function retryBlockedTaskOnDisk(root, taskId) {
+  const id = String(taskId || "").trim();
+  if (!id) return { ok: false, message: "Sebutkan ID task (mis. T-008)." };
+  const ctx = core.loadCtx(root);
+  const task = (ctx.plan && Array.isArray(ctx.plan.tasks) ? ctx.plan.tasks : []).find((t) => t.id === id);
+  if (!task) return { ok: false, message: "Task " + id + " tidak ditemukan di plan.json." };
+  if (!ctx.state.tasks) ctx.state.tasks = {};
+  const entry = ctx.state.tasks[id] || { status: "belum mulai", tries: 0, note: "" };
+  const prevStatus = String(entry.status || "belum mulai");
+  entry.status = "dikerjakan";
+  entry.note = (entry.note ? entry.note + " | " : "") + "Dibuka ulang untuk retry (" + new Date().toISOString() + ")";
+  ctx.state.tasks[id] = entry;
+  if ((ctx.state.consecFails || 0) > 0) ctx.state.consecFails = 0;
+  core.saveCtx(ctx);
+  core.log(ctx, id + " dibuka ulang (retry_blocked dari status '" + prevStatus + "')");
+  return {
+    ok: true,
+    task,
+    prevStatus,
+    message:
+      "ok, " + id + " (" + task.title + ") dibuka ulang dari status '" + prevStatus + "' -> 'dikerjakan' (semua file & commit sebelumnya tetap aman).\\n" +
+      "Langkah berikutnya: jalankan verifikasi lalu panggil mark_done({ id: \\"" + id + "\\", verification: \\"<bukti>\\" })."
+  };
+}
+
+async function runDoctorV2(root, opts) {
+  const skipServerProbe = Boolean(opts && opts.skipServerProbe);
+  const checks = [];
+  const hasCore = fs.existsSync(path.join(root, ".planforge", "worker-core.mjs"));
+  const hasWorker = fs.existsSync(path.join(root, "worker.mjs"));
+  const hasPlan = fs.existsSync(path.join(root, ".planforge", "plan.json"));
+
+  const projectMcpFiles = [
+    ".agents/mcp_config.json",
+    ".mcp.json",
+    ".cursor/mcp.json",
+    ".vscode/mcp.json",
+    "opencode.json"
+  ].filter((rel) => fs.existsSync(path.join(root, rel)));
+  const globalRouterPath = path.join(os.homedir(), ".planforge", "global-mcp.mjs");
+  const hasGlobalMcp = fs.existsSync(globalRouterPath);
+  const mcpState = projectMcpFiles.length
+    ? "OK (project MCP: " + projectMcpFiles.join(", ") + (hasGlobalMcp ? " + Global MCP" : "") + ")"
+    : hasGlobalMcp
+      ? "OK (Global MCP router aktif di ~/.planforge/global-mcp.mjs)"
+      : "PERHATIAN (belum ada config MCP proyek maupun Global MCP — gunakan mode CLI atau 1-Klik Connect)";
+  checks.push(
+    "1. Koneksi MCP & File Proyek: " + mcpState +
+      " · worker.mjs=" + (hasWorker ? "OK" : "MISSING") +
+      ", worker-core.mjs=" + (hasCore ? "OK" : "MISSING") +
+      ", plan.json=" + (hasPlan ? "OK" : "MISSING")
+  );
+
+  const diskVer = readDiskWorkerVersion(root);
+  const verMatch = !diskVer || diskVer === WORKER_V2_VERSION;
+  checks.push(
+    "2. Worker Aktif vs Disk: aktif=v" + WORKER_V2_VERSION + " (PID " + process.pid + "), disk=" + (diskVer ? "v" + diskVer : "-") +
+      (verMatch ? " -> OK" : " -> STALE (Reload Window saja belum tentu mengganti proses lama — matikan PID " + process.pid + " lalu toggle off/on MCP connector di IDE)")
+  );
+
+  const ctx = hasPlan ? core.loadCtx(root) : null;
+  const freePort = await findFreePort();
+  if (!freePort) {
+    checks.push("3. Server Dev & Port Dinamis: GAGAL (tidak bisa bind port ephemeral di 127.0.0.1)");
+  } else {
+    const sampleBehaviorTask = ctx && ctx.plan && Array.isArray(ctx.plan.tasks)
+      ? ctx.plan.tasks.find((t) => t && t.behavior && t.behavior.server && t.behavior.server.cmd)
+      : null;
+    if (skipServerProbe || !sampleBehaviorTask) {
+      checks.push(
+        "3. Server Dev & Port Dinamis: OK (port ephemeral " + freePort + " di 127.0.0.1 siap" +
+          (sampleBehaviorTask ? "; live probe dilewati via --no-gates" : "; tidak ada behavior.server.cmd di plan.json") + ")"
+      );
+    } else {
+      const isolated = rewriteBehaviorPort(sampleBehaviorTask.behavior, freePort);
+      const srvCmd = isolated && isolated.server && isolated.server.cmd;
+      const readyUrl = (isolated && isolated.server && isolated.server.ready) || (isolated && isolated.url) || ("http://127.0.0.1:" + freePort + "/");
+      let probeProc = null;
+      let sOut = "";
+      let sErr = "";
+      let sExit = null;
+      let sSig = null;
+      try {
+        probeProc = spawn(srvCmd, {
+          cwd: root,
+          shell: true,
+          stdio: ["ignore", "pipe", "pipe"],
+          detached: process.platform !== "win32",
+          windowsHide: true,
+          env: { ...process.env, PORT: String(freePort) }
+        });
+        probeProc.stdout.on("data", (d) => { sOut = (sOut + String(d)).slice(-2048); });
+        probeProc.stderr.on("data", (d) => { sErr = (sErr + String(d)).slice(-2048); });
+        probeProc.on("exit", (c, sig) => { sExit = c == null ? 0 : c; sSig = sig || null; });
+        const altUrl = readyUrl.includes("127.0.0.1") ? readyUrl.replace("127.0.0.1", "localhost") : readyUrl.replace("localhost", "127.0.0.1");
+        const deadline = Date.now() + 12000;
+        let okUrl = "";
+        while (Date.now() < deadline) {
+          if (await probeHttpReady(readyUrl, 900)) { okUrl = readyUrl; break; }
+          if (altUrl && altUrl !== readyUrl && (await probeHttpReady(altUrl, 900))) { okUrl = altUrl; break; }
+          if (sExit !== null) break;
+          await new Promise((r) => setTimeout(r, 300));
+        }
+        if (okUrl) {
+          checks.push("3. Server Dev & Port Dinamis: OK (\`" + shortText(srvCmd, 60) + "\` merespons HTTP di " + okUrl + ")");
+        } else {
+          const bound = detectBoundUrlFromLogs(sOut + "\\n" + sErr, freePort);
+          const failMsg = formatServerFailMsg({
+            cmd: srvCmd,
+            readyUrl,
+            port: freePort,
+            pid: probeProc.pid || null,
+            exitCode: sExit,
+            signal: sSig,
+            stdoutTail: sOut,
+            stderrTail: sErr,
+            detectedBoundUrl: bound
+          });
+          checks.push("3. Server Dev & Port Dinamis: GAGAL (" + failMsg + ")");
+        }
+      } catch (err) {
+        checks.push("3. Server Dev & Port Dinamis: ERROR (" + (err instanceof Error ? err.message : String(err)) + ")");
+      } finally {
+        killServerTree(probeProc);
+      }
+    }
+  }
+
+  const brProbe = await probeHeadlessBrowserCdp(10000);
+  checks.push("4. Browser Headless/CDP: " + brProbe.summary);
+
+  const blockedIds = ctx ? listBlockedTaskIds(ctx) : [];
+  if (blockedIds.length > 0) {
+    checks.push("5. Task Terkendala: " + blockedIds.join(", ") + " -> gunakan retry_blocked({ id: \\"" + blockedIds[0] + "\\" }) setelah masalah beres.");
+  }
+
+  return checks.join("\\n");
+}
+
+function formatSubFeaturesClean(subFeatures) {
+  if (!Array.isArray(subFeatures) || subFeatures.length === 0) return "";
+  return subFeatures
+    .map((sf) => {
+      if (typeof sf === "string") return sf.trim();
+      if (sf && typeof sf === "object") {
+        const n = String(sf.name || sf.title || "").trim();
+        const d = String(sf.description || "").trim();
+        if (n && d) return n + ": " + d;
+        return n || d;
+      }
+      return "";
+    })
+    .filter(Boolean)
+    .join("; ");
+}
+
+function enrichTaskRpcResponse(res, ctx, explicitTaskId) {
+  if (!res || !res.result || !Array.isArray(res.result.content) || !res.result.content[0]) return res;
+  let txt = String(res.result.content[0].text || "");
+  if (!txt.trim()) return res;
+
+  // Never corrupt GILIRAN cards, all-done summaries, not-found errors, or stopped/blocked notices
+  if (/^GILIRAN-\\d+\\b/m.test(txt)) return res;
+  if (!explicitTaskId && ctx && ctx.state && ctx.state.giliran && !ctx.state.giliran.gagal) return res;
+  const idHeaderMatch = /^TASK\\s+(\\S+):/m.exec(txt);
+  if (!idHeaderMatch) return res;
+
+  const allTasks = (ctx && ctx.plan && ctx.plan.tasks && Array.isArray(ctx.plan.tasks.tasks))
+    ? ctx.plan.tasks.tasks
+    : [];
+  let targetTask = null;
+  if (explicitTaskId) {
+    const want = String(explicitTaskId).trim().toLowerCase();
+    targetTask = allTasks.find((item) => String(item && item.id || "").trim().toLowerCase() === want) || null;
+  }
+  if (!targetTask && idHeaderMatch[1]) {
+    const want = idHeaderMatch[1].trim().toLowerCase();
+    targetTask = allTasks.find((item) => String(item && item.id || "").trim().toLowerCase() === want) || null;
+  }
+  if (!targetTask && !explicitTaskId && ctx && ctx.plan && ctx.state) {
+    const nxt = core.nextTask(ctx.plan, ctx.state);
+    if (nxt && !nxt.__blocked) targetTask = nxt;
+  }
+  if (!targetTask) return res;
+
+  const prd = (ctx && ctx.plan && ctx.plan.prd) || {};
+
+  // Fix legacy taskCard() bug: "[object Object]" when feat.sub_features holds { name, description } objects
+  if (txt.includes("[object Object]")) {
+    const featList = Array.isArray(prd.features) ? prd.features : [];
+    const feat = featList.find(
+      (f) => String(f && f.name || "").trim().toLowerCase() === String(targetTask.feature || "").trim().toLowerCase()
+    );
+    const cleanSubs = feat ? formatSubFeaturesClean(feat.sub_features) : "";
+    if (cleanSubs) {
+      txt = txt.replace(/(sub-fitur:\\s*)[^\\n]+/i, (_, prefix) => prefix + cleanSubs);
+    }
+    txt = txt.replace(/\\[object Object\\](?:,\\s*\\[object Object\\])*/g, () => cleanSubs || "(lihat detail fitur di PRD)");
+  }
+
+  if (txt.includes("=== RESEP EKSEKUSI AGEN (agent_prompt) ===") || txt.includes("=== HUKUM WAJIB PROYEK (.planforge/SOP.md & DESIGN.md) ===")) {
+    res.result.content[0].text = txt;
+    return res;
+  }
+
+  const extra = [];
+  const agentPrompt = String(targetTask.agent_prompt || "").trim();
+  if (agentPrompt) {
+    extra.push("=== RESEP EKSEKUSI AGEN (agent_prompt) ===\\n" + agentPrompt);
+  }
+
+  // Filter relevant Data & API contracts concisely
+  const featLower = String(targetTask.feature || "").trim().toLowerCase();
+  const layer = String(targetTask.layer || "").trim().toLowerCase();
+  const contractLines = [];
+  const apis = Array.isArray(prd.api_contracts) ? prd.api_contracts : [];
+  const matchedApis = apis.filter((a) => {
+    if (!a) return false;
+    if (layer === "integration") return true;
+    const ref = String(a.feature_ref || "").trim().toLowerCase();
+    return Boolean(featLower) && (ref === featLower || ref.includes(featLower) || featLower.includes(ref));
+  });
+  const selectedApis = (matchedApis.length > 0 ? matchedApis : layer === "api" ? apis : []).slice(0, 6);
+  for (const api of selectedApis) {
+    const reqPart = api.request_body ? " | req=" + String(api.request_body).slice(0, 120) : "";
+    const resPart = api.response_sample ? " | res=" + String(api.response_sample).slice(0, 120) : "";
+    contractLines.push("- API " + api.method + " " + api.path + " [" + (api.auth || "user") + "]: " + (api.summary || "") + reqPart + resPart);
+  }
+
+  const schemas = Array.isArray(prd.data_schema) ? prd.data_schema : [];
+  if (schemas.length > 0 && (layer === "data" || layer === "api" || layer === "integration" || layer === "scaffold" || layer === "test")) {
+    const taskBlob = (String(targetTask.title || "") + " " + String(targetTask.description || "") + " " + agentPrompt).toLowerCase();
+    const mentioned = schemas.filter((s) => s && s.entity && taskBlob.includes(String(s.entity).toLowerCase()));
+    const pickedSchemas = (mentioned.length > 0 ? mentioned : layer === "test" ? [] : schemas).slice(0, 5);
+    for (const tbl of pickedSchemas) {
+      const cols = (Array.isArray(tbl.fields) ? tbl.fields : [])
+        .slice(0, 8)
+        .map((f) => f.name + ":" + f.type + (f.constraints ? "(" + f.constraints + ")" : ""))
+        .join(", ");
+      contractLines.push("- TABEL " + tbl.entity + ": " + (cols || tbl.description || ""));
+    }
+  }
+
+  const localSchemas = Array.isArray(prd.local_storage_schema) ? prd.local_storage_schema : [];
+  if (localSchemas.length > 0 && (prd.storage_mode === "local_storage" || prd.storage_mode === "hybrid")) {
+    for (const ls of localSchemas.slice(0, 4)) {
+      contractLines.push("- LOCAL_STORAGE " + ls.key + ": " + (ls.description || "") + " " + String(ls.sample_json || "").slice(0, 120));
+    }
+  }
+
+  if (contractLines.length > 0) {
+    extra.push("=== KONTRAK DATA & API TERKAIT ===\\n" + contractLines.join("\\n"));
+  }
+
+  const sopLines = [
+    "- WAJIB patuhi .planforge/SOP.md & .planforge/DESIGN.md sebelum menulis kode (storage_mode terkunci: " + (prd.storage_mode || "database") + ")."
+  ];
+  if (layer === "ui" || layer === "polish" || Boolean(targetTask.behavior)) {
+    sopLines.push("- Task UI: wajib terapkan 5 kondisi UI (Loading, Empty, Populated, Error, Offline/Double-Submit Guard), 0 orphan wrap desktop, kontras >= 4.5:1 Terang & Gelap, serta Ponytail tanpa paket menganggur.");
+  }
+  if (layer === "data" || layer === "api" || layer === "integration") {
+    sopLines.push("- Task Data/API: wajib kunci validasi batas/input ketat, transaksi atomik/constraint anti-bentrok, transisi state machine yang sah, nominal uang INTEGER tanpa float, dan dilarang silent catch.");
+  }
+  const sopObj = prd.blueprint_sop && typeof prd.blueprint_sop === "object" ? prd.blueprint_sop : null;
+  if (sopObj && sopObj.pro_builder_sop_md) {
+    const clipped = String(sopObj.pro_builder_sop_md).trim().slice(0, 420);
+    if (clipped) sopLines.push("- Cuplikan SOP Proyek:\\n" + clipped);
+  }
+  extra.push("=== HUKUM WAJIB PROYEK (.planforge/SOP.md & DESIGN.md) ===\\n" + sopLines.join("\\n"));
+
+  res.result.content[0].text = txt + "\\n\\n" + extra.join("\\n\\n");
+  return res;
+}
+
 function runMcpV2(root) {
   let ctx = core.loadCtx(root);
   const send = (obj) => {
@@ -780,11 +1400,34 @@ function runMcpV2(root) {
     }
     if (method === "notifications/initialized") return;
     if (method === "tools/list") {
-      return send({ jsonrpc: "2.0", id: msg.id, result: { tools: [...core.MCP_TOOLS, VERIFY_STATUS_TOOL] } });
+      return send({ jsonrpc: "2.0", id: msg.id, result: { tools: [...core.MCP_TOOLS, VERIFY_STATUS_TOOL, RETRY_BLOCKED_TOOL, DOCTOR_TOOL] } });
     }
 
     // Refresh ledger from disk before tool execution (syncs with background verify jobs)
     ctx = core.loadCtx(root);
+
+    if (method === "tools/call" && P.name === "doctor") {
+      const report = await runDoctorV2(root);
+      return replyText(msg.id, report);
+    }
+
+    if (method === "tools/call" && P.name === "plan_status") {
+      const res = core.mcpHandle(msg, ctx, {});
+      const baseText = (res && res.result && res.result.content && res.result.content[0] && res.result.content[0].text) || "";
+      return replyText(msg.id, appendStatusDiagnostics(root, ctx, baseText));
+    }
+
+    if (method === "tools/call" && P.name === "retry_blocked") {
+      const args = P.arguments || {};
+      const retried = retryBlockedTaskOnDisk(root, args.id);
+      if (!retried.ok) return replyText(msg.id, retried.message);
+      if (!String(args.verification || "").trim()) {
+        return replyText(msg.id, retried.message);
+      }
+      // Fall through to mark_done execution when verification proof is provided
+      P.name = "mark_done";
+      ctx = core.loadCtx(root);
+    }
 
     if (method === "tools/call" && P.name === "verify_status") {
       const args = P.arguments || {};
@@ -816,11 +1459,39 @@ function runMcpV2(root) {
         const nxt = core.nextTask(ctx.plan, ctx.state);
         if (nxt && !nxt.__blocked) ensureStickySnapshot(root, nxt.id);
       }
+      enrichTaskRpcResponse(res, ctx, null);
+      const blockedIds = listBlockedTaskIds(ctx);
+      if (blockedIds.length > 0 && res && res.result && res.result.content && res.result.content[0]) {
+        const txt = String(res.result.content[0].text || "");
+        if (/terkendala|berhenti|blocked/i.test(txt)) {
+          res.result.content[0].text =
+            txt +
+            "\\n\\n[Jalur Retry/Resume] next_task berhenti sesuai kontrak agar task terkendala tidak dilewati. Setelah masalah dibereskan, panggil retry_blocked({ id: \\"" +
+            blockedIds[0] +
+            "\\" }) atau langsung mark_done({ id: \\"" +
+            blockedIds[0] +
+            "\\", verification: \\"<bukti>\\" }) tanpa mengulang task sebelumnya.";
+        }
+      }
+      return send(res);
+    }
+
+    if (method === "tools/call" && P.name === "get_task") {
+      const args = P.arguments || {};
+      const res = core.mcpHandle(msg, ctx, {});
+      enrichTaskRpcResponse(res, ctx, args.id || null);
       return send(res);
     }
 
     if (method === "tools/call" && P.name === "mark_done") {
       const args = P.arguments || {};
+      if (args.id && ctx.state.tasks && ctx.state.tasks[args.id]) {
+        const curStatus = String(ctx.state.tasks[args.id].status || "").toLowerCase();
+        if (curStatus === "terkendala" || curStatus === "blocked" || curStatus === "gagal" || curStatus === "failed") {
+          retryBlockedTaskOnDisk(root, args.id);
+          ctx = core.loadCtx(root);
+        }
+      }
       const existingJob = readJsonSafe(jobFilePath(root), null);
       if (existingJob && existingJob.status === "running" && isPidAlive(existingJob.pid)) {
         return replyText(
@@ -971,8 +1642,21 @@ async function runCliMode(root, rawSubArgs) {
   };
 
   if (action === "status" || action === "plan_status") {
-    printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "plan_status", arguments: {} } }, ctx, {}));
+    const res = core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "plan_status", arguments: {} } }, ctx, {});
+    const baseText = (res && res.result && res.result.content && res.result.content[0] && res.result.content[0].text) || "";
+    console.log(appendStatusDiagnostics(root, ctx, baseText));
     return 0;
+  }
+  if (action === "doctor") {
+    const report = await runDoctorV2(root);
+    console.log(report);
+    return /GAGAL|ERROR/i.test(report) ? 1 : 0;
+  }
+  if (action === "retry" || action === "retry_blocked") {
+    const id = subArgs[1] && !subArgs[1].startsWith("--") ? subArgs[1] : getFlagValue(subArgs, "--id");
+    const retried = retryBlockedTaskOnDisk(root, id);
+    console.log(retried.message);
+    return retried.ok ? 0 : 1;
   }
   if (action === "audit" || action === "audit_plan") {
     const out = printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "audit_plan", arguments: {} } }, ctx, {}));
@@ -990,12 +1674,15 @@ async function runCliMode(root, rawSubArgs) {
       const nxt = core.nextTask(ctx.plan, ctx.state);
       if (nxt && !nxt.__blocked) ensureStickySnapshot(root, nxt.id);
     }
+    enrichTaskRpcResponse(res, ctx, null);
     printRpc(res);
     return 0;
   }
   if (action === "get" || action === "get_task") {
     const id = subArgs[1] || getFlagValue(subArgs, "--id");
-    printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_task", arguments: { id } } }, ctx, {}));
+    const res = core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_task", arguments: { id } } }, ctx, {});
+    enrichTaskRpcResponse(res, ctx, id || null);
+    printRpc(res);
     return 0;
   }
   if (action === "verify-status" || action === "verify_status") {
@@ -1021,6 +1708,12 @@ async function runCliMode(root, rawSubArgs) {
     if (ctx.state.giliran && id !== ctx.state.giliran.id) {
       console.log("TOLAK " + id + ": " + ctx.state.giliran.id + " belum ditutup. Jalankan: node worker.mjs cli next");
       return 1;
+    }
+    if (ctx.state.tasks && ctx.state.tasks[id]) {
+      const curSt = String(ctx.state.tasks[id].status || "").toLowerCase();
+      if (curSt === "terkendala" || curSt === "blocked" || curSt === "gagal" || curSt === "failed") {
+        retryBlockedTaskOnDisk(root, id);
+      }
     }
     const jobId = "vj_" + crypto.randomBytes(4).toString("hex");
     const isGiliran = Boolean(ctx.state.giliran && id === ctx.state.giliran.id);
@@ -1055,7 +1748,7 @@ async function runCliMode(root, rawSubArgs) {
     return 0;
   }
 
-  console.log("Perintah CLI Mode Tanpa-MCP: node worker.mjs cli <status|audit|gates|next|get|done|verify-status|blocked|failed>");
+  console.log("Perintah CLI Mode Tanpa-MCP: node worker.mjs cli <status|doctor|audit|gates|next|get|done|verify-status|retry|blocked|failed>");
   return 0;
 }
 
@@ -1074,6 +1767,14 @@ if (cmd === "_verify-job") {
 } else if (cmd === "mcp") {
   const dir = path.resolve(getFlagValue(cliArgs, "--dir") || core.findRoot(process.cwd()) || process.cwd());
   runMcpV2(dir);
+} else if (cmd === "doctor") {
+  const exitCode = await core.main(cliArgs);
+  const dir = path.resolve(getFlagValue(cliArgs, "--dir") || core.findRoot(process.cwd()) || process.cwd());
+  if (fs.existsSync(path.join(dir, ".planforge", "plan.json"))) {
+    const v2Report = await runDoctorV2(dir, { skipServerProbe: cliArgs.includes("--no-gates") });
+    console.log("\\n[Worker v2 Doctor]\\n" + v2Report);
+  }
+  if (typeof exitCode === "number" && exitCode !== 0) process.exit(exitCode);
 } else {
   const exitCode = await core.main(cliArgs);
   if (cmd === "connect") {

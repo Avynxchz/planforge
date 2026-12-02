@@ -50,7 +50,9 @@ function listKnownIdeConfigTargets(homeOverride?: string): Array<{
   shape: "mcpServers" | "mcp" | "servers";
 }> {
   const home = homeOverride || os.homedir();
-  const appData = process.env.APPDATA || runtimeJoin(home, "AppData", "Roaming");
+  const appData = homeOverride
+    ? runtimeJoin(home, "AppData", "Roaming")
+    : process.env.APPDATA || runtimeJoin(home, "AppData", "Roaming");
   const isWin = process.platform === "win32";
   const isMac = process.platform === "darwin";
 
@@ -426,6 +428,29 @@ const GLOBAL_TOOLS = [
         reason: { type: "string", description: "Ringkasan penyebab gagal" }
       },
       required: ["id", "reason"]
+    }
+  },
+  {
+    name: "retry_blocked",
+    description:
+      "Buka kunci task yang berstatus terkendala/gagal (mis. T-008) agar bisa dicoba ulang tanpa mengulang task yang sudah selesai. Jika verification diisi, langsung menjalankan ulang mark_done.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...PROJECT_DIR_PROP,
+        id: { type: "string", description: "ID task terkendala/gagal (mis. T-008)" },
+        verification: { type: "string", description: "Opsional: bukti/perintah verifikasi untuk langsung menjalankan ulang mark_done." }
+      },
+      required: ["id"]
+    }
+  },
+  {
+    name: "doctor",
+    description:
+      "Diagnostik lengkap PlanForge: cek koneksi MCP, versi & PID worker aktif vs disk, port dinamis server dev, dan browser headless/CDP.",
+    inputSchema: {
+      type: "object",
+      properties: { ...PROJECT_DIR_PROP }
     }
   }
 ];

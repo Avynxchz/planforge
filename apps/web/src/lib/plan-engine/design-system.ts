@@ -163,6 +163,7 @@ export function buildProjectDesignMarkdown(params: {
   const prdHints = extractPrdDesignHints(bundle.prd?.architecture_summary);
   const storageMode = bundle.prd?.storage_mode || domainInfo.defaultStorageMode;
 
+  const uiStatesContract = bundle.prd?.blueprint_sop?.ui_states_contract_md?.trim() || "";
   const lines: string[] = [
     `# DESIGN.md — ${projectName}`,
     "",
@@ -187,6 +188,9 @@ export function buildProjectDesignMarkdown(params: {
     "",
     "## 4. Disiplin Minimal-Code & Hemat Token (Ponytail)",
     ...PONYTAIL_MINIMAL_CODE_RULES.map((r) => `- ${r}`),
+    ...(uiStatesContract
+      ? ["", "## Kontrak 5 Kondisi Layar Spesifik Proyek", uiStatesContract]
+      : []),
     "",
     "## 5. Checklist Inspeksi Visual saat GILIRAN (Screenshot Nyata)",
     "Sebelum memanggil `mark_done` pada `GILIRAN`, periksa tampilan nyata di `1440x900` dan `390x844` (serta mode Terang & Gelap bila tersedia):",

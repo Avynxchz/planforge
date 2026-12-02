@@ -21,7 +21,7 @@ export const DOMAIN_PACKS: Record<DomainPackId, DomainPack> = {
     defaultStorageMode: "database",
     defaultStackSummary: "Next.js 15 App Router, React 19, TypeScript, Tailwind CSS, Drizzle ORM, PostgreSQL/SQLite, Auth",
     keywords: [
-      /\b(saas|dashboard|booking|reservasi|lapangan|padel|hotel|e-?commerce|toko online|marketplace|crm|lms|portal|admin panel|subscription|langganan|invoice|web\s?app)\b/i
+      /\b(saas|dashboard|booking|reservasi|rental|sewa|lapangan|padel|hotel|e-?commerce|toko online|marketplace|crm|lms|portal|admin panel|subscription|langganan|invoice|web\s?app)\b/i
     ],
     prdGuidance: [
       "Wajib isi data_schema lengkap dengan kolom, tipe data (UUID/TEXT/INTEGER/NUMERIC/TIMESTAMP/JSONB), PK/FK, dan relasi antar tabel. Jangan hanya menulis nama tabel tanpa kolom.",
@@ -30,7 +30,7 @@ export const DOMAIN_PACKS: Record<DomainPackId, DomainPack> = {
       "Pastikan folder_tree memisahkan halaman App Router, komponen UI, skema DB, dan route handler API secara jelas."
     ],
     taskGuidance: [
-      "Gunakan urutan vertikal UI-First: bangun halaman/komponen utama dulu dengan mock data agar flow langsung terlihat, lalu skema DB + migrasi, lalu API endpoint (dengan validasi & idempotency), lalu hubungkan UI ke API sungguhan.",
+      "Gunakan urutan Contract-First Vertical Slice: kunci skema data, constraint anti-bentrok, dan kontrak tipe/API dulu, lalu bangun irisan fitur end-to-end lengkap dengan 5 kondisi UI (Loading, Empty, Populated, Error, Offline/Guard) dan pengujian otomatis.",
       "Pisahkan role/permission (mis. Customer vs Admin) secara tegas pada route API dan tampilan UI."
     ]
   },
@@ -63,7 +63,7 @@ export const DOMAIN_PACKS: Record<DomainPackId, DomainPack> = {
     defaultStorageMode: "hybrid",
     defaultStackSummary: "Expo (React Native) + TypeScript + Expo Router + Express/Hono API + Drizzle ORM + SQLite/PostgreSQL",
     keywords: [
-      /\b(mobile\s?app|android|ios|react\s?native|expo|flutter|absen|absensi|presensi|gps|geofenc|selfie|kamera|push\s?notif|apk|play\s?store)\b/i
+      /\b(mobile\s?app|android|ios|react\s?native|expo|flutter|absen|absensi|presensi|gps|geofenc|selfie|kamera\s+hp|kamera\s+selfie|expo[-\s]?camera|akses\s+kamera\s+ponsel|push\s?notif|apk|play\s?store)\b/i
     ],
     prdGuidance: [
       "Wajib jelaskan izin perangkat (kamera, lokasi GPS, notifikasi, penyimpanan lokal) serta fallback UX ketika izin ditolak atau sinyal lemah.",
@@ -71,7 +71,7 @@ export const DOMAIN_PACKS: Record<DomainPackId, DomainPack> = {
       "Isi local_storage_schema untuk antrean offline (offline queue) / cache sesi di perangkat, dan api_contracts untuk endpoint sinkronisasi backend."
     ],
     taskGuidance: [
-      "Urutkan task: navigasi & layar utama dengan data tiruan -> modul native permission/sensor (mockable di unit test) -> skema DB & API -> integrasi sinkronisasi & build EAS/test.",
+      "Gunakan urutan Contract-First Vertical Slice: kunci skema DB, offline queue lokal, dan kontrak API dulu -> bangun modul native permission/sensor (mockable di unit test) + layar navigasi 5-kondisi -> integrasi sinkronisasi & build EAS/test.",
       "Jangan menuliskan perintah verifikasi browser desktop untuk fitur native kamera/GPS; gunakan unit/API test atau test komponen yang bisa dijalankan di terminal."
     ]
   },

@@ -240,3 +240,43 @@ export async function restorePlanRevision(
 
   return { snapshot: targetSnap, revisions, messages };
 }
+
+export async function seedInitialPlanHistoryAndSnapshot(opts: {
+  planId: string;
+  sourceLabel: string;
+  userPromptSummary: string;
+  assistantSummary: string;
+  changedStages?: string[];
+  syncLog?: string[];
+  snapshotNote: string;
+  snapshot: RevisionSnapshot;
+}): Promise<{
+  messages: ChatMessageRecord[];
+  revisions: RevisionSummary[];
+}> {
+  const existingRevs = await listPlanRevisions(opts.planId);
+  const existingMsgs = await listPlanChatMessages(opts.planId);
+
+  let revisionId: string | null = existingRevs[0]?.id || null;
+  if (existingRevs.length === 0 || opts.sourceLabel) {
+    revisionId = await snapshotPlanRevision(opts.planId, opts.snapshotNote, opts.snapshot);
+  }
+
+  if (existingMsgs.length === 0 || /^webchat|^json|^folder/i.test(opts.sourceLabel)) {
+    await appendChatMessage(opts.planId, "user", opts.userPromptSummary);
+    await appendChatMessage(opts.planId, "assistant", opts.assistantSummary, {
+      appliedPatches: 0,
+      syncLog: opts.syncLog || [],
+      changedStages: opts.changedStages || ["brief", "prd", "roadmap", "tasks", "health"],
+      afterScore: opts.snapshot.health?.score ?? undefined,
+      revisionId
+    });
+  }
+
+  const [messages, revisions] = await Promise.all([
+    listPlanChatMessages(opts.planId),
+    listPlanRevisions(opts.planId)
+  ]);
+  return { messages, revisions };
+}
+

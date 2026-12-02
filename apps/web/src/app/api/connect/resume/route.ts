@@ -1,66 +1,43 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { prepareSafeResumeAndHandoffOnDisk } from "@/lib/plan-engine/agent-handoff-server";
 import {
   buildResumePromptV2,
   CONNECT_AGENTS,
   mcpServerNameV2,
-  recommendedCallBudget,
-  recommendedFullEvery
+  type ConnectMode
 } from "@/lib/plan-engine/connect-bundle";
-import {
-  normalizeLedgerStatus,
-  resolveWorkerCallMetrics,
-  type WorkerStateDisk
-} from "@/lib/plan-engine/monitor-helpers";
-import type { PlanBundle, TaskItem } from "@/lib/plan-engine/schema";
-import { isScaffoldTask } from "@/lib/plan-engine/worker-contract";
-import { detectLiveMcpWorkerProcess } from "@/lib/plan-engine/worker-diagnostics";
 import {
   formatSafeServerError,
   isLocalFsBridgeAllowed,
-  safeReadJsonFile,
   validateSafeProjectPath
 } from "@/lib/security";
 
 export const runtime = "nodejs";
 
-const execFileAsync = promisify(execFile);
-
 const ResumeRequestSchema = z.object({
   projectDir: z.string().trim().min(3, "Masukkan path folder proyek yang terhubung."),
   agentKey: z.string().trim().optional().default("agy"),
   connectMode: z.enum(["global-mcp", "cli-only", "project-mcp"]).optional(),
-  optimizeAntiTimeout: z.boolean().optional().default(true)
+  optimizeAntiTimeout: z.boolean().optional().default(true),
+  retryTaskId: z.string().trim().optional().default("")
 });
 
-interface DiskPlanWithMeta extends PlanBundle {
-  meta?: {
-    starterId?: string;
-    domainPack?: string;
-    fingerprint?: string;
-  };
-}
-
-interface DiskGatesShape {
-  fullEvery?: number;
-  limits?: {
-    fullEvery?: number;
-    maxCallsPerRun?: number;
-    maxCalls?: number;
-    [key: string]: unknown;
-  };
-  [key: string]: unknown;
-}
-
-interface DiskStateExtended extends WorkerStateDisk {
-  giliran?: {
-    id?: string;
-    gagal?: boolean;
-  } | null;
+function inferConnectModeOnDisk(pfDir: string, explicit?: ConnectMode): ConnectMode {
+  if (explicit) return explicit;
+  const kickoffFile = path.join(pfDir, "KICKOFF.txt");
+  if (fs.existsSync(kickoffFile)) {
+    try {
+      const txt = fs.readFileSync(kickoffFile, "utf8");
+      if (/node worker\.mjs cli/i.test(txt)) return "cli-only";
+      if (/MCP global\s+`planforge`/i.test(txt)) return "global-mcp";
+    } catch {
+      // ignore
+    }
+  }
+  return "global-mcp";
 }
 
 export async function POST(req: Request) {
@@ -85,198 +62,84 @@ export async function POST(req: Request) {
 
     const projectDir = pathCheck.normalized;
     const pfDir = path.join(projectDir, ".planforge");
-    const planFile = path.join(pfDir, "plan.json");
-    const stateFile = path.join(pfDir, "state.json");
-    const gatesFile = path.join(pfDir, "gates.json");
-    const pkgFile = path.join(projectDir, "package.json");
-    const workerFile = path.join(projectDir, "worker.mjs");
-
-    if (!fs.existsSync(planFile)) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: "File .planforge/plan.json belum ditemukan di folder proyek. Jalankan 1-Klik Connect dulu."
-        },
-        { status: 404 }
-      );
-    }
-
-    const diskPlan = safeReadJsonFile<DiskPlanWithMeta | null>(planFile, null);
-    if (!diskPlan) {
-      return NextResponse.json(
-        { ok: false, error: "File .planforge/plan.json sedang ditulis atau rusak. Coba ulangi sesaat lagi." },
-        { status: 409 }
-      );
-    }
-    const diskState = safeReadJsonFile<DiskStateExtended>(stateFile, {});
-    const tasks: TaskItem[] = Array.isArray(diskPlan?.tasks?.tasks) ? diskPlan.tasks!.tasks : [];
-    const ledgerTasks = diskState.tasks || {};
-
     const agentKey = CONNECT_AGENTS[parsed.data.agentKey] ? parsed.data.agentKey : "agy";
-    const actionsApplied: string[] = [];
+    const connectMode = inferConnectModeOnDisk(pfDir, parsed.data.connectMode);
 
-    // 1. Check disk package.json scripts to see if `npm test` is available
-    let hasNpmTestScript = false;
-    if (fs.existsSync(pkgFile)) {
-      try {
-        const pkg = JSON.parse(fs.readFileSync(pkgFile, "utf8")) as {
-          scripts?: Record<string, string>;
-        };
-        hasNpmTestScript = Boolean(pkg?.scripts && typeof pkg.scripts.test === "string" && pkg.scripts.test.trim());
-      } catch {
-        // ignore malformed package.json
-      }
-    }
-
-    // 2. Auto-heal anti-timeout guardrails on disk (WITHOUT ever wiping state.json progress!)
-    if (parsed.data.optimizeAntiTimeout) {
-      const hasWorkerV2 = fs.existsSync(path.join(pfDir, "worker-core.mjs"));
-      const safeFullEvery = hasWorkerV2
-        ? 10
-        : recommendedFullEvery(diskPlan, diskPlan.meta?.starterId || "");
-      const budget = recommendedCallBudget(tasks.length, hasWorkerV2 ? 5 : safeFullEvery);
-
-      if (fs.existsSync(gatesFile)) {
+    let retriedTaskId = "";
+    if (parsed.data.retryTaskId) {
+      const stateFile = path.join(pfDir, "state.json");
+      if (fs.existsSync(stateFile)) {
         try {
-          const gates = JSON.parse(fs.readFileSync(gatesFile, "utf8")) as DiskGatesShape;
-          const limits = (gates.limits && typeof gates.limits === "object" ? gates.limits : {}) as NonNullable<
-            DiskGatesShape["limits"]
-          >;
-          let gatesChanged = false;
-
-          const curFullEvery = Math.max(1, Number(limits.fullEvery ?? gates.fullEvery ?? 5));
-          if (!hasWorkerV2 && curFullEvery > safeFullEvery) {
-            limits.fullEvery = safeFullEvery;
-            gates.fullEvery = safeFullEvery;
-            gatesChanged = true;
-            actionsApplied.push(
-              `Optimasi fullEvery ${curFullEvery} -> ${safeFullEvery} di gates.json (anti-timeout MCP 3 menit)`
-            );
-          } else if (hasWorkerV2 && curFullEvery <= 2) {
-            limits.fullEvery = 5;
-            gates.fullEvery = 5;
-            limits.fullAtMilestoneEnd = false;
-            gatesChanged = true;
-            actionsApplied.push(
-              `Upgrade ritme Worker v2: fullEvery ${curFullEvery} -> 5 di gates.json (hemat panggilan GILIRAN)`
-            );
-          }
-
-          const curPerRun = Number(limits.maxCallsPerRun || 0);
-          if (curPerRun < budget.maxCallsPerRun) {
-            limits.maxCallsPerRun = budget.maxCallsPerRun;
-            gatesChanged = true;
-            actionsApplied.push(`Naikkan batas maxCallsPerRun -> ${budget.maxCallsPerRun}`);
-          }
-
-          const curMax = Number(limits.maxCalls || 0);
-          if (curMax < budget.maxCalls) {
-            limits.maxCalls = budget.maxCalls;
-            gatesChanged = true;
-          }
-
-          if (gatesChanged) {
-            gates.limits = limits;
-            fs.writeFileSync(gatesFile, JSON.stringify(gates, null, 2), "utf8");
+          const stateObj = JSON.parse(fs.readFileSync(stateFile, "utf8")) as {
+            tasks?: Record<string, { status?: string; note?: string; tries?: number }>;
+            consecFails?: number;
+          };
+          const entry = stateObj.tasks?.[parsed.data.retryTaskId];
+          if (entry) {
+            entry.status = "dikerjakan";
+            entry.note = `${entry.note ? entry.note + " | " : ""}Dibuka ulang untuk retry (${new Date().toISOString()})`;
+            stateObj.consecFails = 0;
+            fs.writeFileSync(stateFile, JSON.stringify(stateObj, null, 2) + "\n", "utf8");
+            retriedTaskId = parsed.data.retryTaskId;
           }
         } catch {
-          // ignore unreadable gates.json
-        }
-      }
-
-      // Deduplicate `npm run build` on UNFINISHED UI tasks so GILIRAN won't run `npm run build` 4x in a row
-      if (hasNpmTestScript && tasks.length > 0) {
-        let optTasks = 0;
-        tasks.forEach((t, idx) => {
-          const st = normalizeLedgerStatus(ledgerTasks[t.id]?.status || t.status, "belum mulai");
-          if (st === "selesai" || idx === 0 || isScaffoldTask(t)) return;
-          if (t.behavior && /^npm\s+run\s+build$/i.test(String(t.verification || "").trim())) {
-            t.verification = "npm test";
-            optTasks++;
-          }
-        });
-        if (optTasks > 0) {
-          fs.writeFileSync(planFile, JSON.stringify(diskPlan, null, 2), "utf8");
-          actionsApplied.push(
-            `Optimasi ${optTasks} task UI tersisa: ganti verifikasi dobel 'npm run build' -> 'npm test'`
-          );
+          // ignore if state.json cannot be parsed
         }
       }
     }
 
-    // 3. Probe live MCP worker process & safely refresh if stale
-    let workerProcess = await detectLiveMcpWorkerProcess(projectDir, { bypassCache: true });
-    if (workerProcess.state === "stale" && fs.existsSync(workerFile)) {
-      try {
-        await execFileAsync(process.execPath, [workerFile, "refresh", "--dir", projectDir], {
-          cwd: projectDir,
-          timeout: 15_000,
-          windowsHide: true
-        });
-        actionsApplied.push("Menyegarkan proses connector MCP lama via worker.mjs refresh");
-        workerProcess = await detectLiveMcpWorkerProcess(projectDir, { bypassCache: true });
-      } catch {
-        // non-fatal; IDE reload will respawn fresh worker
-      }
+    const prepared = await prepareSafeResumeAndHandoffOnDisk({
+      projectDir,
+      optimizeAntiTimeout: parsed.data.optimizeAntiTimeout
+    });
+    if (!prepared.ok) {
+      return NextResponse.json({ ok: false, error: prepared.error }, { status: prepared.status });
     }
 
-    // 4. Compute exact remaining progress from disk ledger
-    const resolvedRows = tasks.map((t) => ({
-      id: t.id,
-      title: t.title,
-      layer: t.layer,
-      status: normalizeLedgerStatus(ledgerTasks[t.id]?.status || t.status, "belum mulai")
-    }));
-    const done = resolvedRows.filter((r) => r.status === "selesai").length;
-    const total = resolvedRows.length;
-    const nextRow =
-      resolvedRows.find((r) => r.status === "dikerjakan") ||
-      resolvedRows.find((r) => r.status === "gagal" || r.status === "terkendala") ||
-      resolvedRows.find((r) => r.status === "belum mulai") ||
-      null;
-    const callMetrics = resolveWorkerCallMetrics(diskState);
-    const pendingGiliranId = diskState.giliran?.id || null;
-
+    const { progress, actionsApplied, workerProcess } = prepared;
+    if (retriedTaskId) {
+      actionsApplied.unshift(`Buka ulang task terkendala ${retriedTaskId} -> siap retry`);
+    }
     const resumePrompt = buildResumePromptV2({
       projectDir,
       agentKey,
-      connectMode: parsed.data.connectMode,
-      doneTasks: done,
-      totalTasks: total,
-      lastTask: diskState.lastTask || null,
-      nextTaskId: nextRow?.id || null,
-      nextTaskTitle: nextRow?.title || null,
-      giliranCount: callMetrics.giliranCount,
-      pendingGiliranId
+      connectMode,
+      doneTasks: progress.done,
+      totalTasks: progress.total,
+      lastTask: progress.lastTask,
+      nextTaskId: progress.nextTaskId,
+      nextTaskTitle: progress.nextTaskTitle,
+      giliranCount: progress.giliranCount,
+      pendingGiliranId: progress.pendingGiliranId
     });
 
     try {
-      fs.writeFileSync(path.join(pfDir, "RESUME.txt"), resumePrompt, "utf8");
+      fs.writeFileSync(path.join(pfDir, "RESUME.txt"), resumePrompt + "\n", "utf8");
     } catch {
       // ignore optional file write error
     }
 
-    const serverName = mcpServerNameV2(projectDir);
-    const needsIdeReload = workerProcess.state !== "running" || actionsApplied.length > 0;
+    const serverName =
+      connectMode === "global-mcp"
+        ? "planforge"
+        : connectMode === "cli-only"
+          ? "cli-terminal"
+          : mcpServerNameV2(projectDir);
+    const needsIdeReload =
+      connectMode === "cli-only"
+        ? false
+        : workerProcess.state !== "running" || actionsApplied.length > 0;
 
     return NextResponse.json({
       ok: true,
       projectDir,
+      connectMode,
       serverName,
       resumePrompt,
       actionsApplied,
       workerProcess,
       needsIdeReload,
-      progress: {
-        done,
-        total,
-        percent: total > 0 ? Math.round((done / total) * 100) : 0,
-        lastTask: diskState.lastTask || null,
-        nextTaskId: nextRow?.id || null,
-        nextTaskTitle: nextRow?.title || null,
-        giliranCount: callMetrics.giliranCount,
-        pendingGiliranId
-      }
+      progress
     });
   } catch (err) {
     return NextResponse.json(

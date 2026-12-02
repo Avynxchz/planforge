@@ -8,6 +8,7 @@ import {
   BookOpen,
   Check,
   Copy,
+  Layers,
   LayoutList
 } from "lucide-react";
 import { buildErdMermaid, buildSequenceMermaid } from "@/lib/plan-engine/mermaid";
@@ -58,6 +59,7 @@ export const PrdStudioView = memo(function PrdStudioView({
   tasksDoc,
   surfaceTone = "night",
   onJumpToRoadmap,
+  onJumpToBlueprint,
   onSavePrd,
   onToast
 }: {
@@ -65,6 +67,7 @@ export const PrdStudioView = memo(function PrdStudioView({
   tasksDoc?: TasksDoc | null;
   surfaceTone?: StudioSurfaceTone;
   onJumpToRoadmap?: (featureName?: string) => void;
+  onJumpToBlueprint?: () => void;
   onSavePrd?: (nextPrd: PrdDoc) => void;
   onToast?: (msg: string) => void;
 }) {
@@ -274,10 +277,24 @@ export const PrdStudioView = memo(function PrdStudioView({
           </nav>
 
           <div
-            className={`mt-3 border-t pt-3 ${
+            className={`mt-3 space-y-2 border-t pt-3 ${
               isDay ? "border-[#0f172a]/[0.08]" : "border-white/[0.08]"
             }`}
           >
+            {onJumpToBlueprint && (
+              <button
+                type="button"
+                onClick={onJumpToBlueprint}
+                className={`flex h-9 w-full items-center justify-center gap-1.5 rounded-full border text-xs font-semibold transition ${
+                  isDay
+                    ? "border-blue-200 bg-blue-50 text-[#1d4ed8] hover:bg-blue-100"
+                    : "border-sky-400/30 bg-sky-500/12 text-sky-200 hover:bg-sky-500/20"
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>Buka Blueprint &amp; SOP</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void handleCopyMarkdown()}

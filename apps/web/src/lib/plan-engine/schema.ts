@@ -23,7 +23,7 @@ export const STARTER_IDS = [
 
 export type StarterBlueprintId = (typeof STARTER_IDS)[number];
 export type StorageMode = "database" | "local_storage" | "hybrid" | "stateless";
-export type PlanStageKey = "clarify" | "prd" | "roadmap" | "tasks";
+export type PlanStageKey = "clarify" | "prd" | "blueprint" | "roadmap" | "tasks";
 
 export interface PlanConfig {
   idea: string;
@@ -45,10 +45,33 @@ export const DiscoveryQuestionSchema = z.object({
   options: z.array(z.string()).default([])
 });
 
+export const AxesProfileSchema = z.object({
+  runtime_target: z.string().default(""),
+  state_persistence: z.string().default(""),
+  concurrency_risk: z.string().default(""),
+  ux_surface: z.string().default(""),
+  scale_tier: z.enum(["nano", "lean", "standard", "deep"]).default("standard")
+});
+
+export type AxesProfile = z.infer<typeof AxesProfileSchema>;
+
+export const BlueprintSopSchema = z.object({
+  stack_rationale_md: z.string().default(""),
+  database_locks_md: z.string().default(""),
+  state_machine_md: z.string().default(""),
+  ui_states_contract_md: z.string().default(""),
+  pro_builder_sop_md: z.string().default(""),
+  conflict_matrix_md: z.string().default(""),
+  rollback_plan_md: z.string().default("")
+});
+
+export type BlueprintSop = z.infer<typeof BlueprintSopSchema>;
+
 export const BriefDocSchema = z.object({
   project_name: z.string().default("Proyek Baru"),
   one_liner: z.string().default(""),
   domain_pack: z.string().optional(),
+  axes_profile: AxesProfileSchema.optional(),
   audience: z.string().default(""),
   first_win: z.string().default(""),
   brief: z.string().default(""),
@@ -79,6 +102,7 @@ export const BriefDocSchema = z.object({
     .array(
       z.object({
         question_id: z.string(),
+        question: z.string().optional(),
         answer: z.string()
       })
     )
@@ -232,6 +256,7 @@ export const PrdDocSchema = z.object({
     )
     .default([]),
   starter_note: z.string().default("tidak ada"),
+  blueprint_sop: BlueprintSopSchema.optional(),
   risks: z
     .array(
       z.object({

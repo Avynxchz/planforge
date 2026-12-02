@@ -6,6 +6,7 @@ import {
   FileText,
   GitBranch,
   KeyRound,
+  Layers,
   ListChecks,
   MessageSquare,
   RefreshCw,
@@ -25,6 +26,7 @@ export interface SpotlightTabItem {
 const TAB_ICON: Record<StudioTab, typeof Compass> = {
   brief: Compass,
   prd: FileText,
+  blueprint: Layers,
   roadmap: GitBranch,
   tasks: ListChecks,
   health: ShieldCheck,

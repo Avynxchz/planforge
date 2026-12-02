@@ -228,12 +228,16 @@ export function evaluatePlanHealthV2(
       push("blocker", "empty-features", "prd", "PRD belum memiliki daftar fitur utama.", "Tambahkan 4-8 fitur inti agar Roadmap dan Task bisa terstruktur.");
     }
 
-    // Duplicate requirement IDs
+    // Duplicate requirement IDs & CJK guard across PRD + Blueprint SOP
+    const sopText = prd.blueprint_sop
+      ? Object.values(prd.blueprint_sop).join(" ")
+      : "";
     const prdText = [
       prd.project_name,
       prd.one_liner,
       prd.summary,
       prd.first_win,
+      sopText,
       ...feats.map((f) => `${f.name} ${f.summary} ${f.goal}`),
       ...reqs.map((r) => `${r.title} ${r.description}`)
     ].join(" ");
@@ -327,6 +331,18 @@ export function evaluatePlanHealthV2(
     }
     if (!prd.folder_tree.length) {
       push("suggestion", "missing-folder-tree", "prd", "Folder Blueprint (folder_tree) masih kosong.", "Tambahkan peta file/folder inti agar struktur kode konsisten lintas task.");
+    }
+    if (
+      (prd.storage_mode === "database" || prd.storage_mode === "hybrid") &&
+      (!prd.blueprint_sop?.conflict_matrix_md?.trim() || !prd.blueprint_sop?.pro_builder_sop_md?.trim())
+    ) {
+      push(
+        "suggestion",
+        "missing-blueprint-sop",
+        "prd",
+        `Proyek dengan storage_mode="${prd.storage_mode}" belum memiliki dokumen Blueprint & SOP lengkap (pro_builder_sop_md / conflict_matrix_md).`,
+        "Jalankan tahap Blueprint & SOP untuk mengunci gembok data, state machine, dan simulasi konflik."
+      );
     }
     for (const nf of prd.non_functional || []) {
       if (!MEASURABLE_UNIT_RE.test(nf.target || "")) {
@@ -518,7 +534,7 @@ export function evaluatePlanHealthV2(
     }
 
     // Stray CJK check
-    const combinedText = `${t.title} ${t.description} ${t.agent_hint} ${(t.acceptance_criteria || []).join(" ")}`;
+    const combinedText = `${t.title} ${t.description} ${t.agent_prompt || ""} ${t.agent_hint} ${(t.acceptance_criteria || []).join(" ")}`;
     if (CJK_RE.test(combinedText)) {
       push("blocker", "stray-cjk", "tasks", `${tid}: terdapat karakter CJK nyasar pada teks task.`, "Bersihkan teks task ke Bahasa Indonesia/Inggris yang konsisten.", tid);
     }
@@ -528,7 +544,16 @@ export function evaluatePlanHealthV2(
       push("suggestion", "large-task-scope", "tasks", `${tid}: menyentuh ${t.files_or_areas.length} file/area; pertimbangkan dipecah agar lebih fokus untuk 1 sesi agen.`, "Ideal 1-5 file per task.", tid);
     }
     if (!t.agent_prompt?.trim()) {
-      push("suggestion", "missing-agent-prompt", "tasks", `${tid}: belum memiliki prompt singkat siap tempel (agent_prompt).`, "Isi 1-2 kalimat instruksi langsung untuk agen coding.", tid);
+      push("suggestion", "missing-agent-prompt", "tasks", `${tid}: belum memiliki prompt siap tempel (agent_prompt).`, "Isi 4-8 kalimat resep eksekusi lengkap untuk agen coding.", tid);
+    } else if (t.agent_prompt.trim().length < 40) {
+      push(
+        "suggestion",
+        "shallow-agent-prompt",
+        "tasks",
+        `${tid}: agent_prompt terlalu dangkal (${t.agent_prompt.trim().length} karakter) sehingga agen eksekutor rawan menebak kontrak.`,
+        "Lengkapi agent_prompt menjadi 4-8 kalimat yang menyebut file/kontrak data/API, aturan SOP, dan skenario uji.",
+        tid
+      );
     }
 
     seenTasks.add(tid);

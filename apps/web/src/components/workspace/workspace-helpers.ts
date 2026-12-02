@@ -14,6 +14,7 @@ export const DEFAULT_BYOK: ByokConfig = {
   stageModels: {
     clarify: CURATED_MODELS.openrouter[0].id,
     prd: CURATED_MODELS.openrouter[0].id,
+    blueprint: CURATED_MODELS.openrouter[0].id,
     roadmap: CURATED_MODELS.openrouter[0].id,
     tasks: CURATED_MODELS.openrouter[4]?.id || CURATED_MODELS.openrouter[0].id,
     audit: CURATED_MODELS.openrouter[0].id
@@ -22,9 +23,24 @@ export const DEFAULT_BYOK: ByokConfig = {
   verified: false
 };
 
+export function hasBlueprintSop(prd?: ActivePlanRecord["prd"]): boolean {
+  const sop = prd?.blueprint_sop;
+  if (!sop) return false;
+  return Boolean(
+    sop.pro_builder_sop_md?.trim() ||
+      sop.database_locks_md?.trim() ||
+      sop.state_machine_md?.trim() ||
+      sop.conflict_matrix_md?.trim() ||
+      sop.ui_states_contract_md?.trim() ||
+      sop.stack_rationale_md?.trim() ||
+      sop.rollback_plan_md?.trim()
+  );
+}
+
 export function getNextMissingStage(p: ActivePlanRecord): PlanStageKey {
   if (!p.brief) return "clarify";
   if (!p.prd) return "prd";
+  if (!hasBlueprintSop(p.prd) && !p.roadmap) return "blueprint";
   if (!p.roadmap) return "roadmap";
   return "tasks";
 }

@@ -310,6 +310,92 @@ export function buildRoadmapGraphData(
   return { nodes, edges };
 }
 
+function clipSopExcerpt(md: string | undefined, maxChars = 650): string {
+  const clean = String(md || "").trim();
+  if (!clean) return "";
+  if (clean.length <= maxChars) return clean;
+  return clean.slice(0, maxChars).trimEnd() + "\n...(lihat lengkap di .planforge/SOP.md)";
+}
+
+export function exportSopToMarkdown(prd?: PrdDoc | null, projectName?: string): string {
+  const name = (projectName || prd?.project_name || "Proyek PlanForge").trim();
+  const storageMode = prd?.storage_mode || "database";
+  const sop = prd?.blueprint_sop;
+  const isClientOnly = storageMode === "local_storage" || storageMode === "stateless";
+
+  const defaultFiveLaws = [
+    "### 5 Hukum Wajib Pro-Builder",
+    "- **1. Single Source of Truth**: gunakan satu definisi tipe/skema/konstanta bersama agar kontrak antar modul tidak pernah desinkron.",
+    "- **2. Validasi Ketat di Batas Sistem**: validasi seluruh input user, parameter API, dan payload eksternal memakai skema eksplisit; tolak data cacat dengan pesan jelas (400/422).",
+    isClientOnly
+      ? "- **3. Integritas State Lokal & Idempotency**: gunakan key berversi, parsing JSON aman dalam try/catch, dan cegah double-submit aksi utama."
+      : "- **3. Transaksi Atomik & Idempotency**: lindungi mutasi stok/booking/pembayaran dengan transaksi database, constraint unik/CHECK, dan angka uang berbasis INTEGER tanpa float.",
+    "- **4. Larangan Silent Catch**: dilarang menelan error diam-diam (`catch {}` tanpa log/feedback); setiap kegagalan wajib memberi status jelas dan jalur pemulihan.",
+    "- **5. Disiplin Ponytail**: utamakan API native browser/Node, nol dependensi menganggur di `package.json`, dan kode sesingkat serta sejelas mungkin."
+  ].join("\n");
+
+  const lines: string[] = [
+    `# SOP & Blueprint Teknis — ${name}`,
+    "",
+    `> Dokumen acuan wajib agen eksekutor PlanForge V3 | Mode Storage terkunci: \`${storageMode}\``,
+    "",
+    "## 1. 5 Hukum Wajib SOP Pro-Builder",
+    sop?.pro_builder_sop_md?.trim() || defaultFiveLaws,
+    ""
+  ];
+
+  if (sop?.stack_rationale_md?.trim()) {
+    lines.push("## 2. Rasionalisasi Tech Stack & Batas Skala", sop.stack_rationale_md.trim(), "");
+  }
+
+  lines.push(
+    "## 3. Gembok Database & Integritas Data",
+    sop?.database_locks_md?.trim() ||
+      (isClientOnly
+        ? "- Aplikasi berjalan client-only (`" +
+          storageMode +
+          "`): jangan membuat migrasi database server atau route API backend. Validasi skema state lokal saat baca/tulis dan pulihkan otomatis bila JSON lokal korup."
+        : "- Gunakan constraint PK, FK, UNIQUE, dan CHECK di level database untuk mencegah duplikasi/bentrok data, gunakan transaksi atomik untuk mutasi stok/jadwal, dan simpan nominal uang sebagai INTEGER."),
+    ""
+  );
+
+  lines.push(
+    "## 4. Aturan Siklus Status (State Machine)",
+    sop?.state_machine_md?.trim() ||
+      "- Definisikan status siklus hidup entitas inti secara eksplisit dan tolak setiap transisi status ilegal di sisi bisnis/server dengan kode error jelas (409/422).",
+    ""
+  );
+
+  lines.push(
+    "## 5. Kontrak 5 Kondisi Layar (UI/UX States)",
+    sop?.ui_states_contract_md?.trim() ||
+      [
+        "- **Loading**: tampilkan skeleton/indikator muat jujur tanpa layout shift.",
+        "- **Empty**: tampilkan pesan informatif dan tombol CTA awal yang jelas.",
+        "- **Populated**: hierarki data bersih, angka sejajar (`tabular-nums`), dan 0 orphan wrap di desktop.",
+        "- **Error**: tampilkan pesan kegagalan yang ramah disertai tombol Coba Lagi.",
+        "- **Offline / Double-Submit Guard**: kunci tombol submit selama proses berjalan dan lindungi dari klik ganda."
+      ].join("\n"),
+    ""
+  );
+
+  lines.push(
+    "## 6. Matriks Konflik & Skenario Batas (Edge / Race Conditions)",
+    sop?.conflict_matrix_md?.trim() ||
+      "- Uji minimal 1 skenario batas/konflik (input kosong, klik ganda cepat, akses tidak sah, atau data bentrok) pada setiap alur utama sebelum menandai task selesai.",
+    ""
+  );
+
+  lines.push(
+    "## 7. Rencana Rollback & Pemulihan Aman",
+    sop?.rollback_plan_md?.trim() ||
+      "- Pastikan setiap perubahan skema/konfigurasi memiliki langkah mundur aman, skrip seed/reset terisolasi untuk lingkungan dev, dan backup sebelum migrasi destruktif.",
+    ""
+  );
+
+  return lines.join("\n").trim() + "\n";
+}
+
 export function buildCopyableTaskPrompt(
   task: TaskItem,
   prd?: PrdDoc | null,
@@ -323,13 +409,16 @@ export function buildCopyableTaskPrompt(
   lines.push(
     `Fitur: ${task.feature} | Milestone: ${task.milestone_ref} | Layer: ${task.layer} | Prioritas: ${task.priority} | Target Agen: ${targetAgent}`
   );
+  if (prd?.storage_mode) {
+    lines.push(`Mode Storage Terkunci: ${prd.storage_mode}`);
+  }
   if (prd?.starter_note && prd.starter_note.toLowerCase() !== "tidak ada") {
     lines.push(`Starter Stack Lock: ${prd.starter_note}`);
   }
   lines.push("");
 
   if (task.agent_prompt && task.agent_prompt.trim().length > 20) {
-    lines.push("## Instruksi Eksekusi");
+    lines.push("## Resep Eksekusi Agen");
     lines.push(task.agent_prompt.trim());
     lines.push("");
   } else if (task.description) {
@@ -344,6 +433,62 @@ export function buildCopyableTaskPrompt(
       lines.push(`- \`${file}\``);
     }
     lines.push("");
+  }
+
+  if (prd) {
+    const taskFeatKey = normKey(task.feature);
+    const matchingApis = (prd.api_contracts || []).filter(
+      (a) =>
+        task.layer === "integration" ||
+        normKey(a.feature_ref) === taskFeatKey ||
+        (taskFeatKey && normKey(a.feature_ref).includes(taskFeatKey))
+    );
+    const selectedApis = (matchingApis.length ? matchingApis : task.layer === "api" ? prd.api_contracts || [] : []).slice(0, 6);
+    const selectedTables =
+      task.layer === "data" || task.layer === "api" || task.layer === "integration"
+        ? (prd.data_schema || []).slice(0, 5)
+        : [];
+    const selectedLocal =
+      prd.storage_mode === "local_storage" || prd.storage_mode === "hybrid"
+        ? (prd.local_storage_schema || []).slice(0, 4)
+        : [];
+
+    if (selectedApis.length > 0 || selectedTables.length > 0 || selectedLocal.length > 0) {
+      lines.push("## Kontrak Data & API Terkait");
+      for (const tbl of selectedTables) {
+        const cols = (tbl.fields || [])
+          .slice(0, 8)
+          .map((f) => `${f.name}:${f.type}${f.constraints ? `(${f.constraints})` : ""}`)
+          .join(", ");
+        lines.push(`- **Tabel \`${tbl.entity}\`**: ${cols || tbl.description}`);
+      }
+      for (const ls of selectedLocal) {
+        lines.push(`- **LocalStorage \`${ls.key}\`**: ${ls.description} \`${ls.sample_json.slice(0, 140)}\``);
+      }
+      for (const api of selectedApis) {
+        lines.push(`- **\`${api.method} ${api.path}\`** [${api.auth}]: ${api.summary}`);
+      }
+      lines.push("");
+    }
+
+    const sop = prd.blueprint_sop;
+    if (sop) {
+      const sopBlocks: string[] = [];
+      if (sop.pro_builder_sop_md?.trim()) {
+        sopBlocks.push(`### Hukum SOP Pro-Builder\n${clipSopExcerpt(sop.pro_builder_sop_md, 480)}`);
+      }
+      if ((task.layer === "data" || task.layer === "api" || task.layer === "integration") && sop.database_locks_md?.trim()) {
+        sopBlocks.push(`### Gembok Data & Integritas\n${clipSopExcerpt(sop.database_locks_md, 480)}`);
+      }
+      if ((task.layer === "ui" || task.layer === "polish" || task.layer === "integration") && sop.ui_states_contract_md?.trim()) {
+        sopBlocks.push(`### Kontrak 5 Kondisi UI\n${clipSopExcerpt(sop.ui_states_contract_md, 480)}`);
+      }
+      if (sopBlocks.length > 0) {
+        lines.push("## Konteks Blueprint & SOP (.planforge/SOP.md)");
+        lines.push(sopBlocks.join("\n\n"));
+        lines.push("");
+      }
+    }
   }
 
   if (task.depends_on.length > 0) {
@@ -374,7 +519,7 @@ export function buildCopyableTaskPrompt(
 
   lines.push("");
   lines.push(
-    "Prinsip Eksekusi PlanForge: Kontrak publik (data/API/storage_mode), Acceptance Criteria, dan Verifikasi di atas WAJIB terpenuhi 100%. Untuk cara implementasi internal atau kualitas UI/UX, kamu bebas memilih pendekatan Y yang lebih bersih, aman, atau lebih unggul daripada saran awal X selama tidak menambah fitur di luar scope dan seluruh verifikasi tetap hijau."
+    "Prinsip Eksekusi PlanForge: Kontrak publik (data/API/storage_mode), Acceptance Criteria, .planforge/SOP.md, .planforge/DESIGN.md, dan Verifikasi di atas WAJIB terpenuhi 100%. Untuk cara implementasi internal atau kualitas UI/UX, kamu bebas memilih pendekatan Y yang lebih bersih, aman, atau lebih unggul daripada saran awal X selama tidak menambah fitur di luar scope dan seluruh verifikasi tetap hijau."
   );
 
   return lines.join("\n").trim();
@@ -475,6 +620,32 @@ export function exportPrdToMarkdown(prd: PrdDoc): string {
     lines.push("```text");
     lines.push(formatFolderTreeText(buildFolderTreeNodes(prd.folder_tree)));
     lines.push("```");
+    lines.push("");
+  }
+
+  if (prd.blueprint_sop) {
+    const sop = prd.blueprint_sop;
+    const rawSopSections: Array<[string, string | undefined]> = [
+      ["Rasionalisasi Tech Stack", sop.stack_rationale_md],
+      ["Gembok Database & Integritas Data", sop.database_locks_md],
+      ["Aturan Siklus Status (State Machine)", sop.state_machine_md],
+      ["Kontrak 5 Kondisi Layar (UI/UX States)", sop.ui_states_contract_md],
+      ["5 Hukum Wajib Pro-Builder SOP", sop.pro_builder_sop_md],
+      ["Matriks Konflik & Skenario Batas", sop.conflict_matrix_md],
+      ["Rencana Rollback & Pemulihan Aman", sop.rollback_plan_md]
+    ];
+    const sopSections = rawSopSections.filter(
+      (entry): entry is [string, string] => Boolean(entry[1] && entry[1].trim())
+    );
+
+    if (sopSections.length > 0) {
+      lines.push("## 9. Blueprint Arsitektur & Pro-Builder SOP");
+      for (const [heading, content] of sopSections) {
+        lines.push(`### ${heading}`);
+        lines.push(content.trim());
+        lines.push("");
+      }
+    }
   }
 
   return lines.join("\n").trim();

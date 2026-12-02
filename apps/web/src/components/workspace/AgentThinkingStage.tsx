@@ -6,6 +6,7 @@ import {
   Compass,
   FileText,
   GitBranch,
+  Layers,
   ListChecks,
   ShieldCheck,
   Sparkles,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import { formatModelName } from "@/lib/ai/providers";
 import type { ActivePlanRecord, ByokConfig, StageKey } from "../types";
+import { hasBlueprintSop } from "./workspace-helpers";
 import type { StudioSurfaceTone } from "./WorkspaceHeader";
 
 /**
@@ -84,7 +86,7 @@ const DotMatrixNumber = memo(function DotMatrixNumber({
 });
 
 interface PipelineTimelineStep {
-  key: "clarify" | "prd" | "roadmap" | "tasks";
+  key: "clarify" | "prd" | "blueprint" | "roadmap" | "tasks";
   title: string;
   activeSubtitle: string;
   icon: typeof Compass;
@@ -94,25 +96,31 @@ const PIPELINE_STEPS: readonly PipelineTimelineStep[] = [
   {
     key: "clarify",
     title: "Membaca Ide & Brief",
-    activeSubtitle: "Menyusun tujuan, pengguna, & discovery",
+    activeSubtitle: "Evaluasi 5 poros, tujuan, & discovery",
     icon: Compass
   },
   {
     key: "prd",
-    title: "Merancang PRD & Arsitektur",
-    activeSubtitle: "Menyusun fitur, ERD, & kontrak API",
+    title: "Merancang PRD & Design Direction",
+    activeSubtitle: "Menyusun fitur, alur, & acceptance criteria",
     icon: FileText
+  },
+  {
+    key: "blueprint",
+    title: "Blueprint Teknis & 7 Pilar SOP",
+    activeSubtitle: "Mengunci gembok data, state machine & matriks konflik",
+    icon: Layers
   },
   {
     key: "roadmap",
     title: "Memetakan Roadmap",
-    activeSubtitle: "Menyusun urutan milestone & dependensi",
+    activeSubtitle: "Menyusun urutan Contract-First Vertical Slice",
     icon: GitBranch
   },
   {
     key: "tasks",
-    title: "Menyusun Task Eksekusi",
-    activeSubtitle: "Membuat task terverifikasi & gerbang mutu",
+    title: "Menyusun Resep Task Eksekusi",
+    activeSubtitle: "Membuat resep bedah 4-8 kalimat & gerbang mutu",
     icon: ListChecks
   }
 ];
@@ -120,6 +128,7 @@ const PIPELINE_STEPS: readonly PipelineTimelineStep[] = [
 const ORBIT_DISCS = [
   { key: "clarify" as const, label: "Brief", icon: Compass },
   { key: "prd" as const, label: "PRD", icon: FileText },
+  { key: "blueprint" as const, label: "Blueprint", icon: Layers },
   { key: "roadmap" as const, label: "Roadmap", icon: GitBranch },
   { key: "tasks" as const, label: "Tasks", icon: ListChecks }
 ] as const;
@@ -211,19 +220,20 @@ export const AgentThinkingStage = memo(function AgentThinkingStage({
   }, []);
 
   // Direct DOM refs for 60 FPS GPU-composited elliptical 3D orbit (zero React state per frame).
-  const discRefs = useRef<Array<HTMLDivElement | null>>([null, null, null, null]);
+  const discRefs = useRef<Array<HTMLDivElement | null>>([null, null, null, null, null]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     const rx = 86;
     const ry = 31;
+    const discCount = ORBIT_DISCS.length;
 
     const placeDiscs = (angleBase: number) => {
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < discCount; i++) {
         const el = discRefs.current[i];
         if (!el) continue;
-        const theta = angleBase + i * (Math.PI / 2);
+        const theta = angleBase + i * ((Math.PI * 2) / discCount);
         const x = Math.cos(theta) * rx;
         const y = Math.sin(theta) * ry;
         const depth = (Math.sin(theta) + 1) / 2; // 0 = far back, 1 = front
@@ -266,6 +276,7 @@ export const AgentThinkingStage = memo(function AgentThinkingStage({
     () => ({
       clarify: Boolean(plan.brief),
       prd: Boolean(plan.prd),
+      blueprint: hasBlueprintSop(plan.prd),
       roadmap: Boolean(plan.roadmap),
       tasks: Boolean(plan.tasks?.tasks.length)
     }),
@@ -275,6 +286,7 @@ export const AgentThinkingStage = memo(function AgentThinkingStage({
   const doneCount =
     (doneFlags.clarify ? 1 : 0) +
     (doneFlags.prd ? 1 : 0) +
+    (doneFlags.blueprint ? 1 : 0) +
     (doneFlags.roadmap ? 1 : 0) +
     (doneFlags.tasks ? 1 : 0);
 
@@ -286,7 +298,7 @@ export const AgentThinkingStage = memo(function AgentThinkingStage({
 
   const activeModelLabel =
     byok.provider === "demo"
-      ? "DEMO V2"
+      ? "DEMO V3"
       : formatModelName(byok.stageModels[runningStage] || byok.stageModels.prd || "") || "BYOK";
 
   const activeStepIdx = PIPELINE_STEPS.findIndex((s) => s.key === runningStage);
@@ -306,6 +318,16 @@ export const AgentThinkingStage = memo(function AgentThinkingStage({
       if (featureCount > 0) chips.push(`${featureCount} fitur`);
       if (plan.prd?.storage_mode) chips.push(plan.prd.storage_mode);
       if (plan.starterId) chips.push(plan.starterId);
+      return chips.slice(0, 3);
+    }
+    if (key === "blueprint") {
+      const chips: string[] = [];
+      if (plan.prd?.blueprint_sop) {
+        const pillars = Object.values(plan.prd.blueprint_sop).filter((v) => Boolean(v && v.trim())).length;
+        if (pillars > 0) chips.push(`${pillars}/7 pilar SOP`);
+      }
+      if (plan.prd?.data_schema?.length) chips.push(`${plan.prd.data_schema.length} tabel`);
+      if (plan.prd?.api_contracts?.length) chips.push(`${plan.prd.api_contracts.length} API`);
       return chips.slice(0, 3);
     }
     if (key === "roadmap") {
@@ -356,7 +378,7 @@ export const AgentThinkingStage = memo(function AgentThinkingStage({
               isDay ? "text-[#64748b]" : "text-slate-400"
             }`}
           >
-            {isAudit ? "auto-repair" : `stage ${Math.max(1, activeStepIdx + 1)}/4`}
+            {isAudit ? "auto-repair" : `stage ${Math.max(1, activeStepIdx + 1)}/5`}
           </span>
         </div>
 
@@ -803,7 +825,7 @@ export const AgentThinkingStage = memo(function AgentThinkingStage({
                   isDay ? "text-[#0f172a]" : "text-white"
                 }`}
               >
-                {isAudit ? "Repair" : `${doneCount}/4`}
+                {isAudit ? "Repair" : `${doneCount}/5`}
               </div>
             </div>
             <div

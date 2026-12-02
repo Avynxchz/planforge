@@ -204,6 +204,17 @@ export const BriefStudioView = memo(function BriefStudioView({
                     Audiens: {active.audience}
                   </span>
                 )}
+                {!editing && active.axes_profile?.scale_tier && (
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] uppercase ${
+                      isDay
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        : "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
+                    }`}
+                  >
+                    tier: {active.axes_profile.scale_tier}
+                  </span>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -918,7 +929,9 @@ export const BriefStudioView = memo(function BriefStudioView({
           </div>
           <div className={`grid grid-cols-1 divide-y md:grid-cols-2 md:divide-y-0 ${divideYCls}`}>
             {active.user_answers.map((ua, idx) => {
-              const q = active.questions.find((item) => item.id === ua.question_id);
+              const allQuestions = [...(active.questions || []), ...(active.ai_questions || [])];
+              const q = allQuestions.find((item) => item.id === ua.question_id);
+              const questionLabel = q?.question || ua.question || "";
               return (
                 <div
                   key={idx}
@@ -927,7 +940,7 @@ export const BriefStudioView = memo(function BriefStudioView({
                   } ${idx % 2 === 1 ? `md:border-l ${dividerCls}` : ""}`}
                 >
                   <span className={`font-mono text-[10px] uppercase ${subtleCls}`}>{ua.question_id}</span>
-                  {q && <p className={`mt-1 leading-relaxed ${mutedCls}`}>{q.question}</p>}
+                  {questionLabel && <p className={`mt-1 leading-relaxed ${mutedCls}`}>{questionLabel}</p>}
                   <p className={`mt-1.5 text-[13px] font-semibold ${headingCls}`}>{ua.answer}</p>
                 </div>
               );

@@ -1,6 +1,8 @@
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getCurrentUser, resolveServerSavedKey } from "@/lib/auth";
+import { getCurrentUser, getGuestId, resolveServerSavedKey } from "@/lib/auth";
+import { getDb, schema } from "@/lib/db";
 import { runAiJsonStage } from "@/lib/plan-engine/ai-runner";
 import { getDemoPlanV2 } from "@/lib/plan-engine/demo";
 import { detectDomainPack } from "@/lib/plan-engine/domains";
@@ -8,6 +10,7 @@ import { evaluatePlanHealthV2, sanitizeStrayCjkDeep } from "@/lib/plan-engine/he
 import { buildErdMermaid, buildSequenceMermaid } from "@/lib/plan-engine/mermaid";
 import {
   formatValidationError,
+  mergeBlueprintIntoPrd,
   mergeTaskChunksV2,
   normalizePlanV2,
   parseBriefDoc,
@@ -16,16 +19,27 @@ import {
   parseTasksDoc
 } from "@/lib/plan-engine/normalize";
 import { buildStagePrompt, type TaskChunkFocus } from "@/lib/plan-engine/prompts";
-import type { DomainSelection, PlanBundle, PlanConfig, StarterBlueprintId, TaskItem } from "@/lib/plan-engine/schema";
+import type {
+  DomainSelection,
+  HealthReport,
+  PlanBundle,
+  PlanConfig,
+  StarterBlueprintId,
+  TaskItem
+} from "@/lib/plan-engine/schema";
 import { ensureWorkerReadyPlan } from "@/lib/plan-engine/worker-contract";
+import { buildPlanOwnerFilter, verifyOwnedPlan } from "@/lib/plan-history";
 import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
 import { getClientIp } from "@/lib/security";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
+const DEFAULT_GENERATION_MAX_TOKENS = 12288;
+
 const GenerateRequestSchema = z.object({
-  stage: z.enum(["clarify", "prd", "roadmap", "tasks"]),
+  stage: z.enum(["clarify", "prd", "blueprint", "roadmap", "tasks"]),
+  sessionId: z.string().optional().default(""),
   provider: z.string().min(1),
   baseUrl: z.string().optional().default(""),
   apiKey: z.string().optional().default(""),
@@ -55,6 +69,43 @@ const GenerateRequestSchema = z.object({
     .optional()
     .default({})
 });
+
+async function persistStageBundleIfOwned(params: {
+  sessionId: string;
+  userId: string | null;
+  guestId: string | null;
+  bundle: PlanBundle;
+  health: HealthReport;
+  domainPack: string;
+}) {
+  const cleanId = params.sessionId.trim();
+  if (!cleanId) return;
+  const existing = await verifyOwnedPlan(cleanId, params.userId, params.guestId);
+  if (!existing) return;
+  const ownerFilter = buildPlanOwnerFilter(params.userId, params.guestId);
+  const db = await getDb();
+  const nextTitle =
+    params.bundle.prd?.project_name ||
+    params.bundle.brief?.project_name ||
+    existing.title;
+  await db
+    .update(schema.plans)
+    .set({
+      title: nextTitle.trim().slice(0, 118) || existing.title,
+      domainPack: existing.domainPack === "auto" ? params.domainPack || "auto" : existing.domainPack,
+      briefJson: params.bundle.brief ? JSON.stringify(params.bundle.brief) : existing.briefJson,
+      prdJson: params.bundle.prd ? JSON.stringify(params.bundle.prd) : existing.prdJson,
+      roadmapJson: params.bundle.roadmap ? JSON.stringify(params.bundle.roadmap) : existing.roadmapJson,
+      tasksJson: params.bundle.tasks ? JSON.stringify(params.bundle.tasks) : existing.tasksJson,
+      healthJson: JSON.stringify(params.health),
+      updatedAt: new Date()
+    })
+    .where(
+      ownerFilter
+        ? and(eq(schema.plans.id, existing.id), ownerFilter)
+        : eq(schema.plans.id, existing.id)
+    );
+}
 
 export async function POST(req: Request) {
   try {
@@ -95,9 +146,14 @@ export async function POST(req: Request) {
 
     if (input.provider === "demo") {
       const demo = getDemoPlanV2(resolvedDomain);
+      const mergedDemoPrd =
+        input.stage === "blueprint" && docs.prd && demo.prd
+          ? mergeBlueprintIntoPrd(docs.prd, demo.prd)
+          : demo.prd;
       const stageMap = {
         clarify: demo.brief,
         prd: demo.prd,
+        blueprint: mergedDemoPrd,
         roadmap: demo.roadmap,
         tasks: demo.tasks
       };
@@ -105,16 +161,30 @@ export async function POST(req: Request) {
         ...docs,
         ...(input.stage === "clarify" ? { brief: demo.brief } : {}),
         ...(input.stage === "prd" ? { prd: demo.prd } : {}),
+        ...(input.stage === "blueprint" ? { prd: mergedDemoPrd } : {}),
         ...(input.stage === "roadmap" ? { roadmap: demo.roadmap } : {}),
         ...(input.stage === "tasks" ? { tasks: demo.tasks } : {})
       };
       const normalized = normalizePlanV2(updated);
       const health = evaluatePlanHealthV2(normalized.bundle, cfg.starterId);
+      if (input.sessionId.trim()) {
+        const demoUser = await getCurrentUser();
+        const demoGuestId = demoUser ? null : await getGuestId();
+        await persistStageBundleIfOwned({
+          sessionId: input.sessionId,
+          userId: demoUser?.id || null,
+          guestId: demoGuestId,
+          bundle: normalized.bundle,
+          health,
+          domainPack: resolvedDomain
+        });
+      }
       return NextResponse.json({
         ok: true,
         stage: input.stage,
         domainPack: resolvedDomain,
         data: stageMap[input.stage],
+        ...(input.stage === "blueprint" ? { prd: normalized.bundle.prd } : {}),
         bundle: normalized.bundle,
         fixes: normalized.fixes,
         health,
@@ -140,7 +210,7 @@ export async function POST(req: Request) {
       model: input.model,
       reasoningEffort: input.reasoningEffort,
       temperature: input.temperature,
-      maxTokens: input.maxTokens,
+      maxTokens: input.maxTokens ?? DEFAULT_GENERATION_MAX_TOKENS,
       jsonMode: input.jsonMode,
       signal: req.signal
     };
@@ -214,6 +284,21 @@ export async function POST(req: Request) {
         totalLatency = res.latencyMs;
         docs.prd = res.parsed;
         stageData = docs.prd;
+      } else if (input.stage === "blueprint") {
+        const basePrd =
+          docs.prd ||
+          parsePrdDoc({
+            project_name: docs.brief?.project_name || cfg.projectName || "Proyek Baru",
+            one_liner: docs.brief?.one_liner || ""
+          });
+        const res = await runAiJsonStage(msgs, aiOpts, (rawBlueprint) =>
+          mergeBlueprintIntoPrd(basePrd, rawBlueprint)
+        );
+        totalPrompt = res.usage.prompt_tokens;
+        totalCompletion = res.usage.completion_tokens;
+        totalLatency = res.latencyMs;
+        docs.prd = res.parsed;
+        stageData = docs.prd;
       } else if (input.stage === "roadmap") {
         const res = await runAiJsonStage(msgs, aiOpts, parseRoadmapDoc);
         totalPrompt = res.usage.prompt_tokens;
@@ -243,10 +328,21 @@ export async function POST(req: Request) {
       : { bundle: normalized.bundle, autoFixes: [] as string[] };
     const finalBundle = workerPrepared.bundle;
     const health = evaluatePlanHealthV2(finalBundle, cfg.starterId);
+    if (input.sessionId.trim()) {
+      const guestId = user ? null : await getGuestId();
+      await persistStageBundleIfOwned({
+        sessionId: input.sessionId,
+        userId: user?.id || null,
+        guestId,
+        bundle: finalBundle,
+        health,
+        domainPack: resolvedDomain
+      });
+    }
     const finalStageData =
       input.stage === "clarify"
         ? finalBundle.brief
-        : input.stage === "prd"
+        : input.stage === "prd" || input.stage === "blueprint"
           ? finalBundle.prd
           : input.stage === "roadmap"
             ? finalBundle.roadmap
@@ -257,6 +353,7 @@ export async function POST(req: Request) {
       stage: input.stage,
       domainPack: resolvedDomain,
       data: finalStageData ?? stageData,
+      ...(input.stage === "blueprint" ? { prd: finalBundle.prd } : {}),
       bundle: finalBundle,
       fixes: [
         ...(cjkClean.cleanedCount > 0

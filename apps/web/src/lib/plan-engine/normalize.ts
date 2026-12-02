@@ -1,8 +1,12 @@
 import {
+  AxesProfileSchema,
+  BlueprintSopSchema,
   BriefDocSchema,
   PrdDocSchema,
   RoadmapDocSchema,
   TasksDocSchema,
+  type AxesProfile,
+  type BlueprintSop,
   type BriefDoc,
   type PlanBundle,
   type PrdDoc,
@@ -10,6 +14,7 @@ import {
   type TaskItem,
   type TasksDoc
 } from "./schema.ts";
+import { sanitizeStrayCjkDeep } from "./health.ts";
 import {
   isUiTask,
   normalizeRawBehavior,
@@ -409,6 +414,49 @@ function normTaskSize(v: unknown): TaskItem["size"] {
   return "M";
 }
 
+function normScaleTier(v: unknown): AxesProfile["scale_tier"] {
+  const k = normKey(v);
+  if (/^(nano|micro|tiny)/.test(k)) return "nano";
+  if (/^(lean|ringkas|simple|small|static)/.test(k)) return "lean";
+  if (/^(deep|full|enterprise|complex|produksi|production)/.test(k)) return "deep";
+  return "standard";
+}
+
+export function parseAxesProfile(raw: unknown): AxesProfile | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = asRecord(raw);
+  const runtime_target = asString(r.runtime_target).trim();
+  const state_persistence = asString(r.state_persistence).trim();
+  const concurrency_risk = asString(r.concurrency_risk).trim();
+  const ux_surface = asString(r.ux_surface).trim();
+  const hasAny = Boolean(runtime_target || state_persistence || concurrency_risk || ux_surface || r.scale_tier);
+  if (!hasAny) return undefined;
+  return AxesProfileSchema.parse({
+    runtime_target,
+    state_persistence,
+    concurrency_risk,
+    ux_surface,
+    scale_tier: normScaleTier(r.scale_tier)
+  });
+}
+
+export function parseBlueprintSop(raw: unknown): BlueprintSop | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = asRecord(raw);
+  const parsed = {
+    stack_rationale_md: asString(r.stack_rationale_md).trim(),
+    database_locks_md: asString(r.database_locks_md).trim(),
+    state_machine_md: asString(r.state_machine_md).trim(),
+    ui_states_contract_md: asString(r.ui_states_contract_md).trim(),
+    pro_builder_sop_md: asString(r.pro_builder_sop_md).trim(),
+    conflict_matrix_md: asString(r.conflict_matrix_md).trim(),
+    rollback_plan_md: asString(r.rollback_plan_md).trim()
+  };
+  const hasAny = Object.values(parsed).some(Boolean);
+  if (!hasAny) return undefined;
+  return BlueprintSopSchema.parse(parsed);
+}
+
 export function parseBriefDoc(raw: unknown): BriefDoc {
   const obj = asRecord(raw);
   const coerceQuestion = (item: unknown, prefix: string, idx: number) => {
@@ -423,10 +471,12 @@ export function parseBriefDoc(raw: unknown): BriefDoc {
     };
   };
 
+  const axesProfile = parseAxesProfile(obj.axes_profile);
   const sanitized = {
     project_name: asString(obj.project_name, "Proyek Baru") || "Proyek Baru",
     one_liner: asString(obj.one_liner),
     domain_pack: obj.domain_pack != null ? asString(obj.domain_pack) : undefined,
+    ...(axesProfile ? { axes_profile: axesProfile } : {}),
     audience: asString(obj.audience),
     first_win: asString(obj.first_win),
     brief: asString(obj.brief),
@@ -454,8 +504,10 @@ export function parseBriefDoc(raw: unknown): BriefDoc {
     ai_questions: asArray(obj.ai_questions).map((q, i) => coerceQuestion(q, "A", i)),
     user_answers: asArray(obj.user_answers).map((ua) => {
       const r = asRecord(ua);
+      const qText = r.question != null ? asString(r.question).trim() : "";
       return {
         question_id: asString(r.question_id),
+        ...(qText ? { question: qText } : {}),
         answer: asString(r.answer)
       };
     }).filter((ua) => ua.question_id)
@@ -620,6 +672,7 @@ export function parsePrdDoc(raw: unknown): PrdDoc {
       };
     }),
     starter_note: asString(obj.starter_note, "tidak ada") || "tidak ada",
+    ...(parseBlueprintSop(obj.blueprint_sop) ? { blueprint_sop: parseBlueprintSop(obj.blueprint_sop) } : {}),
     risks: asArray(obj.risks).map((rk) => {
       if (typeof rk === "string") return { risk: rk, impact: "medium" as const, mitigation: "" };
       const r = asRecord(rk);
@@ -640,6 +693,130 @@ export function parsePrdDoc(raw: unknown): PrdDoc {
   };
 
   return PrdDocSchema.parse(sanitized);
+}
+
+/**
+ * Safely merges the dedicated Stage "blueprint" JSON output (architecture refinement,
+ * hardened schema/API/folder/stack contracts, and 7-pillar Markdown `blueprint_sop`)
+ * into an existing PrdDoc WITHOUT wiping product fields (`features`, `requirements`,
+ * `flows`, `personas`, `metrics`, or existing Design Direction hex palette).
+ */
+export function mergeBlueprintIntoPrd(existingPrd: PrdDoc, rawBlueprint: unknown): PrdDoc {
+  const cleanedRaw = sanitizeStrayCjkDeep(rawBlueprint).value;
+  const top = asRecord(cleanedRaw);
+  const src =
+    top.prd && typeof top.prd === "object" && !Array.isArray(top.prd)
+      ? { ...top, ...asRecord(top.prd) }
+      : top;
+
+  const parsedIncoming = parsePrdDoc({
+    ...existingPrd,
+    ...(src.storage_mode != null && asString(src.storage_mode).trim()
+      ? { storage_mode: src.storage_mode }
+      : {}),
+    ...(Array.isArray(src.data_schema) && src.data_schema.length > 0
+      ? { data_schema: src.data_schema }
+      : {}),
+    ...(Array.isArray(src.local_storage_schema) && src.local_storage_schema.length > 0
+      ? { local_storage_schema: src.local_storage_schema }
+      : {}),
+    ...(Array.isArray(src.api_contracts) && src.api_contracts.length > 0
+      ? { api_contracts: src.api_contracts }
+      : {}),
+    ...(Array.isArray(src.folder_tree) && src.folder_tree.length > 0
+      ? { folder_tree: src.folder_tree }
+      : {}),
+    ...(Array.isArray(src.tech_stack) && src.tech_stack.length > 0
+      ? { tech_stack: src.tech_stack }
+      : {})
+  });
+
+  // Merge architecture_summary while preserving existing Design Direction / hex palette
+  const existingArch = String(existingPrd.architecture_summary || "").trim();
+  const incomingArch = asString(src.architecture_summary).trim();
+  let mergedArch = existingArch;
+  if (incomingArch) {
+    if (!existingArch) {
+      mergedArch = incomingArch;
+    } else if (incomingArch.toLowerCase().includes(existingArch.toLowerCase())) {
+      mergedArch = incomingArch;
+    } else {
+      const existingHexes = existingArch.match(/#[0-9a-fA-F]{6}\b/g) || [];
+      const missingHex = existingHexes.some((hx) => !incomingArch.toLowerCase().includes(hx.toLowerCase()));
+      const existingHasDesign = /(design\s+direction|mood\s+visual|arah\s+desain|palet|tipografi)/i.test(existingArch);
+      const incomingHasDesign = /(design\s+direction|mood\s+visual|arah\s+desain|palet|tipografi)/i.test(incomingArch);
+      if (missingHex || (existingHasDesign && !incomingHasDesign)) {
+        const designIdx = existingArch.search(/(?:design\s+direction|mood\s+visual|arah\s+desain)/i);
+        const preservedSnippet = designIdx >= 0 ? existingArch.slice(designIdx).trim() : existingArch;
+        mergedArch = `${incomingArch}\n\n${preservedSnippet}`;
+      } else {
+        mergedArch = incomingArch;
+      }
+    }
+  }
+
+  // Merge risks (preferring incoming enriched risks + preserving unique existing risks)
+  let mergedRisks = existingPrd.risks;
+  if (Array.isArray(src.risks) && src.risks.length > 0) {
+    const incomingRisks = parsePrdDoc({ risks: src.risks }).risks;
+    const seen = new Set(incomingRisks.map((r) => normKey(r.risk)));
+    const keptExisting = (existingPrd.risks || []).filter((r) => !seen.has(normKey(r.risk)));
+    mergedRisks = [...incomingRisks, ...keptExisting];
+  }
+
+  // Merge starter_note only when incoming is meaningful
+  const incomingStarterNote = asString(src.starter_note).trim();
+  const mergedStarterNote =
+    incomingStarterNote && incomingStarterNote.toLowerCase() !== "tidak ada"
+      ? incomingStarterNote
+      : existingPrd.starter_note;
+
+  // Support both nested `blueprint_sop` and flat top-level `*_md` fallback
+  const sopCandidate =
+    src.blueprint_sop && typeof src.blueprint_sop === "object" && !Array.isArray(src.blueprint_sop)
+      ? src.blueprint_sop
+      : src;
+  const incomingSop = parseBlueprintSop(sopCandidate);
+  const existingSop = existingPrd.blueprint_sop;
+  let mergedSop: BlueprintSop | undefined = existingSop;
+  if (incomingSop || existingSop) {
+    mergedSop = BlueprintSopSchema.parse({
+      stack_rationale_md: incomingSop?.stack_rationale_md || existingSop?.stack_rationale_md || "",
+      database_locks_md: incomingSop?.database_locks_md || existingSop?.database_locks_md || "",
+      state_machine_md: incomingSop?.state_machine_md || existingSop?.state_machine_md || "",
+      ui_states_contract_md: incomingSop?.ui_states_contract_md || existingSop?.ui_states_contract_md || "",
+      pro_builder_sop_md: incomingSop?.pro_builder_sop_md || existingSop?.pro_builder_sop_md || "",
+      conflict_matrix_md: incomingSop?.conflict_matrix_md || existingSop?.conflict_matrix_md || "",
+      rollback_plan_md: incomingSop?.rollback_plan_md || existingSop?.rollback_plan_md || ""
+    });
+  }
+
+  const nextStorageMode = parsedIncoming.storage_mode;
+  const clientOnlyCleared =
+    (nextStorageMode === "local_storage" || nextStorageMode === "stateless") &&
+    src.storage_mode != null;
+
+  const merged: PrdDoc = parsePrdDoc({
+    ...existingPrd,
+    storage_mode: nextStorageMode,
+    architecture_summary: mergedArch,
+    data_schema:
+      clientOnlyCleared && (src.data_schema == null || (Array.isArray(src.data_schema) && src.data_schema.length === 0))
+        ? []
+        : parsedIncoming.data_schema,
+    local_storage_schema: parsedIncoming.local_storage_schema,
+    api_contracts:
+      clientOnlyCleared && (src.api_contracts == null || (Array.isArray(src.api_contracts) && src.api_contracts.length === 0))
+        ? []
+        : parsedIncoming.api_contracts,
+    folder_tree: parsedIncoming.folder_tree,
+    tech_stack: parsedIncoming.tech_stack,
+    starter_note: mergedStarterNote,
+    risks: mergedRisks,
+    ...(mergedSop ? { blueprint_sop: mergedSop } : {})
+  });
+
+  return sanitizeStrayCjkDeep(merged).value;
 }
 
 export function parseRoadmapDoc(raw: unknown): RoadmapDoc {

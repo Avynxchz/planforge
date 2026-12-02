@@ -26,7 +26,7 @@ export function useLiveLedgerSync({
   nav: NavSection;
   studioTab: StudioTab;
   setPlan: Dispatch<SetStateAction<ActivePlanRecord>>;
-  savePlanToDb: (next: ActivePlanRecord) => Promise<void>;
+  savePlanToDb: (next: ActivePlanRecord) => Promise<boolean | void>;
   showToast: (msg: string) => void;
 }) {
   const [ledgerSync, setLedgerSync] = useState<LedgerSyncState | null>(null);

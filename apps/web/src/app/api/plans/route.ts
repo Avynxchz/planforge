@@ -10,7 +10,11 @@ import { formatSafeServerError } from "@/lib/security";
 export const runtime = "nodejs";
 
 const CreatePlanSchema = z.object({
-  title: z.string().trim().max(120).optional().default("Sesi baru"),
+  title: z
+    .string()
+    .transform((s) => s.trim().slice(0, 120) || "Sesi baru")
+    .optional()
+    .default("Sesi baru"),
   idea: z.string().optional().default(""),
   domainPack: z.string().optional().default("auto"),
   starterId: z.string().optional().default(""),
@@ -69,9 +73,10 @@ export async function GET() {
       .from(schema.plans)
       .where(ownerFilter)
       .orderBy(desc(schema.plans.updatedAt))
-      .limit(40);
+      .limit(80);
 
-    const sessions = rows.map((r) => {
+    const rowsSorted = rows;
+    const sessions = rowsSorted.map((r) => {
       let blockerCount = 0;
       try {
         if (r.healthJson) {

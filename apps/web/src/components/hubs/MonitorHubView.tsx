@@ -5,6 +5,7 @@ import { useTransientFlag } from "@/lib/use-transient-flag";
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
   ArrowUpRight,
   Check,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   Cpu,
   FolderOpen,
   GitCommitHorizontal,
+  Globe,
   Play,
   Plug,
   Radio,
@@ -22,10 +24,20 @@ import {
   Wrench
 } from "lucide-react";
 import type {
+  ExecutionStoppageSignal,
+  HandoffTutorialStep
+} from "@/lib/plan-engine/agent-handoff";
+import {
+  CONNECT_AGENTS,
+  type ConnectMetaV2,
+  type ConnectMode
+} from "@/lib/plan-engine/connect-bundle";
+import type {
   MonitorActivityEvent,
   MonitorTaskGateSummary,
   WorkerProcessStatus
 } from "@/lib/plan-engine/monitor-helpers";
+import type { WorkerDiagnosticsReport } from "@/lib/plan-engine/worker-diagnostics";
 import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
 import type { ActivePlanRecord } from "../types";
 
@@ -48,6 +60,9 @@ export interface MonitorTaskRow {
 export interface MonitorSnapshot {
   source: "worker-ledger" | "connected-plan" | "session-db";
   projectDir: string;
+  detectedAgentKey?: string;
+  pendingGiliranId?: string | null;
+  stoppage?: ExecutionStoppageSignal | null;
   rev: number;
   calls: number;
   mcpCalls?: number;
@@ -74,6 +89,32 @@ export interface MonitorSnapshot {
   checkedAt: string;
 }
 
+interface HandoffApiResult {
+  projectDir: string;
+  fromAgentKey: string;
+  targetAgentKey: string;
+  targetAgentLabel: string;
+  targetConnectMode: ConnectMode;
+  serverName: string;
+  rulesFile: string;
+  needsIdeReload: boolean;
+  globalAutoInstalled: boolean;
+  actionsApplied: string[];
+  handoffPrompt: string;
+  tutorialSteps: HandoffTutorialStep[];
+  connectMeta: ConnectMetaV2;
+  progress: {
+    done: number;
+    total: number;
+    percent: number;
+    lastTask: string | null;
+    nextTaskId: string | null;
+    nextTaskTitle: string | null;
+    giliranCount: number;
+    pendingGiliranId: string | null;
+  };
+}
+
 interface ResumeApiResult {
   resumePrompt: string;
   actionsApplied: string[];
@@ -90,6 +131,17 @@ interface ResumeApiResult {
     pendingGiliranId: string | null;
   };
 }
+
+const HANDOFF_QUICK_TARGETS = [
+  "agy",
+  "cursor",
+  "claude",
+  "codex",
+  "vscode",
+  "opencode",
+  "windsurf",
+  "cline"
+];
 
 type TaskFilterKey = "all" | "done" | "active" | "issue";
 
@@ -161,6 +213,8 @@ export const MonitorHubView = memo(function MonitorHubView({
   plan,
   surfaceTone = "night",
   onOpenConnect,
+  onOpenFolderSession,
+  onHandoffApplied,
   onOpenTask,
   onLedgerSync,
   onToast
@@ -168,6 +222,8 @@ export const MonitorHubView = memo(function MonitorHubView({
   plan: ActivePlanRecord;
   surfaceTone?: StudioSurfaceTone;
   onOpenConnect: () => void;
+  onOpenFolderSession?: () => void;
+  onHandoffApplied?: (meta: ConnectMetaV2, targetAgentLabel: string) => void;
   onOpenTask: (taskId: string) => void;
   onLedgerSync?: (snapshot: MonitorSnapshot) => void;
   onToast?: (msg: string) => void;
@@ -183,6 +239,17 @@ export const MonitorHubView = memo(function MonitorHubView({
   const [resumeResult, setResumeResult] = useState<ResumeApiResult | null>(null);
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [copiedResume, triggerCopiedResume] = useTransientFlag(2200);
+  const [handoffOpen, setHandoffOpen] = useState(true);
+  const [handoffTargetKey, setHandoffTargetKey] = useState("agy");
+  const [handoffMode, setHandoffMode] = useState<ConnectMode>(
+    plan.connectMeta?.connectMode || "global-mcp"
+  );
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  const [handoffResult, setHandoffResult] = useState<HandoffApiResult | null>(null);
+  const [copiedHandoff, triggerCopiedHandoff] = useTransientFlag(2200);
+  const [doctorLoading, setDoctorLoading] = useState(false);
+  const [doctorReport, setDoctorReport] = useState<WorkerDiagnosticsReport | null>(null);
+  const [doctorError, setDoctorError] = useState<string | null>(null);
   const [taskFilter, setTaskFilter] = useState<TaskFilterKey>("all");
   const onLedgerSyncRef = useRef(onLedgerSync);
   onLedgerSyncRef.current = onLedgerSync;
@@ -190,10 +257,14 @@ export const MonitorHubView = memo(function MonitorHubView({
 
   useEffect(() => {
     setDirInput(plan.connectMeta?.projectDir || "");
+    setHandoffMode(plan.connectMeta?.connectMode || "global-mcp");
     setResumeResult(null);
+    setHandoffResult(null);
     setResumeError(null);
+    setDoctorReport(null);
+    setDoctorError(null);
     setTaskFilter("all");
-  }, [plan.id, plan.connectMeta?.projectDir]);
+  }, [plan.id, plan.connectMeta?.projectDir, plan.connectMeta?.connectMode]);
 
   const fetchStatus = useCallback(
     async (forceProbe = false) => {
@@ -208,6 +279,7 @@ export const MonitorHubView = memo(function MonitorHubView({
           signal: ctrl.signal,
           body: JSON.stringify({
             projectDir: dirInput.trim(),
+            preferredAgentKey: plan.connectMeta?.agentKey || "",
             fallbackTasks: plan.tasks?.tasks || [],
             forceProbe
           })
@@ -217,6 +289,11 @@ export const MonitorHubView = memo(function MonitorHubView({
         if (json.ok) {
           const snap = json as MonitorSnapshot;
           setData(snap);
+          if (snap.stoppage?.recommendedTargets?.length) {
+            setHandoffTargetKey((cur) =>
+              cur && cur !== snap.detectedAgentKey ? cur : snap.stoppage!.recommendedTargets[0]
+            );
+          }
           if (snap.source === "worker-ledger") {
             onLedgerSyncRef.current?.(snap);
           }
@@ -230,7 +307,7 @@ export const MonitorHubView = memo(function MonitorHubView({
         }
       }
     },
-    [dirInput, plan.tasks?.tasks]
+    [dirInput, plan.connectMeta?.agentKey, plan.tasks?.tasks]
   );
 
   useEffect(() => {
@@ -404,13 +481,14 @@ export const MonitorHubView = memo(function MonitorHubView({
     if (!targetDir) return;
     setResuming(true);
     setResumeError(null);
+    setHandoffResult(null);
     try {
       const res = await fetch("/api/connect/resume", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           projectDir: targetDir,
-          agentKey: plan.connectMeta?.agentKey || "agy",
+          agentKey: data?.detectedAgentKey || plan.connectMeta?.agentKey || "agy",
           optimizeAntiTimeout: true
         })
       });
@@ -446,6 +524,138 @@ export const MonitorHubView = memo(function MonitorHubView({
       setResuming(false);
     }
   }
+
+  async function handleRunDoctor(refresh = false) {
+    const targetDir = dirInput.trim();
+    if (!targetDir) {
+      onToast?.("Masukkan path folder proyek terlebih dahulu untuk menjalankan Doctor.");
+      return;
+    }
+    setDoctorLoading(true);
+    setDoctorError(null);
+    try {
+      const res = await fetch("/api/connect/doctor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectDir: targetDir, refresh })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setDoctorError(json.error || "Gagal menjalankan PlanForge Doctor.");
+        return;
+      }
+      setDoctorReport(json.diagnostics as WorkerDiagnosticsReport);
+      onToast?.(
+        refresh
+          ? "Connector disegarkan & hasil PlanForge Doctor diperbarui."
+          : "PlanForge Doctor selesai — lihat hasil diagnostik di bawah."
+      );
+      void fetchStatus(true);
+    } catch (err) {
+      setDoctorError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDoctorLoading(false);
+    }
+  }
+
+  async function handleRetryBlockedTask(taskId: string) {
+    const targetDir = dirInput.trim();
+    if (!targetDir) {
+      onToast?.("Pilih folder proyek lokal dulu untuk membuka ulang task terkendala.");
+      return;
+    }
+    setResuming(true);
+    setResumeError(null);
+    try {
+      const res = await fetch("/api/connect/resume", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectDir: targetDir,
+          agentKey: data?.detectedAgentKey || plan.connectMeta?.agentKey || "agy",
+          connectMode: plan.connectMeta?.connectMode || "global-mcp",
+          optimizeAntiTimeout: true,
+          retryTaskId: taskId
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setResumeError(json.error || `Gagal membuka ulang ${taskId}.`);
+        return;
+      }
+      setResumeResult(json as ResumeApiResult);
+      try {
+        await navigator.clipboard.writeText(json.resumePrompt);
+        triggerCopiedResume(2400);
+        onToast?.(`${taskId} dibuka ulang! Prompt retry tersalin ke clipboard.`);
+      } catch {
+        onToast?.(`${taskId} dibuka ulang! Klik Salin Prompt untuk lanjut di IDE.`);
+      }
+      void fetchStatus(true);
+    } catch (err) {
+      setResumeError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResuming(false);
+    }
+  }
+
+  async function handleOneClickHandoff() {
+    const targetDir = dirInput.trim();
+    if (!targetDir) return;
+    setHandoffBusy(true);
+    setResumeError(null);
+    setResumeResult(null);
+    try {
+      const res = await fetch("/api/connect/handoff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          planId: plan.id || "",
+          projectDir: targetDir,
+          fromAgentKey: data?.detectedAgentKey || plan.connectMeta?.agentKey || "",
+          targetAgentKey: handoffTargetKey,
+          targetConnectMode: handoffMode,
+          optimizeAntiTimeout: true
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setResumeError(json.error || "Gagal menyiapkan pindah ke agen baru.");
+        return;
+      }
+      const result = json as HandoffApiResult;
+      setHandoffResult(result);
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(result.handoffPrompt);
+        copied = true;
+        triggerCopiedHandoff(2400);
+      } catch {
+        // clipboard fallback via UI button
+      }
+      onHandoffApplied?.(result.connectMeta, result.targetAgentLabel);
+      onToast?.(
+        copied
+          ? `Siap lanjut di ${result.targetAgentLabel}! Prompt sambung tersalin — ikuti langkah 1-4.`
+          : `Siap lanjut di ${result.targetAgentLabel}! Klik Salin Prompt lalu ikuti langkah 1-4.`
+      );
+      void fetchStatus(true);
+    } catch (err) {
+      setResumeError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setHandoffBusy(false);
+    }
+  }
+
+  const detectedFromKey =
+    data?.stoppage?.detectedAgentKey ||
+    data?.detectedAgentKey ||
+    plan.connectMeta?.agentKey ||
+    "agy";
+  const detectedFromLabel = CONNECT_AGENTS[detectedFromKey]?.label || detectedFromKey;
+  const selectedTargetInfo = CONNECT_AGENTS[handoffTargetKey] || CONNECT_AGENTS.agy;
+  const stoppage = data?.stoppage;
+  const isStoppedAlert = stoppage?.state === "likely_stopped";
 
   return (
     <div className="space-y-4">
@@ -484,6 +694,20 @@ export const MonitorHubView = memo(function MonitorHubView({
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             <span>Muat</span>
+          </button>
+          <button
+            type="button"
+            disabled={doctorLoading || !dirInput.trim()}
+            onClick={() => void handleRunDoctor(false)}
+            title="Cek koneksi MCP, versi/PID worker aktif vs disk, port dinamis server, dan browser headless/CDP"
+            className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition disabled:opacity-45 ${
+              isDay
+                ? "border-blue-200 bg-blue-50/70 text-[#1d4ed8] hover:bg-blue-50"
+                : "border-sky-400/25 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+            }`}
+          >
+            <ShieldCheck className={`h-3.5 w-3.5 ${doctorLoading ? "animate-pulse" : ""}`} />
+            <span>{doctorLoading ? "Doctor..." : "Doctor"}</span>
           </button>
         </div>
 
@@ -547,21 +771,149 @@ export const MonitorHubView = memo(function MonitorHubView({
           </label>
 
           {data?.source === "session-db" && (
-            <button
-              type="button"
-              onClick={onOpenConnect}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
-                isDay
-                  ? "bg-[#0f172a] text-white shadow-[0_6px_16px_rgba(15,23,42,0.16)] hover:bg-[#1e293b]"
-                  : "bg-white text-[#090b10] shadow-[0_6px_18px_rgba(255,255,255,0.14)] hover:bg-slate-100"
-              }`}
-            >
-              <Plug className="h-3.5 w-3.5" />
-              <span>Hubungkan Folder</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {onOpenFolderSession && (
+                <button
+                  type="button"
+                  onClick={onOpenFolderSession}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${
+                    isDay
+                      ? "border-[#0f172a]/15 bg-white text-[#0f172a] hover:bg-[#f8fafc]"
+                      : "border-white/15 bg-white/[0.05] text-white hover:bg-white/10"
+                  }`}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>Muat Folder Proyek</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenConnect}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
+                  isDay
+                    ? "bg-[#0f172a] text-white shadow-[0_6px_16px_rgba(15,23,42,0.16)] hover:bg-[#1e293b]"
+                    : "bg-white text-[#090b10] shadow-[0_6px_18px_rgba(255,255,255,0.14)] hover:bg-slate-100"
+                }`}
+              >
+                <Plug className="h-3.5 w-3.5" />
+                <span>Hubungkan Folder</span>
+              </button>
+            </div>
           )}
         </div>
       </div>
+
+      {/* PlanForge Doctor Panel */}
+      {(doctorReport || doctorError) && (
+        <div
+          className={`${cardCls} rounded-[22px] p-4 ${
+            doctorError || doctorReport?.doctor.state === "stale" || (doctorReport && !doctorReport.audit.ok)
+              ? isDay
+                ? "border-amber-300/90"
+                : "border-amber-400/35"
+              : isDay
+                ? "border-emerald-200"
+                : "border-emerald-400/25"
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    doctorError || doctorReport?.doctor.state === "stale"
+                      ? isDay
+                        ? "border-amber-300 bg-amber-50 text-amber-800"
+                        : "border-amber-400/35 bg-amber-500/15 text-amber-200"
+                      : isDay
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        : "border-emerald-400/30 bg-emerald-500/12 text-emerald-300"
+                  }`}
+                >
+                  <ShieldCheck className="h-3 w-3" />
+                  <span>PLANFORGE DOCTOR</span>
+                </span>
+                {doctorReport && (
+                  <span className={`font-mono text-[11px] ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
+                    Audit: {doctorReport.audit.errors} error · {doctorReport.audit.warnings} warning
+                    {doctorReport.doctor.pid ? ` · PID ${doctorReport.doctor.pid}` : ""}
+                  </span>
+                )}
+              </div>
+              {doctorError ? (
+                <p className={`mt-2 text-xs ${isDay ? "text-rose-700" : "text-rose-300"}`}>{doctorError}</p>
+              ) : (
+                doctorReport && (
+                  <div className="mt-2 space-y-1.5 text-xs">
+                    <p className={isDay ? "text-[#0f172a]" : "text-slate-100"}>
+                      {doctorReport.doctor.summary}
+                    </p>
+                    {doctorReport.doctor.v2Checks && (
+                      <ul
+                        className={`mt-2 space-y-1 rounded-xl border p-3 font-mono text-[11px] ${
+                          isDay
+                            ? "border-[#0f172a]/[0.08] bg-[#f8fafc] text-[#334155]"
+                            : "border-white/10 bg-[#080a0f] text-slate-300"
+                        }`}
+                      >
+                        {doctorReport.doctor.v2Checks.mcp && <li>1. MCP: {doctorReport.doctor.v2Checks.mcp}</li>}
+                        {doctorReport.doctor.v2Checks.workerVersion && (
+                          <li>2. Worker: {doctorReport.doctor.v2Checks.workerVersion}</li>
+                        )}
+                        {doctorReport.doctor.v2Checks.dynamicPort && (
+                          <li>3. Port Dinamis: {doctorReport.doctor.v2Checks.dynamicPort}</li>
+                        )}
+                        {doctorReport.doctor.v2Checks.browserCdp && (
+                          <li>4. Browser/CDP: {doctorReport.doctor.v2Checks.browserCdp}</li>
+                        )}
+                        {doctorReport.doctor.v2Checks.blockedTasks && (
+                          <li className={isDay ? "text-amber-800" : "text-amber-300"}>
+                            5. Blocked: {doctorReport.doctor.v2Checks.blockedTasks}
+                          </li>
+                        )}
+                      </ul>
+                    )}
+                    {doctorReport.refreshNote && (
+                      <p className={`font-mono text-[11px] ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
+                        Refresh: {doctorReport.refreshNote}
+                      </p>
+                    )}
+                  </div>
+                )
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                disabled={doctorLoading}
+                onClick={() => void handleRunDoctor(true)}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition disabled:opacity-45 ${
+                  isDay
+                    ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                    : "border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                }`}
+              >
+                <RefreshCw className={`h-3 w-3 ${doctorLoading ? "animate-spin" : ""}`} />
+                <span>Refresh Connector</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDoctorReport(null);
+                  setDoctorError(null);
+                }}
+                className={`inline-flex h-8 items-center rounded-full border px-2.5 text-[11px] font-medium transition ${
+                  isDay
+                    ? "border-[#0f172a]/12 bg-white text-[#475569] hover:text-[#0f172a]"
+                    : "border-white/12 bg-white/[0.04] text-slate-400 hover:text-white"
+                }`}
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Fingerprint Mismatch Alert */}
       {data?.fingerprintMismatch && (
@@ -586,86 +938,241 @@ export const MonitorHubView = memo(function MonitorHubView({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* LEFT COLUMN (7/12): Auto-Heal Resume + Active Build + Vertical Step Timeline */}
         <div className="flex flex-col gap-4 lg:col-span-7">
-          {/* 1-Click Auto-Heal & Resume Autopilot Card */}
+          {/* Unified Stoppage Detector + 1-Click Agent Handoff & Resume Console */}
           {canResume && (
             <div
               className={`rounded-[22px] border p-4 sm:p-5 ${
-                isDay
-                  ? "border-emerald-200 bg-emerald-50/75 shadow-[0_6px_20px_rgba(16,185,129,0.06)]"
-                  : "border-emerald-400/25 bg-[#0c1412] shadow-[inset_0_1px_0_rgba(52,211,153,0.12),0_14px_34px_rgba(0,0,0,0.42)]"
+                isStoppedAlert
+                  ? isDay
+                    ? "border-amber-300 bg-white shadow-[0_8px_24px_rgba(245,158,11,0.10)]"
+                    : "border-amber-400/35 bg-[#12100b] shadow-[0_14px_34px_rgba(0,0,0,0.45)]"
+                  : isDay
+                    ? "border-[#0f172a]/[0.10] bg-white shadow-[0_6px_20px_rgba(15,23,42,0.06)]"
+                    : "border-white/12 bg-[#0c1017] shadow-[0_14px_34px_rgba(0,0,0,0.42)]"
               }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold ${
-                        isDay
-                          ? "border-emerald-300 bg-emerald-100/80 text-emerald-800"
-                          : "border-emerald-400/30 bg-emerald-500/15 text-emerald-300"
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.06em] ${
+                        isStoppedAlert
+                          ? "bg-amber-500 text-white"
+                          : "bg-[#16a34a] text-white"
                       }`}
                     >
-                      <Wrench className="h-3 w-3" />
-                      <span>1-KLIK LANJUT AUTOPILOT</span>
+                      {isStoppedAlert ? (
+                        <AlertTriangle className="h-3 w-3" />
+                      ) : (
+                        <Wrench className="h-3 w-3" />
+                      )}
+                      <span>
+                        {stoppage?.reasonCode === "rate_limit"
+                          ? "TOKEN / LIMIT HABIS TERDETEKSI"
+                          : isStoppedAlert
+                            ? "AGEN BERHENTI · ESTAFET SIAP"
+                            : "1-KLIK LANJUT / PINDAH AGEN"}
+                      </span>
                     </span>
+
                     <span
-                      className={`font-mono text-[11px] ${
-                        isDay ? "text-emerald-800" : "text-slate-300"
+                      className={`rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-medium ${
+                        isDay
+                          ? "border-[#0f172a]/12 bg-[#f8fafc] text-[#0f172a]"
+                          : "border-white/12 bg-white/[0.05] text-slate-200"
                       }`}
                     >
-                      Progres aman: {kpi.done}/{kpi.total} selesai
-                      {data?.activeTask ? ` · Berikutnya ${data.activeTask.id}` : ""}
+                      Progres aman: {kpi.done}/{kpi.total}
+                      {stoppage?.pendingGiliranId
+                        ? ` · Antre ${stoppage.pendingGiliranId}`
+                        : data?.activeTask
+                          ? ` · Next ${data.activeTask.id}`
+                          : ""}
                     </span>
                   </div>
-                  <p
-                    className={`mt-1.5 text-xs leading-relaxed ${
-                      isDay ? "text-[#334155]" : "text-slate-400"
+
+                  <h3
+                    className={`mt-2 text-sm font-bold ${
+                      isDay ? "text-[#0f172a]" : "text-white"
                     }`}
                   >
-                    Agen berhenti di tengah task / kena timeout MCP? Klik 1 tombol ini untuk
-                    otomatis optimalkan{" "}
-                    <code
-                      className={`rounded px-1 py-0.5 font-mono text-[11px] ${
-                        isDay ? "bg-emerald-900/10 text-emerald-900" : "bg-white/10 text-slate-200"
+                    {stoppage?.headline ||
+                      `Lanjutkan atau pindahkan sisa ${Math.max(0, kpi.total - kpi.done)} task dari ${detectedFromLabel}`}
+                  </h3>
+
+                  <p
+                    className={`mt-1 text-xs leading-relaxed ${
+                      isDay ? "text-[#475569]" : "text-slate-300"
+                    }`}
+                  >
+                    {stoppage?.reasonText ||
+                      "Seluruh task yang sudah selesai aman tersimpan di Git & ledger. Kalau token/kuota di agen sekarang habis, pilih agen lain di bawah dan klik 1 tombol untuk lanjut tanpa mengulang dari awal."}
+                  </p>
+
+                  {stoppage?.rateLimitEvidence && (
+                    <p
+                      className={`mt-2 rounded-xl border px-3 py-1.5 font-mono text-[10.5px] ${
+                        isDay
+                          ? "border-amber-200 bg-amber-50 text-amber-950"
+                          : "border-amber-400/30 bg-amber-500/10 text-amber-200"
                       }`}
                     >
-                      gates.json
-                    </code>{" "}
-                    anti-timeout (tanpa hapus progres), segarkan worker, dan salin prompt sambung
-                    dari{" "}
-                    <strong className={isDay ? "text-[#0f172a]" : "text-white"}>
-                      {data?.activeTask?.id || "task berikutnya"}
-                    </strong>
-                    .
-                  </p>
+                      Bukti log: {stoppage.rateLimitEvidence}
+                    </p>
+                  )}
                 </div>
 
-                <button
-                  type="button"
-                  disabled={resuming}
-                  onClick={() => void handleOneClickResume()}
-                  className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-xs font-semibold shadow-sm transition disabled:opacity-50 ${
+                {!isStoppedAlert && (
+                  <button
+                    type="button"
+                    onClick={() => setHandoffOpen((v) => !v)}
+                    className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition ${
+                      isDay
+                        ? "border-[#0f172a]/15 bg-[#f8fafc] text-[#0f172a] hover:bg-[#f1f5f9]"
+                        : "border-white/15 bg-white/[0.06] text-white hover:bg-white/12"
+                    }`}
+                  >
+                    <span>{handoffOpen ? "Tutup Panel Estafet" : "Pindah Agen (Limit Token)"}</span>
+                  </button>
+                )}
+              </div>
+
+              {(isStoppedAlert || handoffOpen || Boolean(handoffResult) || Boolean(resumeResult)) && (
+                <div
+                  className={`mt-4 rounded-2xl border p-3.5 sm:p-4 ${
                     isDay
-                      ? "bg-[#0f172a] text-white hover:bg-[#1e293b]"
-                      : "bg-white text-[#090b10] hover:bg-slate-100"
+                      ? "border-[#0f172a]/[0.09] bg-[#f8fafc]"
+                      : "border-white/10 bg-[#080a0f]"
                   }`}
                 >
-                  {resuming ? (
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  ) : copiedResume ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-500" />
-                  ) : (
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                  )}
-                  <span>
-                    {resuming
-                      ? "Memulihkan..."
-                      : copiedResume
-                        ? "Prompt Lanjut Tersalin!"
-                        : `Pulihkan & Lanjut (${data?.activeTask?.id || "Next"})`}
-                  </span>
-                </button>
-              </div>
+                  {/* Row 1: Agent Target Selector + Mode Switch */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className={isDay ? "text-[#475569]" : "text-slate-400"}>
+                        Pindah dari <strong className={isDay ? "text-[#0f172a]" : "text-white"}>{detectedFromLabel}</strong>
+                      </span>
+                      <ArrowRight className={`h-3.5 w-3.5 ${isDay ? "text-[#64748b]" : "text-slate-500"}`} />
+                      <span className={isDay ? "text-[#475569]" : "text-slate-400"}>
+                        Pilih Agen / IDE Baru:
+                      </span>
+                    </div>
+
+                    <div
+                      className={`inline-flex rounded-full border p-0.5 ${
+                        isDay ? "border-[#0f172a]/12 bg-white" : "border-white/12 bg-white/[0.04]"
+                      }`}
+                    >
+                      {(
+                        [
+                          { id: "global-mcp" as const, label: "Global MCP 1x", icon: Globe },
+                          { id: "cli-only" as const, label: "Tanpa MCP CLI", icon: Terminal },
+                          { id: "project-mcp" as const, label: "MCP Proyek", icon: Plug }
+                        ] as const
+                      ).map((m) => {
+                        const active = handoffMode === m.id;
+                        const Icon = m.icon;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setHandoffMode(m.id)}
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-mono text-[10px] font-semibold transition ${
+                              active
+                                ? isDay
+                                  ? "bg-[#0f172a] text-white"
+                                  : "bg-white text-[#090b10]"
+                                : isDay
+                                  ? "text-[#475569] hover:text-[#0f172a]"
+                                  : "text-slate-400 hover:text-white"
+                            }`}
+                          >
+                            <Icon className="h-3 w-3" />
+                            <span>{m.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Row 2: Quick Agent Chips */}
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {HANDOFF_QUICK_TARGETS.filter((k) => k !== detectedFromKey).map((k) => {
+                      const ag = CONNECT_AGENTS[k];
+                      if (!ag) return null;
+                      const active = handoffTargetKey === k;
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => setHandoffTargetKey(k)}
+                          className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                            active
+                              ? isDay
+                                ? "border-[#0f172a] bg-[#0f172a] text-white"
+                                : "border-white bg-white text-[#090b10]"
+                              : isDay
+                                ? "border-[#0f172a]/12 bg-white text-[#334155] hover:border-[#0f172a]/30 hover:text-[#0f172a]"
+                                : "border-white/12 bg-white/[0.04] text-slate-300 hover:border-white/25 hover:text-white"
+                          }`}
+                        >
+                          {ag.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Row 3: Primary 1-Click Handoff CTA + Secondary Same-Agent Resume CTA */}
+                  <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={handoffBusy || resuming}
+                      onClick={() => void handleOneClickHandoff()}
+                      className="inline-flex h-10 items-center gap-2 rounded-full bg-[#16a34a] px-5 text-xs font-semibold text-white transition hover:bg-[#15803d] disabled:opacity-45"
+                    >
+                      {handoffBusy ? (
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                      ) : copiedHandoff ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {handoffBusy
+                          ? `Menyiapkan ${selectedTargetInfo.label}...`
+                          : copiedHandoff
+                            ? `Siap! Prompt ${selectedTargetInfo.label} Tersalin`
+                            : `1-Klik Pindah ke ${selectedTargetInfo.label} & Salin Prompt`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={resuming || handoffBusy}
+                      onClick={() => void handleOneClickResume()}
+                      className={`inline-flex h-10 items-center gap-2 rounded-full border px-4 text-xs font-semibold transition disabled:opacity-45 ${
+                        isDay
+                          ? "border-[#0f172a]/15 bg-white text-[#0f172a] hover:bg-[#f1f5f9]"
+                          : "border-white/15 bg-white/[0.06] text-white hover:bg-white/12"
+                      }`}
+                    >
+                      {resuming ? (
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                      ) : copiedResume ? (
+                        <Check className="h-3.5 w-3.5 text-[#16a34a]" />
+                      ) : (
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                      )}
+                      <span>
+                        {resuming
+                          ? "Memulihkan..."
+                          : copiedResume
+                            ? "Prompt Lanjut Tersalin!"
+                            : `Lanjut di ${detectedFromLabel}`}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {resumeError && (
                 <p
@@ -677,6 +1184,96 @@ export const MonitorHubView = memo(function MonitorHubView({
                 >
                   {resumeError}
                 </p>
+              )}
+
+              {/* Step-by-Step Beginner Handoff Tutorial Result */}
+              {handoffResult && (
+                <div
+                  className={`mt-4 space-y-3 rounded-2xl border p-4 text-xs ${
+                    isDay
+                      ? "border-emerald-200 bg-white"
+                      : "border-emerald-400/30 bg-[#0b1411]"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#16a34a] px-3 py-1 font-mono text-[10.5px] font-bold text-white">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>
+                        Panduan Pindah: {CONNECT_AGENTS[handoffResult.fromAgentKey]?.label || handoffResult.fromAgentKey} {"->"} {handoffResult.targetAgentLabel}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(handoffResult.handoffPrompt);
+                        triggerCopiedHandoff(1800);
+                        onToast?.("Prompt estafet tersalin!");
+                      }}
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[11px] font-semibold transition ${
+                        isDay
+                          ? "bg-[#0f172a] text-white hover:bg-[#1e293b]"
+                          : "bg-white text-[#090b10] hover:bg-slate-100"
+                      }`}
+                    >
+                      <Copy className="h-3 w-3" />
+                      <span>{copiedHandoff ? "Tersalin!" : "Salin Ulang Prompt Sambung"}</span>
+                    </button>
+                  </div>
+
+                  {/* 4 Numbered Beginner Steps */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {handoffResult.tutorialSteps.map((s) => (
+                      <div
+                        key={s.step}
+                        className={`rounded-xl border p-3 ${
+                          isDay
+                            ? "border-[#0f172a]/[0.08] bg-[#f8fafc]"
+                            : "border-white/10 bg-black/35"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold ${
+                              s.done
+                                ? "bg-[#16a34a] text-white"
+                                : isDay
+                                  ? "bg-[#0f172a] text-white"
+                                  : "bg-white text-[#090b10]"
+                            }`}
+                          >
+                            {s.done ? <Check className="h-3 w-3 stroke-[3]" /> : s.step}
+                          </span>
+                          <strong className={isDay ? "text-[#0f172a]" : "text-white"}>
+                            {s.title}
+                          </strong>
+                        </div>
+                        <p
+                          className={`mt-1.5 text-[11px] leading-relaxed ${
+                            isDay ? "text-[#475569]" : "text-slate-300"
+                          }`}
+                        >
+                          {s.detail}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  {handoffResult.actionsApplied.length > 0 && (
+                    <p className={`text-[11px] ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
+                      Otomatis diterapkan: {handoffResult.actionsApplied.join(" · ")}
+                    </p>
+                  )}
+
+                  <pre
+                    className={`max-h-32 overflow-auto whitespace-pre-wrap rounded-xl border p-3 font-mono text-[11px] leading-relaxed ${
+                      isDay
+                        ? "border-[#0f172a]/[0.10] bg-[#f8fafc] text-[#0f172a]"
+                        : "border-white/10 bg-black/55 text-emerald-100"
+                    }`}
+                  >
+                    {handoffResult.handoffPrompt}
+                  </pre>
+                </div>
               )}
 
               {resumeResult && (
@@ -716,7 +1313,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                       </strong>{" "}
                       {resumeResult.needsIdeReload
                         ? "1) Klik Refresh/Reconnect MCP (atau Ctrl+Shift+P -> Reload Window)  2) Ctrl+V di chat agen."
-                        : "Langsung tekan Ctrl+V di chat agen — MCP aktif & siap lanjut!"}
+                        : "Langsung tekan Ctrl+V di chat agen — MCP/CLI aktif & siap lanjut!"}
                     </span>
                     <button
                       type="button"
@@ -1617,14 +2214,33 @@ export const MonitorHubView = memo(function MonitorHubView({
                       )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3">
-                      <span
-                        className={`inline-flex rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium ${statusBadgeClass(
-                          t.status,
-                          isDay
-                        )}`}
-                      >
-                        {t.status}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`inline-flex rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium ${statusBadgeClass(
+                            t.status,
+                            isDay
+                          )}`}
+                        >
+                          {t.status}
+                        </span>
+                        {(t.status === "terkendala" || t.status === "gagal") && dirInput.trim() && (
+                          <button
+                            type="button"
+                            disabled={resuming}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleRetryBlockedTask(t.id);
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold transition ${
+                              isDay
+                                ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                : "border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                            }`}
+                          >
+                            Retry
+                          </button>
+                        )}
+                      </div>
                     </td>
                     <td
                       className={`whitespace-nowrap px-5 py-3 text-right font-mono text-[11px] ${

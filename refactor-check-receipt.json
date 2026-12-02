@@ -1,6 +1,6 @@
 {
   "label": "refactor-check",
-  "startedAt": "2026-11-25T20:22:02.096Z",
+  "startedAt": "2026-12-02T04:38:11.960Z",
   "project": "D:\\PROJECTS\\tes-snap\\planforge-copy\\",
   "node": "v24.18.0",
   "executionOrder": [
@@ -14,9 +14,9 @@
     "core": {
       "script": "D:\\PROJECTS\\tes-snap\\planforge-copy\\test\\core.test.mjs",
       "log": "D:\\PROJECTS\\tes-snap\\planforge-copy\\refactor-check-core.suite-run.log",
-      "sha256": "69ca2cf646272725913197e0be771f63abe9f4fb172161998362a01e785b1306",
-      "startedAt": "2026-11-25T20:22:05.185Z",
-      "durationMs": 39725,
+      "sha256": "242b5ddf46d55b2deb4b98da70b60f00cbc76964426ef1c8e793ef5c81eab9fd",
+      "startedAt": "2026-12-02T04:38:12.249Z",
+      "durationMs": 21725,
       "exit": 0,
       "signal": null,
       "passed": 325,
@@ -34,32 +34,29 @@
     "worker": {
       "script": "D:\\PROJECTS\\tes-snap\\planforge-copy\\test\\worker.test.mjs",
       "log": "D:\\PROJECTS\\tes-snap\\planforge-copy\\refactor-check-worker.suite-run.log",
-      "sha256": "a7069e8fed64e06a4c59cbaf56342c4d85777c72a84a33cd27de100137cf0c1e",
-      "startedAt": "2026-11-25T20:22:44.936Z",
-      "durationMs": 378713,
-      "exit": 1,
+      "sha256": "7b16caee04af1d5348569aec5f8782a9f9caf18d21912febfc859859b8df88c2",
+      "startedAt": "2026-12-02T04:38:33.990Z",
+      "durationMs": 250379,
+      "exit": 0,
       "signal": null,
-      "passed": 159,
-      "failed": 1,
-      "loggedPassed": 159,
-      "loggedFailed": 1,
+      "passed": 160,
+      "failed": 0,
+      "loggedPassed": 160,
+      "loggedFailed": 0,
       "skipped": 0,
       "unexpectedSkipLines": [],
       "suiteFailureLines": [],
-      "summary": "159 lulus, 1 gagal",
+      "summary": "160 lulus, 0 gagal",
       "minimumTests": 154,
-      "ok": false,
-      "problems": [
-        "process exit=1 signal=null",
-        "suite reports failure"
-      ]
+      "ok": true,
+      "problems": []
     },
     "connect": {
       "script": "D:\\PROJECTS\\tes-snap\\planforge-copy\\test\\connect.test.mjs",
       "log": "D:\\PROJECTS\\tes-snap\\planforge-copy\\refactor-check-connect.suite-run.log",
       "sha256": "90506e63995c2adea9ad1f9e16e091e8a4ddc9166dcd8bbd4b3bba0e78fb84b2",
-      "startedAt": "2026-11-25T20:29:03.665Z",
-      "durationMs": 17590,
+      "startedAt": "2026-12-02T04:42:44.384Z",
+      "durationMs": 10266,
       "exit": 0,
       "signal": null,
       "passed": 19,
@@ -77,36 +74,29 @@
     "browser": {
       "script": "D:\\PROJECTS\\tes-snap\\planforge-copy\\test\\browser.test.mjs",
       "log": "D:\\PROJECTS\\tes-snap\\planforge-copy\\refactor-check-browser.suite-run.log",
-      "sha256": "81b9e966c35ba1b2ecb6c73dc0df21796b981dd84985119bd45ed1f28ed722f1",
-      "startedAt": "2026-11-25T20:29:21.274Z",
-      "durationMs": 44293297,
-      "exit": null,
-      "signal": "SIGTERM",
-      "passed": null,
-      "failed": null,
-      "loggedPassed": 24,
-      "loggedFailed": 3,
+      "sha256": "973d2cb5b5d38723242ceb7f50c97883b4b07032fd8bad2395e40e389bfbfd6c",
+      "startedAt": "2026-12-02T04:42:54.666Z",
+      "durationMs": 163228,
+      "exit": 0,
+      "signal": null,
+      "passed": 35,
+      "failed": 0,
+      "loggedPassed": 35,
+      "loggedFailed": 0,
       "skipped": 0,
       "unexpectedSkipLines": [],
       "suiteFailureLines": [],
-      "summary": null,
+      "summary": "35 lulus, 0 gagal",
       "minimumTests": 35,
-      "ok": false,
-      "problems": [
-        "spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
-        "process exit=null signal=SIGTERM",
-        "missing or ambiguous final suite summary",
-        "suite reports failure",
-        "summary does not match harness assertion lines",
-        "test count below baseline minimum 35"
-      ]
+      "ok": true,
+      "problems": []
     },
     "ui-probe": {
       "script": "D:\\PROJECTS\\tes-snap\\planforge-copy\\test\\ui-probe.mjs",
       "log": "D:\\PROJECTS\\tes-snap\\planforge-copy\\refactor-check-ui-probe.suite-run.log",
       "sha256": "41fbd9e85902be5dc9afda959d1d3e37ff71b9455e58010e13a81cad07bedbb2",
-      "startedAt": "2026-11-26T08:47:40.093Z",
-      "durationMs": 35581,
+      "startedAt": "2026-12-02T04:45:37.912Z",
+      "durationMs": 10340,
       "exit": 0,
       "signal": null,
       "passed": 81,
@@ -124,7 +114,7 @@
   },
   "checks": {
     "sourceInventoryCaptured": true,
-    "fiveSuitesGreen": false,
+    "fiveSuitesGreen": true,
     "workerEmbeddedExact": true,
     "webModuleStructure": true,
     "starterEmbeddedExact": true,
@@ -133,9 +123,7 @@
     "uiReceiptFreshAndConsistent": true,
     "suiteLogsStillMatchHashes": true
   },
-  "errors": [
-    "fiveSuitesGreen: worker: process exit=1 signal=null; suite reports failure"
-  ],
+  "errors": [],
   "hashes": {
     "sourceBefore": {
       "index.html": "8ae722d6ce0e296ff50197ddc491736f84658b783bd602d3c04d39f54826b44f",
@@ -418,10 +406,10 @@
       "worker.mjs": "fb4af50ecfa4972dd0d697958618029f6044b11cee4aaa3faa0bf57ff525b7c2"
     },
     "logs": {
-      "refactor-check-core.suite-run.log": "69ca2cf646272725913197e0be771f63abe9f4fb172161998362a01e785b1306",
-      "refactor-check-worker.suite-run.log": "a7069e8fed64e06a4c59cbaf56342c4d85777c72a84a33cd27de100137cf0c1e",
+      "refactor-check-core.suite-run.log": "242b5ddf46d55b2deb4b98da70b60f00cbc76964426ef1c8e793ef5c81eab9fd",
+      "refactor-check-worker.suite-run.log": "7b16caee04af1d5348569aec5f8782a9f9caf18d21912febfc859859b8df88c2",
       "refactor-check-connect.suite-run.log": "90506e63995c2adea9ad1f9e16e091e8a4ddc9166dcd8bbd4b3bba0e78fb84b2",
-      "refactor-check-browser.suite-run.log": "81b9e966c35ba1b2ecb6c73dc0df21796b981dd84985119bd45ed1f28ed722f1",
+      "refactor-check-browser.suite-run.log": "973d2cb5b5d38723242ceb7f50c97883b4b07032fd8bad2395e40e389bfbfd6c",
       "refactor-check-ui-probe.suite-run.log": "41fbd9e85902be5dc9afda959d1d3e37ff71b9455e58010e13a81cad07bedbb2"
     }
   },
@@ -639,14 +627,14 @@
   ],
   "uiReceipt": {
     "path": "D:\\PROJECTS\\tes-snap\\planforge-copy\\ui-receipt.json",
-    "sha256": "809bf6e59efae9fceecdb835b494bac163153e26bf9ce6cd7f72678e0993c6d7",
+    "sha256": "01eccd2a8d0a7ec0dcd0f04ed5bc679be9446de266cd701fc599fa318de64e83",
     "passed": 81,
     "failed": 0,
-    "writtenAt": "2026-11-26T08:48:15.520Z"
+    "writtenAt": "2026-12-02T04:45:48.205Z"
   },
-  "totalPassed": 584,
-  "totalFailed": 1,
+  "totalPassed": 620,
+  "totalFailed": 0,
   "totalSkipped": 0,
-  "allGreen": false,
-  "finishedAt": "2026-11-26T08:48:18.344Z"
+  "allGreen": true,
+  "finishedAt": "2026-12-02T04:45:48.982Z"
 }

@@ -17,6 +17,7 @@ import {
   X
 } from "lucide-react";
 import type { PrdDoc, TasksDoc } from "@/lib/plan-engine/schema";
+import { StudioMarkdown } from "../StudioMarkdown";
 import { computeFeatureTaskStats } from "./prd-helpers";
 
 interface SectionProps {
@@ -152,13 +153,9 @@ export const PrdOverviewSection = memo(function PrdOverviewSection({
               </p>
             )}
             {prd.summary && (
-              <p
-                className={`mt-2.5 max-w-3xl text-xs leading-relaxed ${
-                  isDay ? "text-[#475569]" : "text-slate-400"
-                }`}
-              >
-                {prd.summary}
-              </p>
+              <div className="mt-2.5 max-w-3xl">
+                <StudioMarkdown content={prd.summary} isDay={isDay} />
+              </div>
             )}
           </div>
 

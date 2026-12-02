@@ -2,14 +2,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  analyzeDiskExecutionStoppage,
+  type DiskStateWithGiliran,
+  type DiskVerifyJob
+} from "@/lib/plan-engine/agent-handoff-server";
 import { planFingerprintV2 } from "@/lib/plan-engine/connect-bundle";
 import {
   buildMonitorActivityLog,
   extractGateSummary,
   normalizeLedgerStatus,
   resolveTaskAttempts,
-  resolveWorkerCallMetrics,
-  type WorkerStateDisk
+  resolveWorkerCallMetrics
 } from "@/lib/plan-engine/monitor-helpers";
 import type { PlanBundle, TaskItem } from "@/lib/plan-engine/schema";
 import { detectLiveMcpWorkerProcess } from "@/lib/plan-engine/worker-diagnostics";
@@ -24,6 +28,7 @@ export const runtime = "nodejs";
 
 const MonitorQuerySchema = z.object({
   projectDir: z.string().optional().default(""),
+  preferredAgentKey: z.string().optional().default(""),
   fallbackTasks: z.array(z.unknown()).optional().default([]),
   forceProbe: z.boolean().optional().default(false)
 });
@@ -48,7 +53,8 @@ export async function POST(req: Request) {
       if (fs.existsSync(planFile)) {
         const diskPlan = safeReadJsonFile<PlanBundle | null>(planFile, null);
         if (diskPlan) {
-        const diskState = safeReadJsonFile<WorkerStateDisk>(stateFile, {});
+        const diskState = safeReadJsonFile<DiskStateWithGiliran>(stateFile, {});
+        const verifyJob = safeReadJsonFile<DiskVerifyJob | null>(path.join(pfDir, "verify-job.json"), null);
         const runLogText = fs.existsSync(runLogFile) ? fs.readFileSync(runLogFile, "utf8") : "";
 
         const tasks = Array.isArray(diskPlan?.tasks?.tasks) ? diskPlan.tasks!.tasks : [];
@@ -97,11 +103,26 @@ export async function POST(req: Request) {
         const workerProcess = await detectLiveMcpWorkerProcess(safePath.normalized, {
           bypassCache: parsed.data.forceProbe
         });
+        const stoppage = analyzeDiskExecutionStoppage({
+          projectDir: safePath.normalized,
+          diskState,
+          verifyJob,
+          runLogText,
+          done,
+          inProgress,
+          failed,
+          total: merged.length,
+          workerProcess,
+          preferredAgentKey: parsed.data.preferredAgentKey || null
+        });
 
         return NextResponse.json({
           ok: true,
           source: fs.existsSync(stateFile) ? "worker-ledger" : "connected-plan",
           projectDir: safePath.normalized,
+          detectedAgentKey: stoppage.detectedAgentKey,
+          pendingGiliranId: stoppage.pendingGiliranId,
+          stoppage,
           rev: diskState.rev || 0,
           calls: callMetrics.totalCalls,
           mcpCalls: callMetrics.mcpCalls,

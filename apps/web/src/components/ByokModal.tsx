@@ -51,9 +51,10 @@ interface ByokModalProps {
 const STAGES: Array<{ key: StageKey; num: number; label: string }> = [
   { key: "clarify", num: 1, label: "Clarify" },
   { key: "prd", num: 2, label: "PRD" },
-  { key: "roadmap", num: 3, label: "Roadmap" },
-  { key: "tasks", num: 4, label: "Tasks" },
-  { key: "audit", num: 5, label: "Repair" }
+  { key: "blueprint", num: 3, label: "Blueprint" },
+  { key: "roadmap", num: 4, label: "Roadmap" },
+  { key: "tasks", num: 5, label: "Tasks" },
+  { key: "audit", num: 6, label: "Repair" }
 ];
 
 const QUICK_PROVIDERS: Array<{ id: ProviderId; shortLabel: string }> = [
@@ -269,7 +270,7 @@ export function ByokModal({
     return { ok, err, fastestModel, fastestMs: Number.isFinite(fastestMs) ? fastestMs : 0 };
   }, [probes]);
 
-  const activeModel = config.stageModels[activeStage] || "";
+  const activeModel = config.stageModels[activeStage] || config.stageModels.prd || "";
   const hasExtended = supportsExtendedReasoning(activeModel);
   const efforts: ReasoningEffort[] = hasExtended
     ? ["low", "balance", "high", "xhigh", "max"]
@@ -368,6 +369,7 @@ export function ByokModal({
         ? {
             clarify: defaultModel,
             prd: defaultModel,
+            blueprint: defaultModel,
             roadmap: defaultModel,
             tasks: curated[1]?.id || defaultModel,
             audit: defaultModel
@@ -381,7 +383,7 @@ export function ByokModal({
     if (!clean) return;
     const cur = configRef.current;
     const nextModels = applyAll
-      ? { clarify: clean, prd: clean, roadmap: clean, tasks: clean, audit: clean }
+      ? { clarify: clean, prd: clean, blueprint: clean, roadmap: clean, tasks: clean, audit: clean }
       : { ...cur.stageModels, [activeStage]: clean };
     onChange({ ...cur, apiKey: keyDraft, baseUrl: baseUrlDraft, stageModels: nextModels });
     setManualModel(clean);
@@ -1322,11 +1324,14 @@ export function ByokModal({
               </div>
             </div>
 
-            {/* 5 Horizontal Stage Cards (Image 1 signature layout!) */}
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            {/* 6 Horizontal Stage Cards (including V3 Blueprint & SOP) */}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
               {STAGES.map((st) => {
                 const sel = st.key === activeStage;
-                const mid = config.stageModels[st.key] || "";
+                const mid =
+                  config.stageModels[st.key] ||
+                  (st.key === "blueprint" ? config.stageModels.prd : "") ||
+                  "";
                 const p = mid ? probes[mid] : undefined;
                 const displayModel =
                   config.provider === "demo"

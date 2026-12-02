@@ -510,10 +510,10 @@ export const HomeComposer = memo(function HomeComposer({
                           }`}
                         >
                           <HelpCircle className="h-3.5 w-3.5 shrink-0" />
-                          <span>Tanya 5x Discovery</span>
+                          <span>Discovery Interaktif</span>
                         </span>
                         <span className={`block text-[10.5px] ${isNight ? "text-slate-400" : "text-slate-500"}`}>
-                          5 klarifikasi singkat sebelum PRD
+                          Klarifikasi produk &amp; arsitektur sebelum PRD
                         </span>
                       </div>
                       <button

@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { ArrowRight, HelpCircle, Moon, PanelLeftOpen, Play, Square, Sun } from "lucide-react";
+import { ArrowRight, Check, HelpCircle, Moon, PanelLeftOpen, Play, Square, Sun } from "lucide-react";
 import type { BriefDoc, PlanStageKey } from "@/lib/plan-engine/schema";
 import type { PlanForgeTheme } from "@/lib/theme-context";
 import type { ActivePlanRecord, ByokConfig, NavSection, StageKey } from "../types";
@@ -94,6 +94,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
   runningStage,
   pendingDiscovery,
   onStop,
+  onNavigate,
   onOpenConnect,
   onOpenDiscovery,
   onRunNextStage
@@ -105,6 +106,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
   runningStage: StageKey | null;
   pendingDiscovery: BriefDoc | null;
   onStop: () => void;
+  onNavigate?: (dest: NavSection) => void;
   onOpenConnect: () => void;
   onOpenDiscovery: (brief: BriefDoc) => void;
   onRunNextStage: (nextStage: PlanStageKey) => void;
@@ -126,8 +128,75 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
     ? "inline-flex h-9 items-center gap-1.5 rounded-full bg-[#0f172a] px-4 text-xs font-semibold text-white shadow-[0_8px_20px_rgba(15,23,42,0.18)] transition hover:-translate-y-0.5 hover:bg-[#1e293b]"
     : "inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#090b10] shadow-[0_6px_22px_rgba(255,255,255,0.16)] transition hover:-translate-y-0.5 hover:bg-slate-100";
 
+  const tasksTotal = plan.tasks?.tasks.length || 0;
+  const tasksDone = (plan.tasks?.tasks || []).filter((t) => t.status === "selesai").length;
+  const hasConnectedFolder = Boolean(plan.connectMeta?.projectDir);
+  const flowSteps: Array<{ key: NavSection; num: string; label: string; done: boolean }> = [
+    { key: "studio", num: "1", label: "Rencana", done: Boolean(plan.prd && tasksTotal > 0) },
+    { key: "gates", num: "2", label: "Aturan & Kualitas", done: Boolean(plan.gates) && tasksTotal > 0 },
+    { key: "connect", num: "3", label: "Pasang ke Folder", done: hasConnectedFolder },
+    { key: "monitor", num: "4", label: "Pantau / Pindah Agen", done: tasksTotal > 0 && tasksDone === tasksTotal }
+  ];
+
   return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-5 space-y-3">
+      {onNavigate && nav !== "templates" && (
+        <nav
+          aria-label="Alur kerja PlanForge"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          {flowSteps.map((step, idx) => {
+            const active = nav === step.key;
+            return (
+              <div key={step.key} className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onNavigate(step.key)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                    active
+                      ? isDay
+                        ? "border-[#0f172a] bg-[#0f172a] font-semibold text-white"
+                        : "border-white bg-white font-semibold text-[#090b10]"
+                      : step.done
+                        ? isDay
+                          ? "border-emerald-200 bg-white text-emerald-800 hover:border-emerald-400"
+                          : "border-emerald-400/35 bg-white/[0.04] text-emerald-300 hover:bg-white/[0.09]"
+                        : isDay
+                          ? "border-[#0f172a]/10 bg-white/80 text-[#475569] hover:border-[#0f172a]/25 hover:text-[#0f172a]"
+                          : "border-white/12 bg-white/[0.03] text-slate-400 hover:border-white/25 hover:text-white"
+                  }`}
+                >
+                  <span
+                    className={`inline-flex h-4 w-4 items-center justify-center rounded-full font-mono text-[9.5px] font-bold ${
+                      step.done && !active
+                        ? "bg-[#16a34a] text-white"
+                        : active
+                          ? isDay
+                            ? "bg-white/20 text-white"
+                            : "bg-[#090b10]/12 text-[#090b10]"
+                          : isDay
+                            ? "bg-[#f1f5f9] text-[#334155]"
+                            : "bg-white/10 text-slate-300"
+                    }`}
+                  >
+                    {step.done && !active ? <Check className="h-2.5 w-2.5 stroke-[3]" /> : step.num}
+                  </span>
+                  <span>{step.label}</span>
+                </button>
+                {idx < flowSteps.length - 1 && (
+                  <ArrowRight
+                    className={`h-3 w-3 shrink-0 ${
+                      isDay ? "text-[#94a3b8]" : "text-slate-600"
+                    }`}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </nav>
+      )}
+
+      <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0 flex-1">
         <p
           className={`font-mono text-[11px] font-medium uppercase tracking-[0.14em] ${
@@ -195,6 +264,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
               const nextLabel: Record<PlanStageKey, string> = {
                 clarify: "Jalankan",
                 prd: "Lanjutkan ke PRD",
+                blueprint: "Lanjutkan ke Blueprint & SOP",
                 roadmap: "Lanjutkan ke Roadmap",
                 tasks: "Lanjutkan ke Tasks"
               };
@@ -211,6 +281,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
             })()
           )
         ) : null}
+      </div>
       </div>
     </div>
   );
