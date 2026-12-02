@@ -91,6 +91,9 @@ test("checkpoint resumes only missing sections after invalid JSON and invalidate
     assert.deepEqual(merged.api_contracts,sample.api_contracts);
     assert.deepEqual(merged.features,sample.features);
     assert.throws(() => readPrdSection(1,{}));
+    assert.throws(() => readPrdSection(0, { features: sample.features }),
+      /bagian 2 \(Fitur MVP\).*1 \(Tujuan produk\)/);
+    assert.deepEqual(readPrdSection(0, sample), readPrdSection(0, merged));
   } finally { Reflect.deleteProperty(globalThis,"sessionStorage"); }
 });
 

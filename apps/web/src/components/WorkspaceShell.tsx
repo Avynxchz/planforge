@@ -1799,7 +1799,14 @@ export function WorkspaceShell() {
                     }}
                   />
 
-                  {studioTab === "prd" && !runningStage && plan.id && <PrdRecovery key={plan.id} plan={plan} onResume={() => void runPipelineFrom("prd", plan, byok, true)} />}
+                  {studioTab === "prd" && !runningStage && plan.id && (
+                    <PrdRecovery
+                      key={plan.id}
+                      plan={plan}
+                      onLocalSave={() => setRunError(prev => prev?.stage === "prd" ? null : prev)}
+                      onResume={() => void runPipelineFrom("prd", plan, byok, true)}
+                    />
+                  )}
                   {/* Non-blocking Error Recovery Banner (NEVER hides completed Brief/PRD/Roadmap tabs!) */}
                   {runError && (
                     <div

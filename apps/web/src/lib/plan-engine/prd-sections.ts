@@ -15,6 +15,12 @@ export function readPrdSection(index: number, raw: unknown): Partial<PrdDoc> {
     throw new Error("Bagian PRD tidak valid.");
   }
   const record = raw as Record<string, unknown>;
+  if (!section.fields.some(key => Object.hasOwn(record, key))) {
+    const other = PRD_SECTIONS.find(candidate => candidate.fields.every(key => Object.hasOwn(record, key)));
+    if (other) {
+      throw new Error(`JSON ini untuk bagian ${PRD_SECTIONS.indexOf(other) + 1} (${other.label}). Bagian aktif adalah ${index + 1} (${section.label}). Tempel JSON untuk ${section.label} terlebih dahulu.`);
+    }
+  }
   const fields = section.fields.map(key => {
     if (!Object.hasOwn(record, key)) throw new Error("Field PRD belum diisi: " + key);
     const value = PrdDocSchema.shape[key].parse(record[key]);

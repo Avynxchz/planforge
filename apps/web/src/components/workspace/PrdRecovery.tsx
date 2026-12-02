@@ -4,54 +4,89 @@ import { useEffect, useState } from "react";
 import type { ActivePlanRecord } from "../types";
 import { extractJson } from "../../lib/plan-engine/normalize";
 import { PRD_SECTIONS, readPrdSection } from "../../lib/plan-engine/prd-sections";
-import { checkpointKey, loadPrdCheckpoint } from "./prd-checkpoint";
+import { checkpointKey, loadPrdCheckpoint, type PrdCheckpoint } from "./prd-checkpoint";
 
-export function PrdRecovery({ plan, onResume }: { plan: ActivePlanRecord; onResume: () => void }) {
-  const [raw, setRaw] = useState("");
-  const [original, setOriginal] = useState("");
-  const [index, setIndex] = useState(-1);
+interface RecoveryProps {
+  plan: ActivePlanRecord;
+  onResume: () => void;
+  onLocalSave: () => void;
+}
+
+const button = "rounded-full border border-[var(--pf-border-strong)] px-3.5 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2";
+
+export function PrdRecovery({ plan, onResume, onLocalSave }: RecoveryProps) {
+  const [draft, setDraft] = useState<PrdCheckpoint | null>(null);
+  useEffect(() => { setDraft(loadPrdCheckpoint(plan)); }, [plan]);
+  if (!draft || (!draft.parts.length && draft.raw === undefined)) return null;
+
+  const index = draft.parts.length;
+  const current = PRD_SECTIONS[index];
+  function accept(raw: string) {
+    const latest = loadPrdCheckpoint(plan);
+    if (latest.context !== draft?.context || latest.parts.length !== index) {
+      setDraft(latest);
+      throw new Error("Progres sudah berubah. Periksa bagian aktif.");
+    }
+    const part = readPrdSection(index, extractJson(raw));
+    const next = { context: latest.context, parts: [...latest.parts, part] };
+    sessionStorage.setItem(checkpointKey(plan), JSON.stringify(next));
+    setDraft(next);
+    onLocalSave();
+  }
+
+  return <section aria-label="Pemulihan PRD" className="mb-4 grid gap-3 rounded-2xl border border-[var(--pf-border)] bg-[var(--pf-surface-elevated)] p-5 text-[var(--pf-text)]">
+    <div aria-live="polite">
+      <p className="text-xs font-medium text-[var(--pf-text-muted)]">{index}/{PRD_SECTIONS.length} bagian tersimpan di tab ini</p>
+      <h2 className="mt-1 text-base font-semibold">{current
+        ? `Bagian ${index + 1} dari ${PRD_SECTIONS.length} · ${current.label}`
+        : "Semua bagian siap disatukan"}</h2>
+    </div>
+    {current && <SectionEditor key={JSON.stringify([draft.context, index, draft.raw])}
+      index={index} original={draft.raw} onAccept={accept} />}
+    <button type="button" className={button + " justify-self-start"} onClick={onResume}>Lanjutkan planning dengan AI</button>
+  </section>;
+}
+
+function SectionEditor({ index, original, onAccept }: {
+  index: number;
+  original?: string;
+  onAccept: (raw: string) => void;
+}) {
+  const [raw, setRaw] = useState(original || "");
   const [error, setError] = useState("");
-  useEffect(() => {
-    const draft = loadPrdCheckpoint(plan);
-    setIndex(draft.parts.length || draft.raw ? draft.parts.length : -1);
-    setRaw(draft.raw || "");
-    setOriginal(draft.raw || "");
-    setError("");
-  }, [plan]);
-  if (index < 0) return null;
+  const section = PRD_SECTIONS[index];
 
-  function accept() {
+  function downloadOriginal() {
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(new Blob([original || ""], { type: "text/plain" }));
+    link.href = url;
+    link.download = "prd-" + section.id + ".txt";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function validate() {
     try {
-      const draft = loadPrdCheckpoint(plan);
-      if (index !== draft.parts.length) throw new Error("Checkpoint sudah berubah.");
-      draft.parts.push(readPrdSection(index, extractJson(raw)));
-      delete draft.raw;
-      sessionStorage.setItem(checkpointKey(plan), JSON.stringify(draft));
-      setOriginal("");
-      setIndex(draft.parts.length);
-      setError("");
+      onAccept(raw);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
   }
 
-  return <section className="mb-4 grid gap-2 rounded-xl border border-current/15 p-4">
-    <strong>Progres PRD · {index}/{PRD_SECTIONS.length} bagian tersimpan di tab ini</strong>
-    {original && <>
-      <label>Periksa atau perbaiki JSON bagian {PRD_SECTIONS[index]?.label}
-        <span className="block text-sm">Kolom wajib di objek JSON ini: {PRD_SECTIONS[index]?.fields.join(", ")}.</span>
-        <textarea className="block w-full rounded border p-2 font-mono text-xs text-slate-900" rows={5} value={raw} onChange={e => setRaw(e.target.value)} />
-      </label>
-      <div className="flex flex-wrap gap-4"><button type="button" onClick={() => {
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(new Blob([original], { type: "text/plain" }));
-        a.download = "prd-" + PRD_SECTIONS[index].id + ".txt";
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      }}>Unduh respons asli</button>
-      <button type="button" onClick={accept}>Validasi dan simpan lokal</button></div>
-      {error && <p role="alert">{error}</p>}
-    </>}
-    <button type="button" className="justify-self-start underline" onClick={onResume}>{original ? "Coba ulang bagian ini" : "Lanjutkan PRD"}</button>
-  </section>;
+  return <>
+    <label className="grid gap-1 text-sm">
+      <span>JSON untuk {section.label}</span>
+      <span className="text-xs text-[var(--pf-text-muted)]">Kolom wajib: {section.fields.join(", ")}</span>
+      <textarea rows={6} spellCheck={false} value={raw}
+        aria-invalid={Boolean(error)} aria-describedby={error ? "prd-recovery-error" : undefined}
+        onChange={event => { setRaw(event.target.value); setError(""); }}
+        className="mt-1 w-full rounded-lg border border-[var(--pf-border-strong)] bg-[var(--pf-surface-elevated)] p-3 font-mono text-sm text-[var(--pf-text)] caret-current focus-visible:outline-2 focus-visible:outline-offset-2" />
+    </label>
+    {error && <p id="prd-recovery-error" role="alert" className="text-sm font-medium text-[var(--pf-text)]">{error}</p>}
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" disabled={!raw.trim()} onClick={validate}
+        className={button + " bg-[var(--pf-accent)] text-[var(--pf-accent-fg)] disabled:opacity-60"}>Validasi dan simpan lokal</button>
+      {original && <button type="button" className={button} onClick={downloadOriginal}>Unduh respons asli</button>}
+    </div>
+  </>;
 }
