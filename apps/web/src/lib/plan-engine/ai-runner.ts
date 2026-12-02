@@ -14,6 +14,8 @@ import { extractJson, formatValidationError } from "./normalize.ts";
 import type { PromptMessage } from "./prompts.ts";
 
 export interface AiExecutionOptions {
+  enforceTokenLimit?: boolean;
+  recoverInvalidJson?: boolean;
   provider: string;
   baseUrl?: string;
   apiKey?: string;
@@ -176,6 +178,29 @@ function createAbortCoordinator(externalSignal?: AbortSignal) {
   };
 }
 
+export class IncompleteJsonError extends Error {
+  raw: string;
+  constructor(message: string, raw: string) {
+    super(message);
+    this.raw = raw;
+  }
+}
+
+export class ProviderQuotaError extends Error {
+  status: number;
+  retryAfter: string | null;
+  constructor(response: Response, message: string) {
+    super(message);
+    this.status = response.status;
+    this.retryAfter = response.headers.get("retry-after");
+  }
+}
+
+function upstreamError(response: Response, detail: string, provider: ProviderId) {
+  const message = diagnoseUpstreamError(response.status, detail.slice(0, 260), provider);
+  return [402, 429].includes(response.status) ? new ProviderQuotaError(response, message) : new Error(message);
+}
+
 async function callUpstreamOnce(
   messages: PromptMessage[],
   opts: AiExecutionOptions
@@ -237,10 +262,10 @@ async function callUpstreamOnce(
           );
           if (!res.ok) {
             const retryTxt = await res.text().catch(() => "");
-            throw new Error(diagnoseUpstreamError(res.status, retryTxt.slice(0, 260), provider));
+            throw upstreamError(res, retryTxt.slice(0, 260), provider);
           }
         } else {
-          throw new Error(diagnoseUpstreamError(res.status, txt.slice(0, 260), provider));
+          throw upstreamError(res, txt.slice(0, 260), provider);
         }
       }
       const data = (await res.json()) as {
@@ -318,11 +343,11 @@ async function callUpstreamOnce(
       const badStream = useStream && /stream/i.test(errTxt);
       const badMaxTokens =
         Boolean(opts.maxTokens) && /max_tokens|max_completion_tokens|maximum.*token/i.test(errTxt);
-      if (badEffort || badJson || badStream || badMaxTokens) {
+      if (badEffort || badJson || badStream || (badMaxTokens && !opts.recoverInvalidJson && !opts.enforceTokenLimit)) {
         if (badEffort) useEffort = false;
         if (badJson) useJson = false;
         if (badStream) useStream = false;
-        if (badMaxTokens) maxTokensOverride = null;
+        if (badMaxTokens && !opts.recoverInvalidJson && !opts.enforceTokenLimit) maxTokensOverride = null;
         guard.resetIdle();
         res = await safeUpstreamFetch(
           `${cleanBase}/chat/completions`,
@@ -336,7 +361,7 @@ async function callUpstreamOnce(
           provider
         );
       } else {
-        throw new Error(diagnoseUpstreamError(res.status, errTxt.slice(0, 260), provider));
+        throw upstreamError(res, errTxt.slice(0, 260), provider);
       }
     }
 
@@ -349,7 +374,7 @@ async function callUpstreamOnce(
       } catch {
         // keep raw
       }
-      throw new Error(diagnoseUpstreamError(res.status, detail, provider));
+      throw upstreamError(res, detail, provider);
     }
 
     const contentType = (res.headers.get("content-type") || "").toLowerCase();
@@ -361,6 +386,7 @@ async function callUpstreamOnce(
         );
       }
       if (streamed.finishReason === "length") {
+        if (opts.recoverInvalidJson) throw new IncompleteJsonError("Keluaran bagian PRD terpotong.", streamed.text);
         throw new Error(
           "Keluaran model terpotong batas token (finish_reason=length). Pilih model dengan output token lebih besar."
         );
@@ -390,6 +416,7 @@ async function callUpstreamOnce(
     };
     const choice = data.choices?.[0];
     if (choice?.finish_reason === "length") {
+      if (opts.recoverInvalidJson) throw new IncompleteJsonError("Keluaran bagian PRD terpotong.", choice.message?.content || "");
       throw new Error(
         "Keluaran model terpotong batas token (finish_reason=length). Pilih model dengan output token lebih besar."
       );
@@ -428,6 +455,7 @@ async function callUpstreamOnce(
         `Batas waktu total 360 detik tercapai saat menunggu "${opts.model}". Coba pilih model lebih cepat.`
       );
     }
+    if (err instanceof IncompleteJsonError || err instanceof ProviderQuotaError) throw err;
     if (err instanceof Error && err.name === "AbortError") {
       throw new Error(`Koneksi ke model "${opts.model}" terputus (timeout/dibatalkan).`);
     }
@@ -460,6 +488,7 @@ export async function runAiJsonStage<T = unknown>(
       throw err;
     }
     const errMsg = formatValidationError(err);
+    if (opts.recoverInvalidJson) throw new IncompleteJsonError(errMsg, first.text);
     const retryMessages: PromptMessage[] = [
       ...messages,
       { role: "assistant", content: first.text.slice(0, 12000) },

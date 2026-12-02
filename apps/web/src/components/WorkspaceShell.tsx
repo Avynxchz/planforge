@@ -134,6 +134,11 @@ import type {
   StudioTab
 } from "./types";
 
+import { PRD_SECTIONS } from "../lib/plan-engine/prd-sections";
+import { PlanningRouter } from "../lib/plan-engine/connection-pool";
+import { generatePrdSections, checkpointKey } from "./workspace/prd-checkpoint";
+import { PrdRecovery } from "./workspace/PrdRecovery";
+
 export function WorkspaceShell() {
   const { theme, toggleTheme } = usePlanForgeTheme();
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -214,6 +219,7 @@ export function WorkspaceShell() {
             provider: nextProv,
             baseUrl: nextBase,
             reasoningEffort: saved.reasoningEffort || prev.reasoningEffort,
+            outputLimit: Number.isInteger(saved.outputLimit) && saved.outputLimit > 0 ? saved.outputLimit : undefined,
             interactiveClarify: saved.interactiveClarify !== false,
             stageModels: saved.stageModels
               ? {
@@ -242,6 +248,7 @@ export function WorkspaceShell() {
             provider: byok.provider,
             baseUrl: byok.baseUrl,
             reasoningEffort: byok.reasoningEffort,
+            outputLimit: byok.outputLimit,
             interactiveClarify: byok.interactiveClarify,
             stageModels: byok.stageModels
           })
@@ -252,7 +259,7 @@ export function WorkspaceShell() {
       }
     }, 350);
     return () => clearTimeout(timer);
-  }, [byok.provider, byok.baseUrl, byok.reasoningEffort, byok.interactiveClarify, byok.stageModels]);
+  }, [byok.provider, byok.baseUrl, byok.reasoningEffort, byok.outputLimit, byok.interactiveClarify, byok.stageModels]);
 
   const refreshSessions = useCallback(async () => {
     try {
@@ -534,6 +541,7 @@ export function WorkspaceShell() {
     currentPlan: ActivePlanRecord,
     activeByok: ByokConfig,
     signal: AbortSignal,
+    router: PlanningRouter,
     opts?: { milestoneIndex?: number; progressMsg?: string; isLastChunk?: boolean }
   ): Promise<ActivePlanRecord> {
     setRunningStage(stage);
@@ -552,20 +560,19 @@ export function WorkspaceShell() {
       activeByok.stageModels.prd ||
       "";
 
-    const res = await fetch("/api/plan/generate", {
+    let progress = opts?.progressMsg || labelMap[stage];
+    const primary = { provider: activeByok.provider, baseUrl: activeByok.baseUrl, apiKey: activeByok.apiKey, model: stageModel };
+    const send = (connection: typeof primary, prdParts?: unknown[]) => fetch("/api/plan/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal,
       body: JSON.stringify({
-        stage,
-        sessionId: currentPlan.id || undefined,
-        provider: activeByok.provider,
-        baseUrl: activeByok.baseUrl,
-        apiKey: activeByok.apiKey,
-        model: stageModel,
-        maxTokens: 12288,
+        stage, sessionId: currentPlan.id, ...connection,
+        maxTokens: activeByok.outputLimit || (prdParts ? 4096 : 12288),
+        enforceTokenLimit: Boolean(activeByok.outputLimit),
+        prdParts,
         reasoningEffort: activeByok.reasoningEffort,
-        ...(typeof opts?.milestoneIndex === "number" ? { milestoneIndex: opts.milestoneIndex } : {}),
+        milestoneIndex: opts?.milestoneIndex,
         config: {
           idea: currentPlan.idea,
           projectName: currentPlan.title === "Sesi baru" ? "" : currentPlan.title,
@@ -584,6 +591,16 @@ export function WorkspaceShell() {
         }
       })
     });
+    const generate = (prdParts?: unknown[]) => {
+      if (prdParts?.length === PRD_SECTIONS.length) return send(primary, prdParts);
+      return router.request(primary, activeByok.backups || [], activeByok.routingMode || "primary",
+        connection => send(connection, prdParts), label => setRunProgressMsg(progress + " · " + label));
+    };
+    const sliced = stage === "prd" && activeByok.provider !== "demo";
+    const res = sliced ? await generatePrdSections(currentPlan, generate, message => {
+      progress = message;
+      setRunProgressMsg(message);
+    }) : await generate();
 
     const rawText = await res.text();
     let data: {
@@ -611,6 +628,7 @@ export function WorkspaceShell() {
       throw new Error(data.error || `Tahap ${stage} gagal (HTTP ${res.status})`);
     }
 
+    if (sliced) sessionStorage.removeItem(checkpointKey(currentPlan));
     const nextPrd = data.bundle?.prd || data.prd || currentPlan.prd;
     const isDoneAll = stage === "tasks" && opts?.isLastChunk !== false;
     const updated: ActivePlanRecord = {
@@ -674,6 +692,7 @@ export function WorkspaceShell() {
       ? [startStage]
       : ["clarify", "prd", "blueprint", "roadmap", "tasks"];
     const startIdx = opts?.singleStageOnly ? 0 : Math.max(0, stages.indexOf(startStage));
+    const router = new PlanningRouter();
     let activeStage: PlanStageKey = startStage;
 
     try {
@@ -690,7 +709,7 @@ export function WorkspaceShell() {
           const milestones = current.roadmap.milestones;
           for (let mIdx = 0; mIdx < milestones.length; mIdx++) {
             const ms = milestones[mIdx];
-            current = await callStageApi("tasks", current, activeByok, ctrl.signal, {
+            current = await callStageApi("tasks", current, activeByok, ctrl.signal, router, {
               milestoneIndex: mIdx,
               isLastChunk: mIdx === milestones.length - 1,
               progressMsg: `Menyusun Resep Task Milestone ${mIdx + 1}/${milestones.length}: ${ms.title}...`
@@ -700,7 +719,7 @@ export function WorkspaceShell() {
           continue;
         }
 
-        current = await callStageApi(st, current, activeByok, ctrl.signal);
+        current = await callStageApi(st, current, activeByok, ctrl.signal, router);
         if (st === "clarify") {
           setStudioTab("brief");
           if (
@@ -825,6 +844,7 @@ export function WorkspaceShell() {
         showToast("Pipeline dihentikan. Tahap yang sudah selesai tetap tersimpan.");
       } else {
         const message = err instanceof Error ? err.message : String(err);
+        if (activeStage === "prd") setStudioTab("prd");
         setRunError({ stage: activeStage, message });
       }
     } finally {
@@ -1446,8 +1466,10 @@ export function WorkspaceShell() {
     } catch {
       // proceed clearing local client session state even if offline
     }
+    abortRef.current?.abort();
+    Object.keys(sessionStorage).filter(key => key.startsWith("pf:prd-parts:")).forEach(key => sessionStorage.removeItem(key));
     setUser(null);
-    setByok((prev) => ({ ...prev, savedKeyHints: {} }));
+    setByok((prev) => ({ ...prev, backups: [], routingMode: "primary", savedKeyHints: {} }));
     setPlan(makeBlankPlan(""));
     setChatMessages([]);
     setRevisions([]);
@@ -1777,6 +1799,7 @@ export function WorkspaceShell() {
                     }}
                   />
 
+                  {studioTab === "prd" && !runningStage && plan.id && <PrdRecovery key={plan.id} plan={plan} onResume={() => void runPipelineFrom("prd", plan, byok, true)} />}
                   {/* Non-blocking Error Recovery Banner (NEVER hides completed Brief/PRD/Roadmap tabs!) */}
                   {runError && (
                     <div

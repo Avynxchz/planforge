@@ -1,3 +1,4 @@
+import { PRD_SECTIONS } from "./prd-sections.ts";
 import { detectDomainPack, getDomainPack } from "./domains.ts";
 import { getStarterBlueprint } from "./starters.ts";
 import type {
@@ -358,6 +359,24 @@ const COMPACT_SCHEMAS = {
     ]
   }
 };
+
+export function buildPrdSectionPrompt(cfg: PlanConfig, docs: PlanBundle, index: number, accepted: object): PromptMessage[] {
+  const section = PRD_SECTIONS[index];
+  const domain = getDomainPack(detectDomainPack(cfg.idea, cfg.constraints, cfg.domainPack));
+  const scope = estimateScopeProfile(domain.id, cfg);
+  const schema = Object.fromEntries(section.fields.map(key => [key, COMPACT_SCHEMAS.prd[key]]));
+  return [
+    { role: "system", content: buildMasterSystemPrompt(cfg) },
+    { role: "user", content: [
+      buildBriefContext(cfg), "Discovery decisions: " + JSON.stringify(docs.brief),
+      "Accepted PRD context: " + JSON.stringify(accepted),
+      ...domain.prdGuidance,
+      "Generate ONLY the fields in this section schema. Preserve accepted names, IDs, scope and user answers. Use concise field values and observable acceptance criteria.",
+      'Scale: ' + scope.label + ', features ' + scope.featuresRange + ', requirements ' + scope.requirementsRange + ', NFRs ' + scope.nonFunctionalRange + '.',
+      section.label, JSON.stringify(schema)
+    ].join("\n") }
+  ];
+}
 
 export function buildStagePrompt(
   stage: PlanStageKey,

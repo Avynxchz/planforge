@@ -340,6 +340,7 @@ function classifyHostSafety(rawHost: string): "public" | "loopback" | "metadata"
 export function validateBaseUrl(rawUrl: string, provider: ProviderId): string {
   if (provider === "demo") return "demo";
   const trimmed = String(rawUrl || "").trim().replace(/\/+$/, "");
+  if (provider === "custom" && !trimmed) throw new Error("Isi Base URL gateway OpenAI-compatible.");
   const fallback = PROVIDERS[provider].baseUrl;
   const candidate = trimmed && trimmed !== "demo" ? trimmed : fallback;
   let parsed: URL;

@@ -34,6 +34,7 @@ import {
   type ProviderId
 } from "@/lib/ai/providers";
 import type { PlanForgeTheme } from "@/lib/theme-context";
+import { GenerationRouting } from "./byok/GenerationRouting";
 import { ByokModelCatalog, type ProbeEntry } from "./byok/ByokModelCatalog";
 import type { AuthUser, ByokConfig, ReasoningEffort, StageKey } from "./types";
 
@@ -66,6 +67,7 @@ const QUICK_PROVIDERS: Array<{ id: ProviderId; shortLabel: string }> = [
   { id: "groq", shortLabel: "Groq" },
   { id: "deepseek", shortLabel: "DeepSeek" },
   { id: "ollama", shortLabel: "Ollama" },
+  { id: "custom", shortLabel: "Gateway / 9Router" },
   { id: "demo", shortLabel: "Demo" }
 ];
 
@@ -339,9 +341,9 @@ export function ByokModal({
     const defaultModel = curated[0]?.id || "";
     const existingDetected = detectProviderFromKey(keyDraft);
     const shouldClearKey =
-      !keepKey && Boolean(existingDetected) && existingDetected !== nextProvider;
+      !keepKey && nextProvider !== config.provider && (nextProvider === "custom" || config.provider === "custom" || Boolean(existingDetected && existingDetected !== nextProvider));
     const nextKey = shouldClearKey ? "" : keyDraft;
-    const nextBase = PROVIDERS[nextProvider].baseUrl;
+    const nextBase = nextProvider === "custom" ? "" : PROVIDERS[nextProvider].baseUrl;
 
     setKeyDraft(nextKey);
     setBaseUrlDraft(nextBase);
@@ -1112,6 +1114,7 @@ export function ByokModal({
                   </div>
                 </div>
 
+                {config.provider !== "demo" && <GenerationRouting config={config} onChange={onChange} inputClass={inputCls} />}
                 {/* Action Pills Row */}
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <button

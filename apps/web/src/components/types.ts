@@ -84,6 +84,9 @@ export interface ActivePlanRecord {
 }
 
 export interface ByokConfig {
+  routingMode?: import("../lib/plan-engine/connection-pool").RoutingMode;
+  backups?: import("../lib/plan-engine/connection-pool").BackupConnection[];
+  outputLimit?: number;
   provider: ProviderId;
   baseUrl: string;
   apiKey: string;
