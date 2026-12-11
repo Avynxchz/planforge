@@ -18,7 +18,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles
-} from "lucide-react";
+} from "./StudioIcons";
 import { buildErdMermaid } from "@/lib/plan-engine/mermaid";
 import type { PrdDoc } from "@/lib/plan-engine/schema";
 import {
@@ -46,16 +46,16 @@ interface BlueprintSopViewProps {
 
 function methodBadgeClass(method: string, isDay: boolean): string {
   if (isDay) {
-    if (method === "GET") return "border-emerald-200 bg-emerald-50 text-emerald-700";
-    if (method === "POST") return "border-blue-200 bg-blue-50 text-[#1d4ed8]";
-    if (method === "PUT" || method === "PATCH") return "border-amber-200 bg-amber-50 text-amber-800";
-    if (method === "DELETE") return "border-rose-200 bg-rose-50 text-rose-700";
+    if (method === "GET") return "border-emerald-200 bg-emerald-50 text-slate-700";
+    if (method === "POST") return "border-blue-200 bg-blue-50 text-slate-700";
+    if (method === "PUT" || method === "PATCH") return "border-amber-200 bg-amber-50 text-slate-800";
+    if (method === "DELETE") return "border-rose-200 bg-rose-50 text-slate-700";
     return "border-[#0f172a]/10 bg-[#f1f5f9] text-[#334155]";
   }
-  if (method === "GET") return "border-emerald-400/30 bg-emerald-500/14 text-emerald-300";
-  if (method === "POST") return "border-sky-400/30 bg-sky-500/14 text-sky-300";
-  if (method === "PUT" || method === "PATCH") return "border-amber-400/30 bg-amber-500/14 text-amber-300";
-  if (method === "DELETE") return "border-rose-400/30 bg-rose-500/14 text-rose-300";
+  if (method === "GET") return "border-emerald-400/30 bg-emerald-500/14 text-slate-300";
+  if (method === "POST") return "border-sky-400/30 bg-sky-500/14 text-slate-300";
+  if (method === "PUT" || method === "PATCH") return "border-amber-400/30 bg-amber-500/14 text-slate-300";
+  if (method === "DELETE") return "border-rose-400/30 bg-rose-500/14 text-slate-300";
   return "border-white/15 bg-white/10 text-white";
 }
 
@@ -130,8 +130,8 @@ export const BlueprintSopView = memo(function BlueprintSopView({
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold ${
                   isDay
-                    ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
-                    : "border-sky-400/30 bg-sky-500/12 text-sky-300"
+                    ? "border-blue-200 bg-blue-50 text-slate-700"
+                    : "border-sky-400/30 bg-sky-500/12 text-slate-300"
                 }`}
               >
                 <Database className="h-3 w-3" />
@@ -141,8 +141,8 @@ export const BlueprintSopView = memo(function BlueprintSopView({
                 <span
                   className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-medium ${
                     isDay
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
+                      ? "border-emerald-200 bg-emerald-50 text-slate-700"
+                      : "border-emerald-400/25 bg-emerald-500/12 text-slate-300"
                   }`}
                 >
                   <ShieldCheck className="h-3 w-3" />
@@ -153,11 +153,11 @@ export const BlueprintSopView = memo(function BlueprintSopView({
                 className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-medium ${
                   hasRichSop
                     ? isDay
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-emerald-400/30 bg-emerald-500/12 text-emerald-300"
+                      ? "border-emerald-200 bg-emerald-50 text-slate-700"
+                      : "border-emerald-400/30 bg-emerald-500/12 text-slate-300"
                     : isDay
-                      ? "border-amber-200 bg-amber-50 text-amber-800"
-                      : "border-amber-400/30 bg-amber-500/12 text-amber-300"
+                      ? "border-amber-200 bg-amber-50 text-slate-800"
+                      : "border-amber-400/30 bg-amber-500/12 text-slate-300"
                 }`}
               >
                 <Sparkles className="h-3 w-3" />
@@ -183,7 +183,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
                   : "border-white/15 bg-white/[0.06] text-white hover:bg-white/12"
               }`}
             >
-              {copiedSop ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedSop ? <Check className="h-3.5 w-3.5 text-slate-500" /> : <Copy className="h-3.5 w-3.5" />}
               <span>{copiedSop ? "SOP Tersalin!" : "Salin SOP (.md)"}</span>
             </button>
 
@@ -220,15 +220,15 @@ export const BlueprintSopView = memo(function BlueprintSopView({
           <div
             className={`mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 ${
               isDay
-                ? "border-amber-200 bg-amber-50/85 text-amber-950"
-                : "border-amber-400/25 bg-amber-500/[0.08] text-amber-100"
+                ? "border-amber-200 bg-amber-50/85 text-slate-950"
+                : "border-amber-400/25 bg-amber-500/[0.08] text-slate-100"
             }`}
           >
             <div className="flex min-w-0 flex-1 items-start gap-2.5 text-xs">
-              <Sparkles className={`mt-0.5 h-4 w-4 shrink-0 ${isDay ? "text-amber-600" : "text-amber-300"}`} />
+              <Sparkles className={`mt-0.5 h-4 w-4 shrink-0 ${isDay ? "text-slate-600" : "text-slate-300"}`} />
               <div>
                 <strong className="font-semibold">Rencana ini dibuat sebelum standar Blueprint SOP 7 Pilar V3.</strong>
-                <p className={`mt-0.5 leading-relaxed ${isDay ? "text-amber-900/80" : "text-amber-200/80"}`}>
+                <p className={`mt-0.5 leading-relaxed ${isDay ? "text-slate-900/80" : "text-slate-200/80"}`}>
                   Arsitektur, Tech Stack, Skema Data/ERD, API Contracts, Risiko, dan Struktur Folder tetap tampil utuh di bawah. Klik tombol di samping untuk memperkaya dokumen dengan 7 Pilar Pro-Builder SOP tanpa menghapus PRD atau Tasks yang sudah ada.
                 </p>
               </div>
@@ -239,7 +239,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
                 disabled={runningBlueprint}
                 onClick={onRegenerateBlueprint}
                 className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition disabled:opacity-45 ${
-                  isDay ? "bg-amber-900 text-white hover:bg-amber-950" : "bg-amber-300 text-[#1c1304] hover:bg-amber-200"
+                  isDay ? "bg-amber-900 text-white hover:bg-amber-950" : "bg-amber-300 text-slate-950 hover:bg-amber-200"
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
@@ -255,7 +255,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
         <section className={`${cardCls} rounded-[22px] p-5 sm:p-6`}>
           <div className="mb-4 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Layers className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-sky-300"}`} />
+              <Layers className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
               <h3 className={`text-sm font-semibold ${headingCls}`}>
                 1. Keputusan Tech Stack &amp; Alternatif yang Ditolak
               </h3>
@@ -264,7 +264,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
           </div>
 
           {prd.tech_stack.length > 0 && (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3">
               {prd.tech_stack.map((ts, idx) => {
                 const logo = resolveStackLogo(ts.decision, ts.layer, isDay);
                 return (
@@ -285,13 +285,13 @@ export const BlueprintSopView = memo(function BlueprintSopView({
                             className="h-full w-full object-contain"
                           />
                         ) : (
-                          <Layers className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-sky-300"}`} />
+                          <Layers className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                         )}
                       </span>
                       <div className="min-w-0 flex-1">
                         <span
                           className={`font-mono text-[10px] font-semibold uppercase tracking-[0.08em] ${
-                            isDay ? "text-[#1d4ed8]" : "text-sky-300"
+                            isDay ? "text-slate-700" : "text-slate-300"
                           }`}
                         >
                           {ts.layer}
@@ -328,7 +328,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
         <section className={`${cardCls} rounded-[22px] p-5 sm:p-6`}>
           <div className="mb-4 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Lock className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-emerald-300"}`} />
+              <Lock className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
               <h3 className={`text-sm font-semibold ${headingCls}`}>
                 2. Skema Data, ERD Interaktif &amp; Gembok Constraint Anti-Bentrok
               </h3>
@@ -351,7 +351,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
           )}
 
           {prd.data_schema.length > 0 && (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3">
               {prd.data_schema.map((entity, idx) => (
                 <div key={idx} className={`rounded-2xl border p-4 ${subBoxCls}`}>
                   <div className="flex items-baseline justify-between gap-2">
@@ -368,7 +368,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
                         }`}
                       >
                         <span className="font-mono font-semibold">{f.name}</span>
-                        <span className={`font-mono text-[10px] ${isDay ? "text-[#1d4ed8]" : "text-sky-300"}`}>
+                        <span className={`font-mono text-[10px] ${isDay ? "text-slate-700" : "text-slate-300"}`}>
                           {f.type}
                           {f.constraints ? ` · ${f.constraints}` : ""}
                         </span>
@@ -381,7 +381,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
           )}
 
           {prd.local_storage_schema.length > 0 && (
-            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="mt-3 grid grid-cols-1 gap-3">
               {prd.local_storage_schema.map((ls, idx) => (
                 <div key={idx} className={`rounded-2xl border p-4 ${subBoxCls}`}>
                   <code className={`font-mono text-xs font-bold ${headingCls}`}>{ls.key}</code>
@@ -389,8 +389,8 @@ export const BlueprintSopView = memo(function BlueprintSopView({
                   <pre
                     className={`mt-2 max-h-40 overflow-auto rounded-xl border p-2.5 font-mono text-[10.5px] ${
                       isDay
-                        ? "border-slate-200 bg-[#0f172a] text-emerald-300"
-                        : "border-white/10 bg-black/50 text-emerald-200"
+                        ? "border-slate-200 bg-[#0f172a] text-slate-300"
+                        : "border-white/10 bg-black/50 text-slate-200"
                     }`}
                   >
                     {prettyJson(ls.sample_json)}
@@ -413,7 +413,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
         <section className={`${cardCls} rounded-[22px] p-5 sm:p-6`}>
           <div className="mb-4 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <GitCommitHorizontal className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-violet-300"}`} />
+              <GitCommitHorizontal className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
               <h3 className={`text-sm font-semibold ${headingCls}`}>
                 3. Aturan Siklus Status (State Machine) &amp; Kontrak Endpoint API
               </h3>
@@ -462,7 +462,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
                   </div>
                   {api.summary && <p className={`mt-2 text-xs leading-relaxed ${mutedCls}`}>{api.summary}</p>}
                   {(api.request_body || api.response_sample) && (
-                    <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="mt-2.5 grid grid-cols-1 gap-2">
                       {api.request_body && (
                         <div className="min-w-0">
                           <span className={`font-mono text-[9.5px] uppercase ${subtleCls}`}>Request</span>
@@ -483,8 +483,8 @@ export const BlueprintSopView = memo(function BlueprintSopView({
                           <pre
                             className={`mt-1 max-h-28 overflow-auto rounded-xl border p-2 font-mono text-[10.5px] ${
                               isDay
-                                ? "border-slate-200 bg-[#0f172a] text-emerald-300"
-                                : "border-white/10 bg-black/50 text-emerald-200"
+                                ? "border-slate-200 bg-[#0f172a] text-slate-300"
+                                : "border-white/10 bg-black/50 text-slate-200"
                             }`}
                           >
                             {prettyJson(api.response_sample)}
@@ -502,11 +502,11 @@ export const BlueprintSopView = memo(function BlueprintSopView({
 
       {/* 5 & 6. UI 5-States Contract + 5 Laws Pro-Builder SOP (2-column bento on desktop) */}
       {(Boolean(sop?.ui_states_contract_md?.trim()) || Boolean(sop?.pro_builder_sop_md?.trim())) && (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5">
           {sop?.ui_states_contract_md?.trim() && (
             <section className={`${cardCls} rounded-[22px] p-5 sm:p-6`}>
               <div className="mb-3.5 flex items-center gap-2">
-                <LayoutGrid className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-sky-300"}`} />
+                <LayoutGrid className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                 <h3 className={`text-sm font-semibold ${headingCls}`}>
                   4. Kontrak 5 Kondisi Layar (UI/UX States)
                 </h3>
@@ -520,7 +520,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
           {sop?.pro_builder_sop_md?.trim() && (
             <section className={`${cardCls} rounded-[22px] p-5 sm:p-6`}>
               <div className="mb-3.5 flex items-center gap-2">
-                <ShieldCheck className={`h-4 w-4 ${isDay ? "text-emerald-600" : "text-emerald-300"}`} />
+                <ShieldCheck className={`h-4 w-4 ${isDay ? "text-slate-600" : "text-slate-300"}`} />
                 <h3 className={`text-sm font-semibold ${headingCls}`}>
                   5. 5 Hukum Wajib SOP Pro-Builder
                 </h3>
@@ -538,7 +538,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
         <section className={`${cardCls} rounded-[22px] p-5 sm:p-6`}>
           <div className="mb-4 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <ShieldAlert className={`h-4 w-4 ${isDay ? "text-rose-600" : "text-rose-300"}`} />
+              <ShieldAlert className={`h-4 w-4 ${isDay ? "text-slate-600" : "text-slate-300"}`} />
               <h3 className={`text-sm font-semibold ${headingCls}`}>
                 6. Simulasi Skenario Jahat / Balapan Data (Conflict Matrix) &amp; Risiko
               </h3>
@@ -555,7 +555,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
           )}
 
           {prd.risks.length > 0 && (
-            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2.5">
               {prd.risks.map((rk, idx) => (
                 <div key={idx} className={`rounded-2xl border p-3.5 ${subBoxCls}`}>
                   <div className="flex items-start justify-between gap-2">
@@ -563,10 +563,10 @@ export const BlueprintSopView = memo(function BlueprintSopView({
                       <AlertTriangle
                         className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
                           rk.impact === "high"
-                            ? "text-rose-500"
+                            ? "text-slate-500"
                             : rk.impact === "medium"
-                              ? "text-amber-500"
-                              : "text-emerald-500"
+                              ? "text-slate-500"
+                              : "text-slate-500"
                         }`}
                       />
                       <strong className={`text-xs font-semibold ${headingCls}`}>{rk.risk}</strong>
@@ -575,15 +575,15 @@ export const BlueprintSopView = memo(function BlueprintSopView({
                       className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9.5px] uppercase ${
                         rk.impact === "high"
                           ? isDay
-                            ? "border-rose-200 bg-rose-50 text-rose-700"
-                            : "border-rose-400/30 bg-rose-500/12 text-rose-300"
+                            ? "border-rose-200 bg-rose-50 text-slate-700"
+                            : "border-rose-400/30 bg-rose-500/12 text-slate-300"
                           : rk.impact === "medium"
                             ? isDay
-                              ? "border-amber-200 bg-amber-50 text-amber-800"
-                              : "border-amber-400/30 bg-amber-500/12 text-amber-300"
+                              ? "border-amber-200 bg-amber-50 text-slate-800"
+                              : "border-amber-400/30 bg-amber-500/12 text-slate-300"
                             : isDay
-                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                              : "border-emerald-400/30 bg-emerald-500/12 text-emerald-300"
+                              ? "border-emerald-200 bg-emerald-50 text-slate-700"
+                              : "border-emerald-400/30 bg-emerald-500/12 text-slate-300"
                       }`}
                     >
                       {rk.impact}
@@ -603,11 +603,11 @@ export const BlueprintSopView = memo(function BlueprintSopView({
 
       {/* 8. Rollback Plan & Folder Structure */}
       {(Boolean(sop?.rollback_plan_md?.trim()) || prd.folder_tree.length > 0) && (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5">
           {sop?.rollback_plan_md?.trim() && (
             <section className={`${cardCls} rounded-[22px] p-5 sm:p-6`}>
               <div className="mb-3.5 flex items-center gap-2">
-                <RotateCcw className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-sky-300"}`} />
+                <RotateCcw className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                 <h3 className={`text-sm font-semibold ${headingCls}`}>
                   7. Rencana Rollback &amp; Pemulihan Aman
                 </h3>
@@ -622,7 +622,7 @@ export const BlueprintSopView = memo(function BlueprintSopView({
             <section className={`${cardCls} rounded-[22px] p-5 sm:p-6`}>
               <div className="mb-3.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <FolderTree className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-emerald-300"}`} />
+                  <FolderTree className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                   <h3 className={`text-sm font-semibold ${headingCls}`}>Peta Struktur Folder</h3>
                 </div>
                 <span className={`inline-flex items-center gap-1 font-mono text-[10.5px] ${subtleCls}`}>

@@ -5,9 +5,11 @@ import {
   buildGlobalKickoffPrompt,
   buildGlobalMcpSnippet,
   buildZeroMcpCliKickoffPrompt,
+  upsertCodexTomlMcpServer,
   type ConnectMode,
   type GlobalIdeTargetStatus,
-  type GlobalMcpStatusReport
+  type GlobalMcpStatusReport,
+  type McpConfigShape
 } from "./connect-bundle.ts";
 
 export {
@@ -47,7 +49,7 @@ function listKnownIdeConfigTargets(homeOverride?: string): Array<{
   key: string;
   label: string;
   configPath: string;
-  shape: "mcpServers" | "mcp" | "servers";
+  shape: McpConfigShape;
 }> {
   const home = homeOverride || os.homedir();
   const appData = homeOverride
@@ -68,6 +70,12 @@ function listKnownIdeConfigTargets(homeOverride?: string): Array<{
       label: "Antigravity IDE",
       configPath: runtimeJoin(home, ".gemini", "antigravity", "mcp_config.json"),
       shape: "mcpServers"
+    },
+    {
+      key: "codex",
+      label: "Codex CLI",
+      configPath: runtimeJoin(home, ".codex", "config.toml"),
+      shape: "toml"
     },
     {
       key: "cursor",
@@ -158,6 +166,41 @@ function isGlobalRouterEntry(entry: unknown): boolean {
   }
 }
 
+function inspectCodexTomlMcp(filePath: string): {
+  hasGlobalRouter: boolean;
+  legacyCount: number;
+} {
+  try {
+    if (!fs.existsSync(filePath)) return { hasGlobalRouter: false, legacyCount: 0 };
+    const raw = fs.readFileSync(filePath, "utf8");
+    const lines = raw.replace(/\r\n/g, "\n").split("\n");
+    let currentKey = "";
+    let inPlanforgeBlock = false;
+    let hasGlobalRouter = false;
+    const legacySet = new Set<string>();
+    for (const line of lines) {
+      const m = /^\s*\[\s*mcp_servers\.([^\]]+?)\s*\]\s*(?:#.*)?$/.exec(line);
+      if (m) {
+        const cleaned = m[1].trim().replace(/^["']|["']$/g, "");
+        currentKey = cleaned.split(".")[0];
+        inPlanforgeBlock = currentKey.toLowerCase() === "planforge";
+        if (LEGACY_SERVER_RE.test(currentKey)) legacySet.add(currentKey);
+        continue;
+      }
+      if (/^\s*\[/.test(line)) {
+        inPlanforgeBlock = false;
+        continue;
+      }
+      if (inPlanforgeBlock && /global-mcp\.mjs/i.test(line)) {
+        hasGlobalRouter = true;
+      }
+    }
+    return { hasGlobalRouter, legacyCount: legacySet.size };
+  } catch {
+    return { hasGlobalRouter: false, legacyCount: 0 };
+  }
+}
+
 export function inspectGlobalMcpStatus(homeOverride?: string): GlobalMcpStatusReport {
   const scriptPath = getGlobalMcpScriptPath(homeOverride);
   const scriptInstalled = fs.existsSync(scriptPath);
@@ -170,6 +213,18 @@ export function inspectGlobalMcpStatus(homeOverride?: string): GlobalMcpStatusRe
   const targets: GlobalIdeTargetStatus[] = listKnownIdeConfigTargets(homeOverride).map((t) => {
     const configExists = fs.existsSync(t.configPath);
     const parentExists = fs.existsSync(path.dirname(t.configPath));
+    if (t.shape === "toml") {
+      const tomlInfo = configExists
+        ? inspectCodexTomlMcp(t.configPath)
+        : { hasGlobalRouter: false, legacyCount: 0 };
+      return {
+        ...t,
+        configExists,
+        parentExists,
+        globalInstalled: scriptInstalled && tomlInfo.hasGlobalRouter,
+        legacyPlanforgeCount: tomlInfo.legacyCount
+      };
+    }
     const doc = configExists ? readJsonObjSafe(t.configPath) : null;
     const map = doc ? getServerMap(doc, t.shape) : {};
     const globalInstalled = scriptInstalled && isGlobalRouterEntry(map.planforge);
@@ -237,6 +292,17 @@ export function installGlobalMcpForIdes(opts?: {
     if (wanted) {
       if (!wanted.has(t.key)) continue;
     } else if (!configExists && !parentExists && t.key !== "agy") {
+      continue;
+    }
+
+    if (t.shape === "toml") {
+      const existingRaw = configExists ? fs.readFileSync(t.configPath, "utf8") : "";
+      const { content, prunedCount } = upsertCodexTomlMcpServer(existingRaw, "planforge", [normScript], {
+        pruneLegacy: Boolean(opts?.pruneLegacy)
+      });
+      fs.mkdirSync(path.dirname(t.configPath), { recursive: true });
+      fs.writeFileSync(t.configPath, content, "utf8");
+      updatedTargets.push({ key: t.key, label: t.label, configPath: t.configPath, prunedCount });
       continue;
     }
 
@@ -337,8 +403,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-const ACTIVE_POINTER_FILE = path.join(os.homedir(), ".planforge", "active-project.json");
+const ROUTER_DIR = path.dirname(fileURLToPath(import.meta.url));
+function resolvePointerFile() {
+  const localSibling = path.join(ROUTER_DIR, "active-project.json");
+  if (fs.existsSync(localSibling)) return localSibling;
+  try {
+    const h = os.homedir();
+    if (h) return path.join(h, ".planforge", "active-project.json");
+  } catch {}
+  return localSibling;
+}
+const ACTIVE_POINTER_FILE = resolvePointerFile();
 const IDLE_REAP_MS = 15 * 60 * 1000;
 
 const PROJECT_DIR_PROP = {
@@ -349,26 +426,42 @@ const PROJECT_DIR_PROP = {
   }
 };
 
+const READ_ONLY_HINT = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false
+};
+const WORKFLOW_MUTATE_HINT = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  openWorldHint: false
+};
+
 const GLOBAL_TOOLS = [
   {
     name: "plan_status",
     description: "Cek status ledger PlanForge, folder proyek aktual, dan progres task.",
-    inputSchema: { type: "object", properties: { ...PROJECT_DIR_PROP } }
+    inputSchema: { type: "object", properties: { ...PROJECT_DIR_PROP } },
+    annotations: { ...READ_ONLY_HINT }
   },
   {
     name: "audit_plan",
     description: "Audit kesehatan plan.json & gates.json sebelum mulai mengerjakan task.",
-    inputSchema: { type: "object", properties: { ...PROJECT_DIR_PROP } }
+    inputSchema: { type: "object", properties: { ...PROJECT_DIR_PROP } },
+    annotations: { ...READ_ONLY_HINT }
   },
   {
     name: "gate_list",
     description: "Daftar gerbang keras (hard checks) dan ritme GILIRAN proyek.",
-    inputSchema: { type: "object", properties: { ...PROJECT_DIR_PROP } }
+    inputSchema: { type: "object", properties: { ...PROJECT_DIR_PROP } },
+    annotations: { ...READ_ONLY_HINT }
   },
   {
     name: "next_task",
     description: "Ambil tepat 1 task berikutnya (atau GILIRAN penuh jika jatuh tempo).",
-    inputSchema: { type: "object", properties: { ...PROJECT_DIR_PROP } }
+    inputSchema: { type: "object", properties: { ...PROJECT_DIR_PROP } },
+    annotations: { ...WORKFLOW_MUTATE_HINT }
   },
   {
     name: "get_task",
@@ -377,7 +470,8 @@ const GLOBAL_TOOLS = [
       type: "object",
       properties: { ...PROJECT_DIR_PROP, id: { type: "string", description: "ID task (mis. T-001)" } },
       required: ["id"]
-    }
+    },
+    annotations: { ...READ_ONLY_HINT }
   },
   {
     name: "mark_done",
@@ -391,7 +485,8 @@ const GLOBAL_TOOLS = [
         verification: { type: "string", description: "Perintah & output verifikasi asli" }
       },
       required: ["id", "verification"]
-    }
+    },
+    annotations: { ...WORKFLOW_MUTATE_HINT }
   },
   {
     name: "verify_status",
@@ -402,7 +497,8 @@ const GLOBAL_TOOLS = [
         ...PROJECT_DIR_PROP,
         jobId: { type: "string", description: "ID job dari mark_done (opsional — kosongkan untuk job terakhir)" }
       }
-    }
+    },
+    annotations: { ...READ_ONLY_HINT }
   },
   {
     name: "mark_blocked",
@@ -415,7 +511,8 @@ const GLOBAL_TOOLS = [
         reason: { type: "string", description: "Alasan kendala eksternal nyata" }
       },
       required: ["id", "reason"]
-    }
+    },
+    annotations: { ...WORKFLOW_MUTATE_HINT }
   },
   {
     name: "mark_failed",
@@ -428,7 +525,8 @@ const GLOBAL_TOOLS = [
         reason: { type: "string", description: "Ringkasan penyebab gagal" }
       },
       required: ["id", "reason"]
-    }
+    },
+    annotations: { ...WORKFLOW_MUTATE_HINT }
   },
   {
     name: "retry_blocked",
@@ -442,7 +540,8 @@ const GLOBAL_TOOLS = [
         verification: { type: "string", description: "Opsional: bukti/perintah verifikasi untuk langsung menjalankan ulang mark_done." }
       },
       required: ["id"]
-    }
+    },
+    annotations: { ...WORKFLOW_MUTATE_HINT }
   },
   {
     name: "doctor",
@@ -451,7 +550,8 @@ const GLOBAL_TOOLS = [
     inputSchema: {
       type: "object",
       properties: { ...PROJECT_DIR_PROP }
-    }
+    },
+    annotations: { ...READ_ONLY_HINT }
   }
 ];
 

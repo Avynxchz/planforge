@@ -271,7 +271,7 @@ kbd,
 }
 
 .pf-text-shimmer-day {
-  background: linear-gradient(90deg, #334155 0%, #0f172a 32%, #2563eb 50%, #0f172a 68%, #334155 100%);
+  background: linear-gradient(90deg, #334155 0%, #0f172a 32%, #64748b 50%, #0f172a 68%, #334155 100%);
   background-size: 220% 100%;
   -webkit-background-clip: text;
   background-clip: text;
@@ -279,13 +279,13 @@ kbd,
   animation: pfTextShimmer 2.6s linear infinite;
 }
 
-@keyframes pfCloudFloat {
+@keyframes pfMarkFloat {
   0%, 100% { transform: translateY(0px); }
   50% { transform: translateY(-5px); }
 }
 
-.pf-cloud-float {
-  animation: pfCloudFloat 4.2s ease-in-out infinite;
+.pf-mark-float {
+  animation: pfMarkFloat 4.2s ease-in-out infinite;
   will-change: transform;
 }
 
@@ -344,7 +344,7 @@ kbd,
   .pf-pulse-ring,
   .pf-slide-next,
   .pf-slide-prev,
-  .pf-cloud-float,
+  .pf-mark-float,
   .pf-agent-dot-pulse,
   .pf-agent-orb-night,
   .pf-agent-orb-day,

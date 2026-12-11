@@ -7,10 +7,17 @@ import {
   KeyRound,
   RefreshCw,
   X
-} from "lucide-react";
-import { formatModelName, PROVIDERS, type ProviderId } from "@/lib/ai/providers";
+} from "./studio/StudioIcons";
+import {
+  formatModelName,
+  isLocalLoopbackUrl,
+  PROVIDERS,
+  type GenerationErrorKind,
+  type ProviderId
+} from "@/lib/ai/providers";
 import { defaultGatesConfig, type ConnectMetaV2, type GatesConfigV2 } from "@/lib/plan-engine/connect-bundle";
 import { applyDiscoveryAnswersV2 } from "@/lib/plan-engine/normalize";
+import { exportFullPlanMarkdown, slugifyProjectName } from "@/lib/plan-engine/studio-helpers";
 import type { BriefDoc, HealthIssue, HealthReport, PlanStageKey, PrdDoc, RoadmapDoc, TaskItem, TasksDoc } from "@/lib/plan-engine/schema";
 import type { StarterBlueprint } from "@/lib/plan-engine/starters";
 import { usePlanForgeTheme } from "@/lib/theme-context";
@@ -128,6 +135,7 @@ import type {
   ByokConfig,
   ChatMessageItem,
   NavSection,
+  PrdDraftSnapshot,
   RevisionItem,
   SessionSummary,
   StageKey,
@@ -136,8 +144,36 @@ import type {
 
 import { PRD_SECTIONS } from "../lib/plan-engine/prd-sections";
 import { PlanningRouter } from "../lib/plan-engine/connection-pool";
-import { generatePrdSections, checkpointKey } from "./workspace/prd-checkpoint";
+import {
+  clearAllPrdCheckpoints,
+  clearPrdCheckpoint,
+  generatePrdSections,
+  loadPrdCheckpoint
+} from "./workspace/prd-checkpoint";
 import { PrdRecovery } from "./workspace/PrdRecovery";
+
+interface RunErrorState {
+  stage: StageKey;
+  message: string;
+  errorKind?: GenerationErrorKind;
+  errorLabel?: string;
+  recoverySteps?: string[];
+  modelRequested?: string;
+  modelUsed?: string;
+  maxTokensSent?: number | null;
+  reasoningEffortSent?: string | null;
+  finishReason?: string;
+  affordableTokens?: number | null;
+  upstreamStatus?: number;
+}
+
+class StageApiError extends Error {
+  meta: Omit<RunErrorState, "stage" | "message">;
+  constructor(message: string, meta: Omit<RunErrorState, "stage" | "message">) {
+    super(message);
+    this.meta = meta;
+  }
+}
 
 export function WorkspaceShell() {
   const { theme, toggleTheme } = usePlanForgeTheme();
@@ -170,7 +206,7 @@ export function WorkspaceShell() {
   const [runningStage, setRunningStage] = useState<StageKey | null>(null);
   const [fixingIssueId, setFixingIssueId] = useState<string | null>(null);
   const [runProgressMsg, setRunProgressMsg] = useState("");
-  const [runError, setRunError] = useState<{ stage: StageKey; message: string } | null>(null);
+  const [runError, setRunError] = useState<RunErrorState | null>(null);
   const [pendingDiscovery, setPendingDiscovery] = useState<BriefDoc | null>(null);
   const [focusFeature, setFocusFeature] = useState<string | null>(null);
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
@@ -178,6 +214,7 @@ export function WorkspaceShell() {
   const [revisions, setRevisions] = useState<RevisionItem[]>([]);
   const [refining, setRefining] = useState(false);
   const [restoringRevId, setRestoringRevId] = useState<string | null>(null);
+  const [downloadingStudioZip, setDownloadingStudioZip] = useState(false);
   const planRef = useRef(plan);
   planRef.current = plan;
   const abortRef = useRef<AbortController | null>(null);
@@ -382,6 +419,7 @@ export function WorkspaceShell() {
           status: next.status,
           brief: next.brief,
           prd: next.prd,
+          ...(next.prdDraft !== undefined ? { prdDraft: next.prdDraft } : {}),
           roadmap: next.roadmap,
           tasks: next.tasks,
           health: next.health,
@@ -470,14 +508,19 @@ export function WorkspaceShell() {
         status: p.status || "draft",
         brief: p.brief || null,
         prd: p.prd || null,
+        prdDraft: p.prdDraft || null,
         roadmap: p.roadmap || null,
         tasks: p.tasks || null,
         health: p.health || null,
         gates: p.gates || defaultGatesConfig("agy"),
         connectMeta: p.connectMeta || null
       };
+      const restoredCheckpoint = !loaded.prd ? loadPrdCheckpoint(loaded) : null;
+      const hasSavedPrdProgress = Boolean(
+        restoredCheckpoint && (restoredCheckpoint.parts.length > 0 || restoredCheckpoint.raw !== undefined)
+      );
       setPendingDiscovery(
-        byok.interactiveClarify && hasUnansweredDiscovery(loaded.brief, loaded.prd)
+        !hasSavedPrdProgress && byok.interactiveClarify && hasUnansweredDiscovery(loaded.brief, loaded.prd)
           ? loaded.brief
           : null
       );
@@ -488,7 +531,15 @@ export function WorkspaceShell() {
       setPlan(loaded);
       if (loaded.prd || loaded.tasks || loaded.brief) {
         setNav("studio");
-        setStudioTab(loaded.brief ? "brief" : loaded.prd ? "prd" : "tasks");
+        setStudioTab(
+          hasSavedPrdProgress
+            ? "prd"
+            : loaded.brief
+              ? "brief"
+              : loaded.prd
+                ? "prd"
+                : "tasks"
+        );
       } else {
         setNav("home");
       }
@@ -562,7 +613,7 @@ export function WorkspaceShell() {
 
     let progress = opts?.progressMsg || labelMap[stage];
     const primary = { provider: activeByok.provider, baseUrl: activeByok.baseUrl, apiKey: activeByok.apiKey, model: stageModel };
-    const send = (connection: typeof primary, prdParts?: unknown[]) => fetch("/api/plan/generate", {
+    const send = (connection: typeof primary, prdParts?: unknown[], prdDraftContext?: string) => fetch("/api/plan/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal,
@@ -571,6 +622,7 @@ export function WorkspaceShell() {
         maxTokens: activeByok.outputLimit || (prdParts ? 4096 : 12288),
         enforceTokenLimit: Boolean(activeByok.outputLimit),
         prdParts,
+        prdDraftContext: prdDraftContext || "",
         reasoningEffort: activeByok.reasoningEffort,
         milestoneIndex: opts?.milestoneIndex,
         config: {
@@ -591,21 +643,40 @@ export function WorkspaceShell() {
         }
       })
     });
-    const generate = (prdParts?: unknown[]) => {
-      if (prdParts?.length === PRD_SECTIONS.length) return send(primary, prdParts);
+    const generate = (prdParts?: unknown[], prdDraftContext?: string) => {
+      if (prdParts?.length === PRD_SECTIONS.length) return send(primary, prdParts, prdDraftContext);
       return router.request(primary, activeByok.backups || [], activeByok.routingMode || "primary",
-        connection => send(connection, prdParts), label => setRunProgressMsg(progress + " · " + label));
+        connection => send(connection, prdParts, prdDraftContext), label => setRunProgressMsg(progress + " · " + label));
     };
     const sliced = stage === "prd" && activeByok.provider !== "demo";
-    const res = sliced ? await generatePrdSections(currentPlan, generate, message => {
-      progress = message;
-      setRunProgressMsg(message);
-    }) : await generate();
+    const res = sliced ? await generatePrdSections(
+      currentPlan,
+      generate,
+      message => {
+        progress = message;
+        setRunProgressMsg(message);
+      },
+      nextDraft => {
+        const synced = { ...planRef.current, prdDraft: nextDraft };
+        planRef.current = synced;
+        setPlan(synced);
+      }
+    ) : await generate();
 
     const rawText = await res.text();
     let data: {
       ok?: boolean;
       error?: string;
+      errorKind?: GenerationErrorKind;
+      errorLabel?: string;
+      recoverySteps?: string[];
+      modelRequested?: string;
+      modelUsed?: string;
+      maxTokensSent?: number | null;
+      reasoningEffortSent?: string | null;
+      finishReason?: string;
+      affordableTokens?: number | null;
+      upstreamStatus?: number;
       domainPack?: ActivePlanRecord["domainPack"];
       prd?: ActivePlanRecord["prd"];
       bundle?: {
@@ -625,10 +696,21 @@ export function WorkspaceShell() {
     }
 
     if (!res.ok || !data.ok) {
-      throw new Error(data.error || `Tahap ${stage} gagal (HTTP ${res.status})`);
+      throw new StageApiError(data.error || `Tahap ${stage} gagal (HTTP ${res.status})`, {
+        errorKind: data.errorKind,
+        errorLabel: data.errorLabel,
+        recoverySteps: Array.isArray(data.recoverySteps) ? data.recoverySteps : undefined,
+        modelRequested: data.modelRequested || stageModel,
+        modelUsed: data.modelUsed,
+        maxTokensSent: data.maxTokensSent ?? (activeByok.outputLimit || (sliced ? 4096 : 12288)),
+        reasoningEffortSent: data.reasoningEffortSent ?? (activeByok.reasoningEffort !== "balance" ? activeByok.reasoningEffort : null),
+        finishReason: data.finishReason,
+        affordableTokens: data.affordableTokens ?? null,
+        upstreamStatus: data.upstreamStatus ?? (res.status >= 400 ? res.status : undefined)
+      });
     }
 
-    if (sliced) sessionStorage.removeItem(checkpointKey(currentPlan));
+    if (sliced) clearPrdCheckpoint(currentPlan);
     const nextPrd = data.bundle?.prd || data.prd || currentPlan.prd;
     const isDoneAll = stage === "tasks" && opts?.isLastChunk !== false;
     const updated: ActivePlanRecord = {
@@ -640,11 +722,13 @@ export function WorkspaceShell() {
       domainPack: currentPlan.domainPack === "auto" ? data.domainPack || "auto" : currentPlan.domainPack,
       brief: data.bundle?.brief || currentPlan.brief,
       prd: nextPrd,
+      prdDraft: sliced ? null : currentPlan.prdDraft,
       roadmap: data.bundle?.roadmap || currentPlan.roadmap,
       tasks: data.bundle?.tasks || currentPlan.tasks,
       health: data.health || currentPlan.health,
       status: isDoneAll ? "ready" : currentPlan.tasks?.tasks.length ? currentPlan.status : "in_progress"
     };
+    planRef.current = updated;
     setPlan(updated);
     await savePlanToDb(updated);
     return updated;
@@ -669,6 +753,7 @@ export function WorkspaceShell() {
     const hasKey =
       activeByok.provider === "demo" ||
       !prof.needsKey ||
+      (activeByok.provider === "custom" && isLocalLoopbackUrl(activeByok.baseUrl)) ||
       Boolean(activeByok.apiKey.trim()) ||
       Boolean(activeByok.savedKeyHints[activeByok.provider]);
 
@@ -845,7 +930,11 @@ export function WorkspaceShell() {
       } else {
         const message = err instanceof Error ? err.message : String(err);
         if (activeStage === "prd") setStudioTab("prd");
-        setRunError({ stage: activeStage, message });
+        if (err instanceof StageApiError) {
+          setRunError({ stage: activeStage, message, ...err.meta });
+        } else {
+          setRunError({ stage: activeStage, message });
+        }
       }
     } finally {
       setRunningStage(null);
@@ -1391,6 +1480,81 @@ export function WorkspaceShell() {
     }
   }
 
+  function handleDownloadPlanMarkdown() {
+    const cur = planRef.current;
+    if (!cur.brief && !cur.prd && !cur.roadmap && !cur.tasks?.tasks.length) {
+      showToast("Belum ada dokumen planning untuk diunduh.");
+      return;
+    }
+    const slug = slugifyProjectName(cur.prd?.project_name || cur.brief?.project_name || cur.title);
+    const md = exportFullPlanMarkdown(
+      { brief: cur.brief, prd: cur.prd, roadmap: cur.roadmap, tasks: cur.tasks },
+      { title: cur.title, idea: cur.idea, domainPack: cur.domainPack, starterId: cur.starterId }
+    );
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `planforge-${slug}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Planning lengkap planforge-${slug}.md diunduh`);
+  }
+
+  async function handleDownloadPlanZip() {
+    const cur = planRef.current;
+    if (!cur.brief && !cur.prd && !cur.roadmap && !cur.tasks?.tasks.length) {
+      showToast("Belum ada dokumen planning untuk diunduh.");
+      return;
+    }
+    if (downloadingStudioZip) return;
+    setDownloadingStudioZip(true);
+    try {
+      const slug = slugifyProjectName(cur.prd?.project_name || cur.brief?.project_name || cur.title);
+      const agentKey = cur.connectMeta?.agentKey || "codex";
+      const res = await fetch("/api/connect/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: cur.title,
+          idea: cur.idea,
+          starterId: cur.starterId,
+          domainPack: cur.domainPack,
+          agentKey,
+          connectMode: cur.connectMeta?.connectMode || "cli-only",
+          gates: cur.gates || defaultGatesConfig(agentKey),
+          docs: {
+            brief: cur.brief,
+            prd: cur.prd,
+            roadmap: cur.roadmap,
+            tasks: cur.tasks
+          }
+        })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || "Gagal membuat arsip ZIP.");
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `planforge-${slug}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`Bundel portabel planforge-${slug}.zip diunduh`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Gagal mengunduh ZIP.");
+    } finally {
+      setDownloadingStudioZip(false);
+    }
+  }
+
   async function handleManualSnapshot() {
     if (!plan.id) {
       showToast("Simpan atau bangun rencana terlebih dahulu.");
@@ -1467,7 +1631,7 @@ export function WorkspaceShell() {
       // proceed clearing local client session state even if offline
     }
     abortRef.current?.abort();
-    Object.keys(sessionStorage).filter(key => key.startsWith("pf:prd-parts:")).forEach(key => sessionStorage.removeItem(key));
+    clearAllPrdCheckpoints();
     setUser(null);
     setByok((prev) => ({ ...prev, backups: [], routingMode: "primary", savedKeyHints: {} }));
     setPlan(makeBlankPlan(""));
@@ -1503,6 +1667,8 @@ export function WorkspaceShell() {
       { label: "Plan Studio · Tasks", tag: "Studio", run: () => { setNav("studio"); setStudioTab("tasks"); } },
       { label: "Plan Studio · Health v2", tag: "Studio", run: () => { setNav("studio"); setStudioTab("health"); } },
       { label: "Plan Studio · Chat & Revisi (Auto-Sync)", tag: "Studio", run: () => { setNav("studio"); setStudioTab("chat"); } },
+      { label: "Unduh Planning Lengkap (.md)", tag: "Ekspor", run: () => handleDownloadPlanMarkdown() },
+      { label: "Unduh Bundel Planning Portabel (.zip)", tag: "Ekspor", run: () => void handleDownloadPlanZip() },
       { label: "Connect Hub (1-Klik MCP & Ekspor ZIP)", tag: "Hub", run: () => setNav("connect") },
       { label: "Execution Monitor Live", tag: "Hub", run: () => setNav("monitor") },
       { label: "Gates & Prompts (Watchlist + Hard Gates)", tag: "Hub", run: () => setNav("gates") },
@@ -1604,7 +1770,10 @@ export function WorkspaceShell() {
   const onSidebarDeleteSession = useCallback((id: string) => {
     shellActionRef.current.handleDeleteSession(id);
   }, []);
-  const onOpenByokModal = useCallback(() => setByokOpen(true), []);
+  const onOpenByokModal = useCallback(() => {
+    setByokStage(runError?.stage || (nav === "studio" ? activeStageForTab : "prd"));
+    setByokOpen(true);
+  }, [runError?.stage, nav, activeStageForTab]);
   const onOpenAuthModal = useCallback(() => setAuthOpen(true), []);
   const onSidebarLogout = useCallback(() => {
     void shellActionRef.current.handleLogout();
@@ -1618,6 +1787,7 @@ export function WorkspaceShell() {
   const hasConfiguredByok =
     byok.provider === "demo" ||
     !PROVIDERS[byok.provider].needsKey ||
+    (byok.provider === "custom" && isLocalLoopbackUrl(byok.baseUrl)) ||
     Boolean(byok.apiKey.trim()) ||
     Boolean(byok.savedKeyHints[byok.provider]);
 
@@ -1752,6 +1922,9 @@ export function WorkspaceShell() {
                   onRunNextStage={(nextStage) =>
                     void runPipelineFrom(nextStage, plan, byok, nextStage !== "clarify")
                   }
+                  onDownloadMd={handleDownloadPlanMarkdown}
+                  onDownloadZip={() => void handleDownloadPlanZip()}
+                  downloadingZip={downloadingStudioZip}
                 />
               )}
 
@@ -1804,8 +1977,16 @@ export function WorkspaceShell() {
                       key={plan.id}
                       plan={plan}
                       failed={runError?.stage === "prd"}
-                      onLocalSave={() => setRunError(prev => prev?.stage === "prd" ? null : prev)}
-                      onResume={() => void runPipelineFrom("prd", plan, byok, true)}
+                      surfaceTone={surfaceTone}
+                      outputLimit={byok.outputLimit}
+                      onLocalSave={(nextDraft: PrdDraftSnapshot) => {
+                        setRunError(prev => (prev?.stage === "prd" ? null : prev));
+                        const synced: ActivePlanRecord = { ...planRef.current, prdDraft: nextDraft };
+                        planRef.current = synced;
+                        setPlan(synced);
+                        void savePlanToDb(synced);
+                      }}
+                      onResume={() => void runPipelineFrom("prd", planRef.current, byok, true)}
                     />
                   )}
                   {/* Non-blocking Error Recovery Banner (NEVER hides completed Brief/PRD/Roadmap tabs!) */}
@@ -1813,7 +1994,7 @@ export function WorkspaceShell() {
                     <div
                       className={`mb-4 rounded-[22px] border p-5 ${
                         surfaceTone === "day"
-                          ? "border-rose-200 bg-rose-50/85 text-rose-950"
+                          ? "border-rose-200 bg-rose-50/85 text-slate-950"
                           : "border-rose-400/30 bg-[#180c10] text-white"
                       }`}
                     >
@@ -1823,19 +2004,30 @@ export function WorkspaceShell() {
                             <span
                               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold uppercase ${
                                 surfaceTone === "day"
-                                  ? "border-rose-300 bg-white text-rose-700"
-                                  : "border-rose-400/35 bg-rose-500/15 text-rose-300"
+                                  ? "border-rose-300 bg-white text-slate-700"
+                                  : "border-rose-400/35 bg-rose-500/15 text-slate-300"
                               }`}
                             >
                               <AlertTriangle className="h-3 w-3" />
                               Tahap {runError.stage} berhenti
                             </span>
+                            {runError.errorLabel && (
+                              <span
+                                className={`rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold ${
+                                  surfaceTone === "day"
+                                    ? "border-amber-300 bg-amber-50 text-slate-900"
+                                    : "border-amber-400/35 bg-amber-500/15 text-slate-200"
+                                }`}
+                              >
+                                {runError.errorLabel}
+                              </span>
+                            )}
                             {(plan.brief || plan.prd || plan.roadmap) && (
                               <span
                                 className={`rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] ${
                                   surfaceTone === "day"
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                    : "border-emerald-400/30 bg-emerald-500/12 text-emerald-300"
+                                    ? "border-emerald-200 bg-emerald-50 text-slate-700"
+                                    : "border-emerald-400/30 bg-emerald-500/12 text-slate-300"
                                 }`}
                               >
                                 Sudah jadi &amp; tersimpan:{" "}
@@ -1860,12 +2052,59 @@ export function WorkspaceShell() {
                           </h2>
                           <p
                             className={`mt-1 text-xs ${
-                              surfaceTone === "day" ? "text-[#475569]" : "text-slate-400"
+                              surfaceTone === "day" ? "text-[#475569]" : "text-slate-300"
                             }`}
                           >
-                            Dokumen tahap sebelumnya tetap tampil utuh di bawah dan aman di database. Ganti model atau
-                            lanjutkan langsung dari tahap <strong>{runError.stage}</strong>.
+                            Dokumen tahap sebelumnya dan bagian PRD yang sudah selesai tetap aman. Ikuti langkah pemulihan di bawah lalu lanjutkan langsung dari tahap <strong>{runError.stage}</strong>.
                           </p>
+                          {(runError.modelRequested || runError.maxTokensSent || runError.reasoningEffortSent) && (
+                            <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[11px]">
+                              {runError.modelRequested && (
+                                <span
+                                  className={`rounded-md border px-2 py-0.5 ${
+                                    surfaceTone === "day"
+                                      ? "border-[#0f172a]/12 bg-white text-[#334155]"
+                                      : "border-white/15 bg-black/40 text-slate-200"
+                                  }`}
+                                >
+                                  Model diminta: {runError.modelRequested}
+                                </span>
+                              )}
+                              {runError.modelUsed && runError.modelUsed !== runError.modelRequested && (
+                                <span
+                                  className={`rounded-md border px-2 py-0.5 font-semibold ${
+                                    surfaceTone === "day"
+                                      ? "border-blue-300 bg-blue-50 text-slate-900"
+                                      : "border-sky-400/40 bg-sky-500/15 text-slate-200"
+                                  }`}
+                                >
+                                  Model menjawab: {runError.modelUsed}
+                                </span>
+                              )}
+                              {runError.maxTokensSent && (
+                                <span
+                                  className={`rounded-md border px-2 py-0.5 ${
+                                    surfaceTone === "day"
+                                      ? "border-[#0f172a]/12 bg-white text-[#334155]"
+                                      : "border-white/15 bg-black/40 text-slate-200"
+                                  }`}
+                                >
+                                  Batas output: {runError.maxTokensSent} token
+                                </span>
+                              )}
+                              {runError.reasoningEffortSent && (
+                                <span
+                                  className={`rounded-md border px-2 py-0.5 ${
+                                    surfaceTone === "day"
+                                      ? "border-[#0f172a]/12 bg-white text-[#334155]"
+                                      : "border-white/15 bg-black/40 text-slate-200"
+                                  }`}
+                                >
+                                  Effort terkirim: {runError.reasoningEffortSent}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <button
                           type="button"
@@ -1883,19 +2122,35 @@ export function WorkspaceShell() {
                       <pre
                         className={`mt-3 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-xl border p-3 font-mono text-xs ${
                           surfaceTone === "day"
-                            ? "border-rose-200 bg-white text-rose-800"
-                            : "border-rose-400/25 bg-black/50 text-rose-200"
+                            ? "border-rose-200 bg-white text-slate-800"
+                            : "border-rose-400/25 bg-black/50 text-slate-200"
                         }`}
                       >
                         {runError.message}
                       </pre>
+                      {runError.recoverySteps && runError.recoverySteps.length > 0 && (
+                        <div
+                          className={`mt-3 rounded-xl border p-3 text-xs ${
+                            surfaceTone === "day"
+                              ? "border-[#0f172a]/10 bg-white/90 text-[#1e293b]"
+                              : "border-white/12 bg-black/35 text-slate-200"
+                          }`}
+                        >
+                          <p className="font-semibold">Langkah pemulihan yang disarankan:</p>
+                          <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+                            {runError.recoverySteps.map((step, i) => (
+                              <li key={i}>{step}</li>
+                            ))}
+                          </ol>
+                        </div>
+                      )}
                       <div className="mt-3.5 flex flex-wrap gap-2">
                         <button
                           type="button"
                           onClick={() =>
                             runError.stage === "audit"
                               ? void handleAutoRepair()
-                              : void runPipelineFrom(runError.stage as PlanStageKey, plan, byok, true)
+                              : void runPipelineFrom(runError.stage as PlanStageKey, planRef.current, byok, true)
                           }
                           className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold ${
                             surfaceTone === "day"
@@ -1906,6 +2161,23 @@ export function WorkspaceShell() {
                           <RefreshCw className="h-3.5 w-3.5" />
                           <span>Coba lagi tahap {runError.stage}</span>
                         </button>
+                        {runError.affordableTokens && runError.affordableTokens >= 256 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextLimit = runError.affordableTokens!;
+                              setByok((prev) => ({ ...prev, outputLimit: nextLimit }));
+                              showToast(`Batas output disetel ke ${nextLimit} token. Klik "Coba lagi" untuk melanjutkan.`);
+                            }}
+                            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-4 text-xs font-semibold ${
+                              surfaceTone === "day"
+                                ? "border-amber-400 bg-amber-50 text-slate-900 hover:bg-amber-100"
+                                : "border-amber-400/45 bg-amber-500/15 text-slate-200 hover:bg-amber-500/25"
+                            }`}
+                          >
+                            <span>Setel batas output ke {runError.affordableTokens} token</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {

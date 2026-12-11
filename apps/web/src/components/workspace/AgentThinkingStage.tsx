@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   Sparkles,
   Wrench
-} from "lucide-react";
+} from "../studio/StudioIcons";
 import { formatModelName } from "@/lib/ai/providers";
 import type { ActivePlanRecord, ByokConfig, StageKey } from "../types";
 import { hasBlueprintSop } from "./workspace-helpers";
@@ -429,7 +429,7 @@ export const AgentThinkingStage = memo(function AgentThinkingStage({
       </div>
 
       {/* Main Split Stage: Left Ferro Vertical Rail Timeline | Right Agent Core Pearl Orbit */}
-      <div className="grid grid-cols-1 gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(290px,0.85fr)]">
+      <div className="grid grid-cols-1 gap-4 p-4 sm:p-5">
         {/* LEFT: 1px Vertical Rail Timeline */}
         <div className="flex flex-col justify-center">
           {isAudit ? (
@@ -638,7 +638,7 @@ export const AgentThinkingStage = memo(function AgentThinkingStage({
           )}
         </div>
 
-        {/* RIGHT: Brushed Monochrome Agent Core + Milky Pearl 3D Orbit + Telemetry */}
+        {/* Brushed Monochrome Agent Core + Milky Pearl 3D Orbit + Telemetry */}
         <div className="flex flex-col gap-2.5">
           <div
             className={`relative flex min-h-[212px] flex-col justify-between overflow-hidden rounded-[18px] border p-3.5 ${

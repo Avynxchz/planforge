@@ -10,12 +10,11 @@ import {
   Layers,
   Pencil,
   Search,
-  ShieldCheck,
   Sparkles,
   Target,
   Users,
   X
-} from "lucide-react";
+} from "../StudioIcons";
 import type { PrdDoc, TasksDoc } from "@/lib/plan-engine/schema";
 import { StudioMarkdown } from "../StudioMarkdown";
 import { computeFeatureTaskStats } from "./prd-helpers";
@@ -96,7 +95,7 @@ export const PrdOverviewSection = memo(function PrdOverviewSection({
   const schemaCount = prd.data_schema.length + prd.local_storage_schema.length;
 
   return (
-    <section id="prd-overview" className="scroll-mt-6 space-y-4">
+    <section id="prd-overview" className="min-w-0 scroll-mt-6 space-y-4 [overflow-wrap:anywhere]">
       {/* Dynamic Domain Hero Card */}
       <div
         className={`${cardCls} relative overflow-hidden rounded-[22px] p-5 sm:p-6`}
@@ -106,8 +105,8 @@ export const PrdOverviewSection = memo(function PrdOverviewSection({
             : "radial-gradient(ellipse 64% 95% at 96% 0%, rgba(56,189,248,0.11) 0%, transparent 70%)"
         }}
       >
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
+        <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
+          <div className="w-full min-w-0 sm:flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] ${
@@ -119,25 +118,13 @@ export const PrdOverviewSection = memo(function PrdOverviewSection({
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-medium ${
                   isDay
-                    ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
-                    : "border-sky-400/30 bg-sky-500/12 text-sky-300"
+                    ? "border-blue-200 bg-blue-50 text-slate-700"
+                    : "border-sky-400/30 bg-sky-500/12 text-slate-300"
                 }`}
               >
                 <Database className="h-3 w-3" />
                 <span>storage: {prd.storage_mode}</span>
               </span>
-              {prd.starter_note && prd.starter_note.toLowerCase() !== "tidak ada" && (
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-medium ${
-                    isDay
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
-                  }`}
-                >
-                  <ShieldCheck className="h-3 w-3" />
-                  <span>{prd.starter_note}</span>
-                </span>
-              )}
             </div>
 
             <h2
@@ -150,6 +137,11 @@ export const PrdOverviewSection = memo(function PrdOverviewSection({
             {prd.one_liner && (
               <p className={`mt-1 text-sm ${isDay ? "text-[#334155]" : "text-slate-200"}`}>
                 {prd.one_liner}
+              </p>
+            )}
+            {prd.starter_note && prd.starter_note.toLowerCase() !== "tidak ada" && (
+              <p className={`mt-2.5 max-w-3xl text-xs leading-relaxed ${isDay ? "text-slate-700" : "text-slate-300"}`}>
+                {prd.starter_note}
               </p>
             )}
             {prd.summary && (
@@ -187,7 +179,7 @@ export const PrdOverviewSection = memo(function PrdOverviewSection({
             <div className="flex items-center justify-between">
               <span
                 className={`font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] ${
-                  isDay ? "text-[#1d4ed8]" : "text-sky-300"
+                  isDay ? "text-slate-700" : "text-slate-300"
                 }`}
               >
                 Edit Manual Overview PRD
@@ -195,6 +187,7 @@ export const PrdOverviewSection = memo(function PrdOverviewSection({
               <button
                 type="button"
                 onClick={() => setEditing(false)}
+                aria-label="Tutup editor Overview"
                 className={isDay ? "text-[#64748b] hover:text-[#0f172a]" : "text-slate-400 hover:text-white"}
               >
                 <X className="h-4 w-4" />
@@ -342,13 +335,13 @@ export const PrdOverviewSection = memo(function PrdOverviewSection({
         </div>
       </div>
 
-      {/* Problem Statement & Proposed First Win Split */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {/* Problem Statement and First Win */}
+      <div className="grid grid-cols-1 gap-4">
         {prd.problem?.statement && (
           <div className={`${cardCls} rounded-[22px] p-5`}>
             <span
               className={`font-mono text-[10px] font-semibold uppercase tracking-[0.14em] ${
-                isDay ? "text-rose-700" : "text-rose-300"
+                isDay ? "text-slate-700" : "text-slate-300"
               }`}
             >
               Problem Statement {prd.problem.who ? `· ${prd.problem.who}` : ""}
@@ -361,36 +354,23 @@ export const PrdOverviewSection = memo(function PrdOverviewSection({
               {prd.problem.statement}
             </p>
             {prd.problem.current_alternatives.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                <span className={`text-[11px] ${isDay ? "text-[#64748b]" : "text-slate-500"}`}>
-                  Alternatif saat ini:
-                </span>
-                {prd.problem.current_alternatives.map((alt, i) => (
-                  <span
-                    key={i}
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] ${
-                      isDay
-                        ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#334155]"
-                        : "border-white/10 bg-white/[0.04] text-slate-300"
-                    }`}
-                  >
-                    {alt}
-                  </span>
-                ))}
+              <div className="mt-3 text-[11px]">
+                <span>Alternatif saat ini:</span>
+                <ul className="mt-1 list-disc space-y-1 pl-4">
+                  {prd.problem.current_alternatives.map((alt, i) => (
+                    <li key={i}>{alt}</li>
+                  ))}
+                </ul>
               </div>
             )}
           </div>
         )}
 
         {prd.first_win && (
-          <div
-            className={`${cardCls} rounded-[22px] p-5 ${
-              prd.problem?.statement ? "" : "md:col-span-2"
-            }`}
-          >
+          <div className={`${cardCls} rounded-[22px] p-5`}>
             <div
               className={`flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] ${
-                isDay ? "text-[#1d4ed8]" : "text-emerald-300"
+                isDay ? "text-slate-700" : "text-slate-300"
               }`}
             >
               <Sparkles className="h-3.5 w-3.5" />
@@ -407,14 +387,14 @@ export const PrdOverviewSection = memo(function PrdOverviewSection({
         )}
       </div>
 
-      {/* Goals & Non-Goals Split */}
+      {/* Goals and Non-Goals */}
       {(prd.goals.length > 0 || prd.non_goals.length > 0) && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4">
           {prd.goals.length > 0 && (
             <div className={`${cardCls} rounded-[22px] p-5`}>
               <div
                 className={`mb-2.5 flex items-center gap-1.5 text-xs font-semibold ${
-                  isDay ? "text-emerald-700" : "text-emerald-300"
+                  isDay ? "text-slate-700" : "text-slate-300"
                 }`}
               >
                 <Target className="h-3.5 w-3.5" />
@@ -466,33 +446,25 @@ export const PrdOverviewSection = memo(function PrdOverviewSection({
               isDay ? "text-[#0f172a]" : "text-white"
             }`}
           >
-            <Users className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-sky-300"}`} />
+            <Users className={`h-3.5 w-3.5 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
             <span>Persona Pengguna ({prd.personas.length})</span>
           </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3">
             {prd.personas.map((p, idx) => (
               <div key={idx} className={`rounded-2xl border p-4 ${subCardCls}`}>
-                <div className="flex items-center justify-between gap-2">
+                <div>
                   <strong className={`text-sm ${isDay ? "text-[#0f172a]" : "text-white"}`}>
                     {p.name}
                   </strong>
                   {p.role && (
-                    <span
-                      className={`rounded-full border px-2 py-0.5 font-mono text-[10px] ${
-                        isDay
-                          ? "border-[#0f172a]/[0.09] bg-white text-[#475569]"
-                          : "border-white/10 bg-white/[0.05] text-slate-300"
-                      }`}
-                    >
-                      {p.role}
-                    </span>
+                    <p className={`mt-1 text-xs ${isDay ? "text-slate-700" : "text-slate-300"}`}>{p.role}</p>
                   )}
                 </div>
                 {p.goals.length > 0 && (
                   <div className="mt-2.5">
                     <span
                       className={`font-mono text-[10px] font-semibold uppercase ${
-                        isDay ? "text-emerald-700" : "text-emerald-300"
+                        isDay ? "text-slate-700" : "text-slate-300"
                       }`}
                     >
                       Tujuan
@@ -512,7 +484,7 @@ export const PrdOverviewSection = memo(function PrdOverviewSection({
                   <div className="mt-2.5">
                     <span
                       className={`font-mono text-[10px] font-semibold uppercase ${
-                        isDay ? "text-rose-700" : "text-rose-300"
+                        isDay ? "text-slate-700" : "text-slate-300"
                       }`}
                     >
                       Hambatan
@@ -627,18 +599,18 @@ export const PrdFeaturesSection = memo(function PrdFeaturesSection({
   function statusTone(label: string) {
     if (label === "Selesai") {
       return isDay
-        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-        : "border-emerald-400/30 bg-emerald-500/14 text-emerald-300";
+        ? "border-emerald-200 bg-emerald-50 text-slate-700"
+        : "border-emerald-400/30 bg-emerald-500/14 text-slate-300";
     }
     if (label === "Dikerjakan") {
       return isDay
-        ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
-        : "border-sky-400/30 bg-sky-500/14 text-sky-300";
+        ? "border-blue-200 bg-blue-50 text-slate-700"
+        : "border-sky-400/30 bg-sky-500/14 text-slate-300";
     }
     if (label === "Terkendala") {
       return isDay
-        ? "border-amber-200 bg-amber-50 text-amber-700"
-        : "border-amber-400/30 bg-amber-500/14 text-amber-300";
+        ? "border-amber-200 bg-amber-50 text-slate-700"
+        : "border-amber-400/30 bg-amber-500/14 text-slate-300";
     }
     return isDay
       ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#475569]"
@@ -732,8 +704,8 @@ export const PrdFeaturesSection = memo(function PrdFeaturesSection({
         </div>
 
         {/* Catalog (Left 7/12) + Feature Inspector (Right 5/12) */}
-        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="grid grid-cols-1 gap-2.5 self-start sm:grid-cols-2 lg:col-span-7">
+        <div className="mt-4 grid grid-cols-1 gap-4">
+          <div className="grid grid-cols-1 gap-2.5 self-start">
             {indexedFeatures.map(({ feat, idx, stats }) => {
               const active = safeSelected?.idx === idx;
               return (
@@ -757,7 +729,7 @@ export const PrdFeaturesSection = memo(function PrdFeaturesSection({
                   <div className="flex w-full items-start justify-between gap-2">
                     <span
                       className={`font-mono text-[10.5px] font-semibold ${
-                        isDay ? "text-[#1d4ed8]" : "text-sky-300"
+                        isDay ? "text-slate-700" : "text-slate-300"
                       }`}
                     >
                       {feat.id || `F-${String(idx + 1).padStart(2, "0")}`}
@@ -798,8 +770,8 @@ export const PrdFeaturesSection = memo(function PrdFeaturesSection({
                       className={`rounded-md px-1.5 py-0.5 uppercase ${
                         feat.priority === "high"
                           ? isDay
-                            ? "bg-rose-50 text-rose-700"
-                            : "bg-rose-500/14 text-rose-300"
+                            ? "bg-rose-50 text-slate-700"
+                            : "bg-rose-500/14 text-slate-300"
                           : isDay
                             ? "bg-[#f1f5f9] text-[#475569]"
                             : "bg-white/[0.05] text-slate-400"
@@ -819,7 +791,7 @@ export const PrdFeaturesSection = memo(function PrdFeaturesSection({
           </div>
 
           {/* Right Feature Inspector */}
-          <aside className="lg:col-span-5">
+          <aside>
             {safeSelected ? (
               <div
                 className={`rounded-2xl border p-4 sm:p-5 ${
@@ -833,7 +805,7 @@ export const PrdFeaturesSection = memo(function PrdFeaturesSection({
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`font-mono text-[11px] font-semibold ${
-                          isDay ? "text-[#1d4ed8]" : "text-sky-300"
+                          isDay ? "text-slate-700" : "text-slate-300"
                         }`}
                       >
                         {safeSelected.feat.id || `F-${String(safeSelected.idx + 1).padStart(2, "0")}`}
@@ -1017,7 +989,7 @@ export const PrdFeaturesSection = memo(function PrdFeaturesSection({
                       >
                         <span
                           className={`font-mono text-[10px] font-semibold uppercase tracking-[0.1em] ${
-                            isDay ? "text-emerald-700" : "text-emerald-300"
+                            isDay ? "text-slate-700" : "text-slate-300"
                           }`}
                         >
                           Kriteria Selesai (Acceptance)
@@ -1031,7 +1003,7 @@ export const PrdFeaturesSection = memo(function PrdFeaturesSection({
                             <li key={di} className="flex items-start gap-1.5">
                               <CheckCircle2
                                 className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
-                                  isDay ? "text-emerald-600" : "text-emerald-400"
+                                  isDay ? "text-slate-600" : "text-slate-400"
                                 }`}
                               />
                               <span>{dw}</span>
@@ -1076,7 +1048,7 @@ export const PrdFeaturesSection = memo(function PrdFeaturesSection({
         <div className={`${cardCls} rounded-[22px] p-5`}>
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Layers className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-emerald-300"}`} />
+              <Layers className={`h-3.5 w-3.5 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
               <h4 className={`text-xs font-semibold ${isDay ? "text-[#0f172a]" : "text-white"}`}>
                 Feature Roadmap per Fase
               </h4>
@@ -1085,7 +1057,7 @@ export const PrdFeaturesSection = memo(function PrdFeaturesSection({
               {phases.length} fase
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3">
             {phases.map((ph) => {
               const items = prd.features.filter((f) => (f.phase || "Fase 1") === ph);
               return (
@@ -1098,7 +1070,7 @@ export const PrdFeaturesSection = memo(function PrdFeaturesSection({
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <strong className={`font-mono text-xs ${isDay ? "text-[#1d4ed8]" : "text-sky-300"}`}>
+                    <strong className={`font-mono text-xs ${isDay ? "text-slate-700" : "text-slate-300"}`}>
                       {ph}
                     </strong>
                     <span className={`font-mono text-[10px] ${isDay ? "text-[#64748b]" : "text-slate-500"}`}>

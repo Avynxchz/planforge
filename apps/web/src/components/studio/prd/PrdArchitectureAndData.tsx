@@ -16,7 +16,7 @@ import {
   Server,
   Table2,
   X
-} from "lucide-react";
+} from "../StudioIcons";
 import type { PrdDoc } from "@/lib/plan-engine/schema";
 import { useTransientFlag } from "@/lib/use-transient-flag";
 import type { StudioSurfaceTone } from "../../workspace/WorkspaceHeader";
@@ -107,10 +107,10 @@ export const PrdArchitectureSection = memo(function PrdArchitectureSection({
           )}
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="mt-4 grid grid-cols-1 gap-4">
           {/* Architecture Layer Topology derived from real PRD tech_stack */}
           <div
-            className={`rounded-2xl border p-4 lg:col-span-7 ${
+            className={`rounded-2xl border p-4 ${
               isDay
                 ? "border-[#0f172a]/[0.08] bg-[#f8fafc]"
                 : "border-white/[0.08] bg-[#080a0f]"
@@ -133,8 +133,8 @@ export const PrdArchitectureSection = memo(function PrdArchitectureSection({
               <span
                 className={`rounded-full border px-2 py-0.5 font-mono text-[10px] ${
                   isDay
-                    ? "border-blue-200 bg-white text-[#1d4ed8]"
-                    : "border-sky-400/25 bg-sky-500/10 text-sky-300"
+                    ? "border-blue-200 bg-white text-slate-700"
+                    : "border-sky-400/25 bg-sky-500/10 text-slate-300"
                 }`}
               >
                 {prd.storage_mode}
@@ -171,7 +171,7 @@ export const PrdArchitectureSection = memo(function PrdArchitectureSection({
                         />
                       ) : (
                         <Server
-                          className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-sky-300"}`}
+                          className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`}
                         />
                       )}
                     </span>
@@ -206,7 +206,7 @@ export const PrdArchitectureSection = memo(function PrdArchitectureSection({
 
           {/* Right Architecture Summary Card */}
           <div
-            className={`flex flex-col justify-between rounded-2xl border p-4 sm:p-5 lg:col-span-5 ${
+            className={`flex flex-col justify-between rounded-2xl border p-4 sm:p-5 ${
               isDay
                 ? "border-[#0f172a]/[0.08] bg-[#f8fafc]"
                 : "border-white/[0.08] bg-[#080a0f]"
@@ -214,7 +214,7 @@ export const PrdArchitectureSection = memo(function PrdArchitectureSection({
           >
             <div>
               <div className="flex items-center gap-2">
-                <Layers className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-emerald-300"}`} />
+                <Layers className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                 <h4 className={`text-xs font-semibold ${isDay ? "text-[#0f172a]" : "text-white"}`}>
                   Ringkasan Arsitektur
                 </h4>
@@ -305,7 +305,7 @@ export const PrdArchitectureSection = memo(function PrdArchitectureSection({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3">
             {prd.tech_stack.map((ts, idx) => {
               const logo = resolveStackLogo(ts.decision, ts.layer, isDay);
               const isEd = editingStackIdx === idx;
@@ -382,7 +382,7 @@ export const PrdArchitectureSection = memo(function PrdArchitectureSection({
                             />
                           ) : (
                             <Layers
-                              className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-sky-300"}`}
+                              className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`}
                             />
                           )}
                         </span>
@@ -390,7 +390,7 @@ export const PrdArchitectureSection = memo(function PrdArchitectureSection({
                           <div className="flex items-center justify-between gap-1">
                             <span
                               className={`font-mono text-[10px] font-semibold uppercase tracking-[0.08em] ${
-                                isDay ? "text-[#1d4ed8]" : "text-sky-300"
+                                isDay ? "text-slate-700" : "text-slate-300"
                               }`}
                             >
                               {ts.layer}
@@ -561,7 +561,7 @@ export const PrdSchemaSection = memo(function PrdSchemaSection({
                   }`}
                 >
                   {copiedSql ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    <Check className="h-3.5 w-3.5 text-slate-500" />
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
@@ -604,8 +604,8 @@ export const PrdSchemaSection = memo(function PrdSchemaSection({
                       className={`rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-medium transition ${
                         active
                           ? isDay
-                            ? "border-[#2563eb] bg-blue-50 text-[#1d4ed8]"
-                            : "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
+                            ? "border-[#2563eb] bg-blue-50 text-slate-700"
+                            : "border-emerald-400/40 bg-emerald-500/15 text-slate-300"
                           : isDay
                             ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#334155] hover:bg-white"
                             : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]"
@@ -627,7 +627,7 @@ export const PrdSchemaSection = memo(function PrdSchemaSection({
               className={`max-h-[480px] overflow-auto rounded-2xl border p-4 font-mono text-[11.5px] leading-relaxed ${
                 isDay
                   ? "border-[#0f172a]/[0.09] bg-[#f8fafc] text-[#0f172a]"
-                  : "border-white/10 bg-[#05060a] text-emerald-100"
+                  : "border-white/10 bg-[#05060a] text-slate-100"
               }`}
             >
               {sqlText}
@@ -676,7 +676,7 @@ export const PrdSchemaSection = memo(function PrdSchemaSection({
                         <ChevronRight className="h-3.5 w-3.5 opacity-70" />
                       )}
                       <Database
-                        className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-emerald-400"}`}
+                        className={`h-3.5 w-3.5 ${isDay ? "text-slate-700" : "text-slate-400"}`}
                       />
                       <strong
                         className={`font-mono text-xs font-semibold ${
@@ -752,8 +752,8 @@ export const PrdSchemaSection = memo(function PrdSchemaSection({
                                         <span
                                           className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-mono text-[9px] font-bold ${
                                             isDay
-                                              ? "bg-amber-100 text-amber-800"
-                                              : "bg-amber-500/20 text-amber-300"
+                                              ? "bg-amber-100 text-slate-800"
+                                              : "bg-amber-500/20 text-slate-300"
                                           }`}
                                         >
                                           <KeyRound className="h-2.5 w-2.5" />
@@ -764,8 +764,8 @@ export const PrdSchemaSection = memo(function PrdSchemaSection({
                                         <span
                                           className={`rounded px-1 py-0.5 font-mono text-[9px] font-bold ${
                                             isDay
-                                              ? "bg-blue-100 text-[#1d4ed8]"
-                                              : "bg-sky-500/20 text-sky-300"
+                                              ? "bg-blue-100 text-slate-700"
+                                              : "bg-sky-500/20 text-slate-300"
                                           }`}
                                         >
                                           FK
@@ -775,7 +775,7 @@ export const PrdSchemaSection = memo(function PrdSchemaSection({
                                   </td>
                                   <td
                                     className={`px-4 py-2 font-mono text-[11px] ${
-                                      isDay ? "text-emerald-700" : "text-emerald-300"
+                                      isDay ? "text-slate-700" : "text-slate-300"
                                     }`}
                                   >
                                     {f.type}
@@ -840,7 +840,7 @@ export const PrdSchemaSection = memo(function PrdSchemaSection({
                 isDay ? "text-[#0f172a]" : "text-white"
               }`}
             >
-              <HardDrive className={`h-3.5 w-3.5 ${isDay ? "text-emerald-600" : "text-emerald-400"}`} />
+              <HardDrive className={`h-3.5 w-3.5 ${isDay ? "text-slate-600" : "text-slate-400"}`} />
               <span>Skema Penyimpanan Lokal (localStorage / IndexedDB)</span>
             </div>
             <div className="space-y-3">
@@ -857,8 +857,8 @@ export const PrdSchemaSection = memo(function PrdSchemaSection({
                     <code
                       className={`rounded-lg border px-2.5 py-0.5 font-mono text-xs font-semibold ${
                         isDay
-                          ? "border-emerald-200 bg-white text-emerald-800"
-                          : "border-emerald-400/30 bg-emerald-500/15 text-emerald-200"
+                          ? "border-emerald-200 bg-white text-slate-800"
+                          : "border-emerald-400/30 bg-emerald-500/15 text-slate-200"
                       }`}
                     >
                       {ls.key}

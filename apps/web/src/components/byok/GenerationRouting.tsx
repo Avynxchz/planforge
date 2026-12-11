@@ -21,13 +21,35 @@ export function GenerationRouting({ config, onChange, inputClass }: {
       apiKey: "", primaryModel: config.stageModels.prd, model: config.stageModels.prd
     }] });
   }
-  return <details className="rounded-xl border border-current/15 p-3 text-sm">
-    <summary className="cursor-pointer">Batas token &amp; koneksi planning</summary>
+  return <details className="rounded-xl border border-current/15 p-3 text-sm" open={Boolean(config.outputLimit) || mode !== "primary"}>
+    <summary className="cursor-pointer font-medium">
+      Batas token &amp; koneksi planning
+      {config.outputLimit ? ` (batas aktif: ${config.outputLimit} tok)` : " (otomatis: 4.096 tok/bagian PRD)"}
+    </summary>
     <div className="mt-3 grid gap-3">
-      <label>Batas output per permintaan
-        <input className={style} type="number" min="1" step="1" placeholder="Otomatis" value={config.outputLimit ?? ""}
-          onChange={e => { const n = e.target.valueAsNumber; onChange({ ...config, outputLimit: Number.isSafeInteger(n) && n > 0 ? n : undefined }); }} />
-      </label>
+      <div className="grid gap-1">
+        <label className="grid gap-1">
+          <span>Batas output per permintaan</span>
+          <div className="flex items-center gap-2">
+            <input className={style} type="number" min="1" step="1" placeholder="Otomatis (4096/bagian PRD)" value={config.outputLimit ?? ""}
+              onChange={e => { const n = e.target.valueAsNumber; onChange({ ...config, outputLimit: Number.isSafeInteger(n) && n > 0 ? n : undefined }); }} />
+            {config.outputLimit && (
+              <button type="button" className="shrink-0 rounded-lg border border-current/25 px-2.5 py-1 text-xs font-medium"
+                onClick={() => onChange({ ...config, outputLimit: undefined })}>
+                Reset otomatis
+              </button>
+            )}
+          </div>
+        </label>
+        <p className="text-xs opacity-75">
+          Kosongkan untuk default 4.096 token per bagian PRD (12.288 tahap lain). Nilai ini tetap aktif saat ganti model sampai direset.
+        </p>
+        {config.outputLimit && config.outputLimit < 2048 && (
+          <p className="text-xs font-medium text-amber-500">
+            Perhatian: batas {config.outputLimit} token cukup ketat — model reasoning dapat kehabisan token sebelum menulis JSON.
+          </p>
+        )}
+      </div>
       <label>Pemilihan koneksi
         <select className={style} value={mode} onChange={e => onChange({ ...config, routingMode: e.target.value as RoutingMode })}>
           <option value="primary">Utama saja</option><option value="fallback">Cadangan saat 402 / 429</option>

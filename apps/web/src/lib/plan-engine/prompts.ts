@@ -367,25 +367,59 @@ export function buildPrdSectionPrompt(cfg: PlanConfig, docs: PlanBundle, index: 
   const scope = estimateScopeProfile(domain.id, cfg);
   const starter = getStarterBlueprint(cfg.starterId);
   const guidance = {
-    product: "Define the user's problem, first win, goals and MVP boundaries.",
-    features: `Describe ${scope.featuresRange} MVP features using stable IDs F-001 onward and short names. For each, describe the user outcome and observable completion criteria, including the key failure case where relevant.`,
+    product: "Define the user's problem, first win, goals and MVP boundaries. Keep entries crisp and return ONLY the requested top-level keys.",
+    features: `Describe ${scope.featuresRange} MVP features using stable IDs F-001 onward and short 2-4 word names. Keep 1-3 concise sub_features and 2-4 observable done_when criteria per feature. Do NOT output database tables, SQL, endpoints, requirements, flows, or tech stack in this section.`,
     requirements: `Cover the agreed features with ${scope.requirementsRange} requirements (R-001 onward) and ${scope.nonFunctionalRange} measurable non-functional targets (N-001 onward). Include acceptance criteria for conflicts and boundary cases.`,
     flows: "Give 2-4 end-to-end workflows with actors, happy paths and failure or recovery steps. Include concrete risks, mitigations and success metrics.",
     design: `Choose a minimal stack and ${scope.folderTreeRange} key paths. Explain design direction for the actual product surface. Default baseline if consistent with the brief: ${domain.defaultStorageMode}, ${domain.defaultStackSummary}.`,
-    contracts: "Describe only contracts needed by the accepted features and storage mode. Use exact feature names in API references. Include applicable data integrity and concurrency rules. Use empty arrays for inapplicable contracts."
+    contracts: "Describe only contracts needed by the accepted features and storage mode. Use exact feature names in API references. Include applicable data integrity and concurrency rules. Keep request_body, response_sample, and sample_json as concise JSON strings. Use empty arrays for inapplicable contracts."
   };
   const schema = Object.fromEntries(section.fields.map(key => [key, COMPACT_SCHEMAS.prd[key]]));
   const brief = docs.brief;
-  const discovery = brief && {
-    brief: brief.brief, first_win: brief.first_win, primary_workflows: brief.primary_workflows,
-    cut_from_mvp: brief.cut_from_mvp, defaults_chosen: brief.defaults_chosen,
-    assumptions: brief.assumptions, audience: brief.audience, axes_profile: brief.axes_profile,
-    success_signals: brief.success_signals,
-    user_answers: brief.user_answers.map(a => ({
-      question: a.question || [...brief.questions, ...brief.ai_questions].find(q => q.id === a.question_id)?.question || a.question_id,
-      answer: a.answer
-    }))
-  };
+  const userAnswers = brief
+    ? brief.user_answers.map(a => ({
+        question: a.question || [...brief.questions, ...brief.ai_questions].find(q => q.id === a.question_id)?.question || a.question_id,
+        answer: a.answer
+      }))
+    : [];
+  const compactDefaults = brief
+    ? brief.defaults_chosen.slice(0, 6).map(d => ({
+        question: d.question.slice(0, 120),
+        decision: d.decision.slice(0, 180)
+      }))
+    : [];
+  const discovery = brief && (
+    section.id === "product"
+      ? {
+          brief: brief.brief, first_win: brief.first_win, audience: brief.audience,
+          primary_workflows: brief.primary_workflows, cut_from_mvp: brief.cut_from_mvp,
+          success_signals: brief.success_signals, user_answers: userAnswers
+        }
+      : section.id === "features"
+        ? {
+            brief: brief.brief, first_win: brief.first_win, audience: brief.audience,
+            primary_workflows: brief.primary_workflows, cut_from_mvp: brief.cut_from_mvp,
+            user_answers: userAnswers
+          }
+        : section.id === "requirements"
+          ? {
+              brief: brief.brief, first_win: brief.first_win,
+              cut_from_mvp: brief.cut_from_mvp, user_answers: userAnswers
+            }
+          : section.id === "flows"
+            ? {
+                primary_workflows: brief.primary_workflows,
+                assumptions: brief.assumptions.slice(0, 6),
+                success_signals: brief.success_signals,
+                user_answers: userAnswers
+              }
+            : {
+                axes_profile: brief.axes_profile,
+                defaults_chosen: compactDefaults,
+                cut_from_mvp: brief.cut_from_mvp,
+                user_answers: userAnswers
+              }
+  );
   const context = {
     first_win: accepted.first_win, goals: accepted.goals, non_goals: accepted.non_goals,
     features: accepted.features?.map(({ id, name, goal, done_when }) => ({ id, name, goal, done_when })),

@@ -1,10 +1,16 @@
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { classifyGenerationError } from "@/lib/ai/providers";
 import { getCurrentUser, getGuestId, resolveServerSavedKey } from "@/lib/auth";
 import { getDb, schema } from "@/lib/db";
 import { PRD_SECTIONS, readPrdPrefix, readPrdSection } from "@/lib/plan-engine/prd-sections";
-import { IncompleteJsonError, ProviderQuotaError, runAiJsonStage } from "@/lib/plan-engine/ai-runner";
+import {
+  IncompleteJsonError,
+  ProviderQuotaError,
+  runAiJsonStage,
+  UpstreamHttpError
+} from "@/lib/plan-engine/ai-runner";
 import { getDemoPlanV2 } from "@/lib/plan-engine/demo";
 import { detectDomainPack } from "@/lib/plan-engine/domains";
 import { evaluatePlanHealthV2, sanitizeStrayCjkDeep } from "@/lib/plan-engine/health";
@@ -51,6 +57,7 @@ const GenerateRequestSchema = z.object({
   maxTokens: z.number().int().positive().nullable().optional(),
   jsonMode: z.boolean().optional().default(false),
   prdParts: z.array(z.unknown()).max(PRD_SECTIONS.length).optional(),
+  prdDraftContext: z.string().optional().default(""),
   milestoneIndex: z.number().int().min(0).optional(),
   config: z.object({
     idea: z.string().min(1),
@@ -98,6 +105,7 @@ async function persistStageBundleIfOwned(params: {
       domainPack: existing.domainPack === "auto" ? params.domainPack || "auto" : existing.domainPack,
       briefJson: params.bundle.brief ? JSON.stringify(params.bundle.brief) : existing.briefJson,
       prdJson: params.bundle.prd ? JSON.stringify(params.bundle.prd) : existing.prdJson,
+      ...(params.bundle.prd ? { prdDraftJson: null } : {}),
       roadmapJson: params.bundle.roadmap ? JSON.stringify(params.bundle.roadmap) : existing.roadmapJson,
       tasksJson: params.bundle.tasks ? JSON.stringify(params.bundle.tasks) : existing.tasksJson,
       healthJson: JSON.stringify(params.health),
@@ -110,7 +118,35 @@ async function persistStageBundleIfOwned(params: {
     );
 }
 
+async function persistPrdDraftIfOwned(params: {
+  sessionId: string;
+  userId: string | null;
+  guestId: string | null;
+  draft: { context: string; parts: unknown[]; raw?: string } | null;
+}) {
+  const cleanId = params.sessionId.trim();
+  if (!cleanId) return;
+  const existing = await verifyOwnedPlan(cleanId, params.userId, params.guestId);
+  if (!existing) return;
+  const ownerFilter = buildPlanOwnerFilter(params.userId, params.guestId);
+  const db = await getDb();
+  await db
+    .update(schema.plans)
+    .set({
+      prdDraftJson: params.draft ? JSON.stringify(params.draft) : null,
+      updatedAt: new Date()
+    })
+    .where(
+      ownerFilter
+        ? and(eq(schema.plans.id, existing.id), ownerFilter)
+        : eq(schema.plans.id, existing.id)
+    );
+}
+
 export async function POST(req: Request) {
+  let diagModelRequested = "";
+  let diagMaxTokensSent: number | null = null;
+  let diagReasoningEffort: string | null = null;
   try {
     const rl = await checkRateLimitPersistent(`plan-generate:${getClientIp(req)}`, 40, 60_000);
     if (!rl.allowed) {
@@ -218,23 +254,52 @@ export async function POST(req: Request) {
       jsonMode: input.jsonMode,
       signal: req.signal
     };
+    diagModelRequested = input.model;
+    diagMaxTokensSent = aiOpts.maxTokens;
+    diagReasoningEffort =
+      input.reasoningEffort && input.reasoningEffort !== "balance" ? input.reasoningEffort : null;
 
     let stageData: unknown;
     let totalPrompt = 0;
     let totalCompletion = 0;
     let totalLatency = 0;
+    let lastModelUsed = input.model;
 
     if (input.stage === "prd" && input.prdParts) {
       const index = input.prdParts.length;
       const accepted = readPrdPrefix(input.prdParts);
       if (index < PRD_SECTIONS.length) {
         const maxTokens = input.maxTokens ?? 4096;
+        diagMaxTokensSent = maxTokens;
         const msgs = buildPrdSectionPrompt(cfg, docs, index, accepted, maxTokens);
         const result = await runAiJsonStage(msgs, {
           ...aiOpts, recoverInvalidJson: true, jsonMode: true,
           maxTokens
         }, raw => readPrdSection(index, raw));
-        return NextResponse.json({ ok: true, part: result.parsed, usage: result.usage, latencyMs: result.latencyMs });
+        if (input.sessionId.trim() && input.prdDraftContext.trim()) {
+          const guestId = user ? null : await getGuestId();
+          await persistPrdDraftIfOwned({
+            sessionId: input.sessionId,
+            userId: user?.id || null,
+            guestId,
+            draft: {
+              context: input.prdDraftContext,
+              parts: [...input.prdParts, result.parsed]
+            }
+          });
+        }
+        return NextResponse.json({
+          ok: true,
+          part: result.parsed,
+          sectionIndex: index,
+          sectionId: PRD_SECTIONS[index].id,
+          modelRequested: input.model,
+          modelUsed: result.responseModel || input.model,
+          maxTokensSent: result.maxTokensSent ?? maxTokens,
+          reasoningEffortSent: result.reasoningEffortSent ?? diagReasoningEffort,
+          usage: result.usage,
+          latencyMs: result.latencyMs
+        });
       }
       docs.prd = parsePrdDoc(accepted);
       stageData = docs.prd;
@@ -259,6 +324,7 @@ export async function POST(req: Request) {
         totalPrompt = res.usage.prompt_tokens;
         totalCompletion = res.usage.completion_tokens;
         totalLatency = res.latencyMs;
+        if (res.responseModel) lastModelUsed = res.responseModel;
         const merged = mergeTaskChunksV2(existingTasks, res.parsed.tasks);
         stageData = { tasks: merged };
         docs.tasks = { tasks: merged };
@@ -293,6 +359,7 @@ export async function POST(req: Request) {
         totalPrompt = res.usage.prompt_tokens;
         totalCompletion = res.usage.completion_tokens;
         totalLatency = res.latencyMs;
+        if (res.responseModel) lastModelUsed = res.responseModel;
         docs.brief = res.parsed;
         stageData = docs.brief;
       } else if (input.stage === "prd") {
@@ -300,6 +367,7 @@ export async function POST(req: Request) {
         totalPrompt = res.usage.prompt_tokens;
         totalCompletion = res.usage.completion_tokens;
         totalLatency = res.latencyMs;
+        if (res.responseModel) lastModelUsed = res.responseModel;
         docs.prd = res.parsed;
         stageData = docs.prd;
       } else if (input.stage === "blueprint") {
@@ -315,6 +383,7 @@ export async function POST(req: Request) {
         totalPrompt = res.usage.prompt_tokens;
         totalCompletion = res.usage.completion_tokens;
         totalLatency = res.latencyMs;
+        if (res.responseModel) lastModelUsed = res.responseModel;
         docs.prd = res.parsed;
         stageData = docs.prd;
       } else if (input.stage === "roadmap") {
@@ -322,6 +391,7 @@ export async function POST(req: Request) {
         totalPrompt = res.usage.prompt_tokens;
         totalCompletion = res.usage.completion_tokens;
         totalLatency = res.latencyMs;
+        if (res.responseModel) lastModelUsed = res.responseModel;
         docs.roadmap = res.parsed;
         stageData = docs.roadmap;
       } else {
@@ -329,6 +399,7 @@ export async function POST(req: Request) {
         totalPrompt = res.usage.prompt_tokens;
         totalCompletion = res.usage.completion_tokens;
         totalLatency = res.latencyMs;
+        if (res.responseModel) lastModelUsed = res.responseModel;
         docs.tasks = res.parsed;
         stageData = docs.tasks;
       }
@@ -386,21 +457,110 @@ export async function POST(req: Request) {
         erd: buildErdMermaid(finalBundle.prd)
       },
       usage: { prompt_tokens: totalPrompt, completion_tokens: totalCompletion },
-      latencyMs: totalLatency
+      latencyMs: totalLatency,
+      modelRequested: diagModelRequested || undefined,
+      modelUsed: lastModelUsed || diagModelRequested || undefined,
+      maxTokensSent: diagMaxTokensSent
     });
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {
       return NextResponse.json({ ok: false, error: "Permintaan dihentikan oleh pengguna." }, { status: 499 });
     }
     if (err instanceof IncompleteJsonError) {
-      return NextResponse.json({ ok: false, raw: err.raw, error: err.message }, { status: 422 });
+      const guidance = classifyGenerationError({
+        status: 422,
+        message: err.message,
+        failureKind: err.failureKind,
+        reasoningLength: err.reasoningLength,
+        reasoningTokens: err.reasoningTokens
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          raw: err.raw,
+          error: err.message,
+          errorKind: guidance.kind,
+          errorLabel: guidance.label,
+          recoverySteps: guidance.recoverySteps,
+          failureKind: err.failureKind,
+          finishReason: err.finishReason,
+          modelRequested: err.requestedModel || diagModelRequested || undefined,
+          modelUsed: err.responseModel || err.requestedModel || diagModelRequested || undefined,
+          maxTokensSent: err.requestedMaxTokens ?? diagMaxTokensSent,
+          reasoningEffortSent: err.reasoningEffortSent ?? diagReasoningEffort,
+          reasoningLength: err.reasoningLength || 0,
+          reasoningTokens: err.reasoningTokens || 0
+        },
+        { status: 422 }
+      );
     }
     if (err instanceof ProviderQuotaError) {
-      return NextResponse.json({ ok: false, upstreamStatus: err.status, error: err.message }, {
-        status: err.status, headers: err.retryAfter ? { "Retry-After": err.retryAfter } : {}
+      const retrySec = err.retryAfter && !Number.isNaN(Number(err.retryAfter)) ? Number(err.retryAfter) : null;
+      const guidance = classifyGenerationError({
+        status: err.status,
+        message: err.message,
+        detail: err.detail,
+        affordableTokens: err.affordableTokens,
+        retryAfterSec: retrySec
       });
+      return NextResponse.json(
+        {
+          ok: false,
+          upstreamStatus: err.status,
+          error: err.message,
+          errorKind: guidance.kind,
+          errorLabel: guidance.label,
+          recoverySteps: guidance.recoverySteps,
+          affordableTokens: guidance.affordableTokens ?? err.affordableTokens ?? null,
+          retryAfterSec: retrySec,
+          modelRequested: err.requestedModel || diagModelRequested || undefined,
+          modelUsed: err.responseModel || err.requestedModel || diagModelRequested || undefined,
+          maxTokensSent: err.requestedMaxTokens ?? diagMaxTokensSent,
+          reasoningEffortSent: diagReasoningEffort
+        },
+        {
+          status: err.status,
+          headers: err.retryAfter ? { "Retry-After": err.retryAfter } : {}
+        }
+      );
+    }
+    if (err instanceof UpstreamHttpError) {
+      const guidance = classifyGenerationError({
+        status: err.status,
+        message: err.message,
+        detail: err.detail
+      });
+      const httpStatus = err.status >= 400 && err.status < 500 ? err.status : 502;
+      return NextResponse.json(
+        {
+          ok: false,
+          upstreamStatus: err.status,
+          error: err.message,
+          errorKind: guidance.kind,
+          errorLabel: guidance.label,
+          recoverySteps: guidance.recoverySteps,
+          modelRequested: err.requestedModel || diagModelRequested || undefined,
+          modelUsed: err.responseModel || err.requestedModel || diagModelRequested || undefined,
+          maxTokensSent: err.requestedMaxTokens ?? diagMaxTokensSent,
+          reasoningEffortSent: diagReasoningEffort
+        },
+        { status: httpStatus }
+      );
     }
     const message = formatValidationError(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 502 });
+    const guidance = classifyGenerationError({ message });
+    return NextResponse.json(
+      {
+        ok: false,
+        error: message,
+        errorKind: guidance.kind,
+        errorLabel: guidance.label,
+        recoverySteps: guidance.recoverySteps,
+        modelRequested: diagModelRequested || undefined,
+        maxTokensSent: diagMaxTokensSent,
+        reasoningEffortSent: diagReasoningEffort
+      },
+      { status: 502 }
+    );
   }
 }

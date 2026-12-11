@@ -23,6 +23,7 @@ const UpdatePlanSchema = z.object({
   status: z.string().optional(),
   brief: z.unknown().nullable().optional(),
   prd: z.unknown().nullable().optional(),
+  prdDraft: z.unknown().nullable().optional(),
   roadmap: z.unknown().nullable().optional(),
   tasks: z.unknown().nullable().optional(),
   health: z.unknown().nullable().optional(),
@@ -72,6 +73,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
         status: row.status,
         brief: safeParse(row.briefJson),
         prd: safeParse(row.prdJson),
+        prdDraft: safeParse(row.prdDraftJson),
         roadmap: safeParse(row.roadmapJson),
         tasks: safeParse(row.tasksJson),
         health: safeParse(row.healthJson),
@@ -126,6 +128,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     if (d.status !== undefined) patch.status = d.status;
     if (d.brief !== undefined) patch.briefJson = d.brief ? JSON.stringify(d.brief) : null;
     if (d.prd !== undefined) patch.prdJson = d.prd ? JSON.stringify(d.prd) : null;
+    if (d.prdDraft !== undefined) patch.prdDraftJson = d.prdDraft ? JSON.stringify(d.prdDraft) : null;
     if (d.roadmap !== undefined) patch.roadmapJson = d.roadmap ? JSON.stringify(d.roadmap) : null;
     if (d.tasks !== undefined) patch.tasksJson = d.tasks ? JSON.stringify(d.tasks) : null;
     if (d.health !== undefined) patch.healthJson = d.health ? JSON.stringify(d.health) : null;

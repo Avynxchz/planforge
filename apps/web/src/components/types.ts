@@ -63,6 +63,12 @@ export interface SessionSummary {
   updatedAt: string;
 }
 
+export interface PrdDraftSnapshot {
+  context: string;
+  parts: unknown[];
+  raw?: string;
+}
+
 export interface ActivePlanRecord {
   id: string;
   title: string;
@@ -76,6 +82,7 @@ export interface ActivePlanRecord {
   status: string;
   brief: BriefDoc | null;
   prd: PrdDoc | null;
+  prdDraft?: PrdDraftSnapshot | null;
   roadmap: RoadmapDoc | null;
   tasks: TasksDoc | null;
   health: HealthReport | null;

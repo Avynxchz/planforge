@@ -22,6 +22,7 @@ import {
   X
 } from "lucide-react";
 import { PROVIDERS } from "@/lib/ai/providers";
+import { PlanForgeMark } from "./PlanForgeMark";
 import type { PlanForgeTheme } from "@/lib/theme-context";
 import type { AuthUser, ByokConfig, NavSection, SessionSummary } from "./types";
 
@@ -207,11 +208,7 @@ export const Sidebar = memo(function Sidebar({
                   : "bg-gradient-to-br from-[#2563eb] to-[#38bdf8] text-white"
               }`}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                <path d="M4 5.5h9.5v5.5H4z" />
-                <path d="M13.5 11H20v7.5H4V11" />
-                <circle cx="17.5" cy="7" r="2.1" fill="currentColor" stroke="none" />
-              </svg>
+              <PlanForgeMark className="h-5 w-5" />
             </span>
             {!rail && (
               <span className="flex items-center gap-1.5">

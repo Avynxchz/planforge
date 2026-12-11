@@ -1,5 +1,5 @@
 import { buildErdMermaid, buildSequenceMermaid } from "./mermaid.ts";
-import type { PrdDoc, RoadmapDoc, TaskItem, TasksDoc } from "./schema.ts";
+import type { PlanBundle, PrdDoc, RoadmapDoc, TaskItem, TasksDoc } from "./schema.ts";
 
 export interface FolderTreeNode {
   name: string;
@@ -649,4 +649,122 @@ export function exportPrdToMarkdown(prd: PrdDoc): string {
   }
 
   return lines.join("\n").trim();
+}
+
+export function slugifyProjectName(rawName: string): string {
+  return (
+    String(rawName || "planforge-app")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64) || "planforge-app"
+  );
+}
+
+/**
+ * Exports all available planning stages (Brief, PRD, Blueprint & SOP, Roadmap, Tasks)
+ * into a single clean, portable Markdown file that can be downloaded at any stage
+ * without requiring MCP setup or finishing all 5 stages first.
+ */
+export function exportFullPlanMarkdown(
+  bundle: PlanBundle,
+  meta?: { title?: string; idea?: string; domainPack?: string; starterId?: string }
+): string {
+  const projectName =
+    bundle.prd?.project_name ||
+    bundle.brief?.project_name ||
+    (meta?.title && meta.title !== "Sesi baru" ? meta.title : "") ||
+    "Proyek PlanForge";
+
+  const lines: string[] = [
+    `# ${projectName} — Paket Planning PlanForge`,
+    "",
+    `- **Domain:** \`${meta?.domainPack || bundle.brief?.domain_pack || "auto"}\``,
+    ...(meta?.starterId ? [`- **Starter:** \`${meta.starterId}\``] : []),
+    ...(bundle.prd?.storage_mode ? [`- **Storage Mode:** \`${bundle.prd.storage_mode}\``] : []),
+    ...(meta?.idea?.trim() ? ["", `> **Ide Awal:** ${meta.idea.trim()}`] : []),
+    ""
+  ];
+
+  if (bundle.brief) {
+    const b = bundle.brief;
+    lines.push("---", "", "## Bagian 1 — Brief & Discovery", "");
+    if (b.one_liner) lines.push(`**Ringkasan 1 Kalimat:** ${b.one_liner}`, "");
+    if (b.brief) lines.push(b.brief, "");
+    if (b.audience) lines.push(`- **Target Pengguna:** ${b.audience}`);
+    if (b.first_win) lines.push(`- **First Win:** ${b.first_win}`);
+    if (b.axes_profile) {
+      lines.push(
+        `- **Skala & 5 Poros:** \`${b.axes_profile.scale_tier}\` · Runtime: ${b.axes_profile.runtime_target || "-"} · Persistensi: ${b.axes_profile.state_persistence || "-"} · Risiko Konkurensi: ${b.axes_profile.concurrency_risk || "-"}`
+      );
+    }
+    if (b.primary_workflows.length > 0) {
+      lines.push("", "### Alur Utama");
+      for (const wf of b.primary_workflows) lines.push(`- ${wf}`);
+    }
+    if (b.cut_from_mvp.length > 0) {
+      lines.push("", "### Dipotong dari MVP (Non-Scope Awal)");
+      for (const cut of b.cut_from_mvp) lines.push(`- ${cut}`);
+    }
+    if (b.user_answers.length > 0) {
+      lines.push("", "### Jawaban Discovery Pengguna");
+      const allQs = [...(b.questions || []), ...(b.ai_questions || [])];
+      for (const ua of b.user_answers) {
+        const qText =
+          ua.question || allQs.find((q) => q.id === ua.question_id)?.question || ua.question_id;
+        lines.push(`- **${qText}:** ${ua.answer}`);
+      }
+    }
+    lines.push("");
+  }
+
+  if (bundle.prd) {
+    lines.push("---", "", exportPrdToMarkdown(bundle.prd), "");
+  }
+
+  if (bundle.roadmap && bundle.roadmap.milestones.length > 0) {
+    lines.push("---", "", "## Roadmap & Milestone", "");
+    const sorted = [...bundle.roadmap.milestones].sort((a, b) => a.order - b.order);
+    for (const m of sorted) {
+      lines.push(`### ${m.id} — ${m.title} (Effort: ${m.effort})`);
+      if (m.outcome) lines.push(m.outcome);
+      if (m.feature_refs.length > 0) lines.push(`- **Fitur:** ${m.feature_refs.join(", ")}`);
+      if (m.requirement_refs.length > 0) {
+        lines.push(`- **Requirements:** ${m.requirement_refs.join(", ")}`);
+      }
+      for (const ec of m.exit_criteria) lines.push(`- [ ] ${ec}`);
+      lines.push("");
+    }
+    if (bundle.roadmap.sequencing_notes.length > 0) {
+      lines.push("### Catatan Urutan");
+      for (const note of bundle.roadmap.sequencing_notes) lines.push(`- ${note}`);
+      lines.push("");
+    }
+  }
+
+  if (bundle.tasks && bundle.tasks.tasks.length > 0) {
+    lines.push("---", "", `## Daftar Task Eksekusi (${bundle.tasks.tasks.length} Task)`, "");
+    for (const t of bundle.tasks.tasks) {
+      const box = t.status === "selesai" ? "x" : " ";
+      lines.push(`### [${box}] ${t.id} — ${t.title}`);
+      lines.push(
+        `- **Milestone:** \`${t.milestone_ref}\` · **Fitur:** ${t.feature} · **Layer:** \`${t.layer}\` · **Prioritas:** ${t.priority} · **Ukuran:** ${t.size}`
+      );
+      if (t.depends_on.length > 0) lines.push(`- **Depends on:** ${t.depends_on.join(", ")}`);
+      if (t.files_or_areas.length > 0) {
+        lines.push(`- **Area File:** ${t.files_or_areas.map((f) => `\`${f}\``).join(", ")}`);
+      }
+      if (t.description) lines.push("", t.description);
+      if (t.acceptance_criteria.length > 0) {
+        lines.push("", "**Acceptance Criteria:**");
+        for (const ac of t.acceptance_criteria) lines.push(`- [ ] ${ac}`);
+      }
+      if (t.verification) lines.push("", `**Verifikasi:** \`${t.verification}\``);
+      if (t.agent_prompt) lines.push("", `**Resep Eksekusi Agen:** ${t.agent_prompt}`);
+      if (t.agent_hint) lines.push("", `> **Catatan Penting:** ${t.agent_hint}`);
+      lines.push("");
+    }
+  }
+
+  return lines.join("\n").trim() + "\n";
 }

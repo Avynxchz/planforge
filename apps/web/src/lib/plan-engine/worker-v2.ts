@@ -59,7 +59,7 @@ export function shouldRunFullHardGates(params: {
  * behavior spec to an isolated free ephemeral port so browser verification never collides
  * with the user's running dev server or zombie processes.
  */
-export const WORKER_V2_VERSION = "2.2.0";
+export const WORKER_V2_VERSION = "2.4.0";
 
 export interface ServerDiagnosticInfo {
   cmd: string;
@@ -236,6 +236,31 @@ const PLANFORGE_META_RE = /^\\.planforge\\/(?:state\\.json|RUN_LOG\\.md|PLAN_AUD
 const TRANSIENT_PLANFORGE_RE = /^\\.planforge\\/(?:verify-job\\.json|task-snapshots\\.json)(?:\\.tmp\\..*)?$/i;
 const SENSITIVE_NON_WORK_RE = /(^|\\/)(\\.env(\\..+)?|\\.DS_Store|Thumbs\\.db|node_modules\\/|\\.next\\/|dist\\/|build\\/)|\\.log$/i;
 
+const READ_ONLY_TOOL_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false
+};
+const WORKFLOW_MUTATE_TOOL_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  openWorldHint: false
+};
+const MCP_TOOL_ANNOTATIONS = {
+  plan_status: READ_ONLY_TOOL_ANNOTATIONS,
+  audit_plan: READ_ONLY_TOOL_ANNOTATIONS,
+  gate_list: READ_ONLY_TOOL_ANNOTATIONS,
+  get_task: READ_ONLY_TOOL_ANNOTATIONS,
+  verify_status: READ_ONLY_TOOL_ANNOTATIONS,
+  doctor: READ_ONLY_TOOL_ANNOTATIONS,
+  next_task: WORKFLOW_MUTATE_TOOL_ANNOTATIONS,
+  mark_done: WORKFLOW_MUTATE_TOOL_ANNOTATIONS,
+  mark_blocked: WORKFLOW_MUTATE_TOOL_ANNOTATIONS,
+  mark_failed: WORKFLOW_MUTATE_TOOL_ANNOTATIONS,
+  retry_blocked: WORKFLOW_MUTATE_TOOL_ANNOTATIONS
+};
+
 const VERIFY_STATUS_TOOL = {
   name: "verify_status",
   description:
@@ -248,7 +273,8 @@ const VERIFY_STATUS_TOOL = {
         description: "ID job verifikasi yang dikembalikan oleh mark_done (opsional — kosongkan untuk cek job terakhir)."
       }
     }
-  }
+  },
+  annotations: READ_ONLY_TOOL_ANNOTATIONS
 };
 
 const RETRY_BLOCKED_TOOL = {
@@ -262,7 +288,8 @@ const RETRY_BLOCKED_TOOL = {
       verification: { type: "string", description: "Opsional: bukti/perintah verifikasi untuk langsung menjalankan mark_done." }
     },
     required: ["id"]
-  }
+  },
+  annotations: WORKFLOW_MUTATE_TOOL_ANNOTATIONS
 };
 
 const DOCTOR_TOOL = {
@@ -272,7 +299,8 @@ const DOCTOR_TOOL = {
   inputSchema: {
     type: "object",
     properties: {}
-  }
+  },
+  annotations: READ_ONLY_TOOL_ANNOTATIONS
 };
 
 function shortText(s, n = 220) {
@@ -1133,14 +1161,16 @@ async function runDoctorV2(root, opts) {
   const hasPlan = fs.existsSync(path.join(root, ".planforge", "plan.json"));
 
   const projectMcpFiles = [
+    ".codex/config.toml",
     ".agents/mcp_config.json",
     ".mcp.json",
     ".cursor/mcp.json",
     ".vscode/mcp.json",
     "opencode.json"
   ].filter((rel) => fs.existsSync(path.join(root, rel)));
-  const globalRouterPath = path.join(os.homedir(), ".planforge", "global-mcp.mjs");
-  const hasGlobalMcp = fs.existsSync(globalRouterPath);
+  const homeInfo = resolveHomeDirSafe();
+  const globalRouterPath = homeInfo.resolved ? path.join(homeInfo.homeDir, ".planforge", "global-mcp.mjs") : "";
+  const hasGlobalMcp = Boolean(globalRouterPath && fs.existsSync(globalRouterPath));
   const mcpState = projectMcpFiles.length
     ? "OK (project MCP: " + projectMcpFiles.join(", ") + (hasGlobalMcp ? " + Global MCP" : "") + ")"
     : hasGlobalMcp
@@ -1237,6 +1267,945 @@ async function runDoctorV2(root, opts) {
   }
 
   return checks.join("\\n");
+}
+
+function normalizeFsCompare(p) {
+  let s = String(p || "").trim().replace(/\\\\/g, "/");
+  if (s.startsWith("//?/")) s = s.slice(4);
+  if (!s) return "";
+  try {
+    s = path.resolve(s).replace(/\\\\/g, "/");
+  } catch {}
+  s = s.replace(/\\/+$/, "");
+  return process.platform === "win32" ? s.toLowerCase() : s;
+}
+
+function resolveHomeDirSafe(overrideHome) {
+  if (overrideHome && String(overrideHome).trim()) {
+    return { homeDir: path.resolve(String(overrideHome).trim()), resolved: true, source: "override" };
+  }
+  try {
+    const h = os.homedir();
+    if (h && String(h).trim()) return { homeDir: String(h).trim(), resolved: true, source: "os.homedir" };
+  } catch {}
+  const envHome =
+    process.env.USERPROFILE ||
+    process.env.HOME ||
+    (process.env.HOMEDRIVE && process.env.HOMEPATH ? process.env.HOMEDRIVE + process.env.HOMEPATH : "");
+  if (envHome && String(envHome).trim()) {
+    return { homeDir: String(envHome).trim(), resolved: true, source: "env" };
+  }
+  return { homeDir: "", resolved: false, source: "missing" };
+}
+
+function parseTomlDoubleString(inner) {
+  try {
+    return JSON.parse('"' + inner + '"');
+  } catch {
+    return inner;
+  }
+}
+
+function parseTomlArrayStrings(raw) {
+  const out = [];
+  const re = /"((?:[^"\\\\]|\\\\.)*)"|'([^']*)'/g;
+  let m;
+  while ((m = re.exec(String(raw || ""))) !== null) {
+    out.push(m[1] !== undefined ? parseTomlDoubleString(m[1]) : m[2]);
+  }
+  return out;
+}
+
+function parseCodexTomlConfig(raw) {
+  const servers = [];
+  const projects = [];
+  const toolApprovals = [];
+  const lines = String(raw || "").split(/\\r?\\n/);
+  let currentServer = null;
+  let currentProject = null;
+  let currentToolApproval = null;
+  let collectingArgs = false;
+  let argsBuf = "";
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+
+    if (collectingArgs && currentServer) {
+      const closeIdx = line.indexOf("]");
+      if (closeIdx >= 0) {
+        argsBuf += " " + line.slice(0, closeIdx);
+        currentServer.args = parseTomlArrayStrings(argsBuf);
+        collectingArgs = false;
+        argsBuf = "";
+      } else {
+        argsBuf += " " + line;
+      }
+      continue;
+    }
+
+    const secMatch = /^\\s*\\[(.+)\\]\\s*(?:#.*)?$/.exec(line);
+    if (secMatch) {
+      const header = secMatch[1].trim();
+      currentServer = null;
+      currentProject = null;
+      currentToolApproval = null;
+      const toolMatch = /^mcp_servers\\.(?:"((?:[^"\\\\]|\\\\.)+)"|'([^']+)'|([A-Za-z0-9_-]+))\\.tools\\.(?:"((?:[^"\\\\]|\\\\.)+)"|'([^']+)'|([A-Za-z0-9_-]+))$/.exec(header);
+      if (toolMatch) {
+        const srv = toolMatch[1] !== undefined ? parseTomlDoubleString(toolMatch[1]) : (toolMatch[2] || toolMatch[3]);
+        const tool = toolMatch[4] !== undefined ? parseTomlDoubleString(toolMatch[4]) : (toolMatch[5] || toolMatch[6]);
+        currentToolApproval = { serverName: srv, toolName: tool, approvalMode: "" };
+        toolApprovals.push(currentToolApproval);
+        continue;
+      }
+      const mcpMatch = /^mcp_servers\\.(?:"((?:[^"\\\\]|\\\\.)+)"|'([^']+)'|([A-Za-z0-9_-]+))$/.exec(header);
+      if (mcpMatch) {
+        const name = mcpMatch[1] !== undefined ? parseTomlDoubleString(mcpMatch[1]) : (mcpMatch[2] || mcpMatch[3]);
+        currentServer = { serverName: name, command: "", args: [] };
+        servers.push(currentServer);
+        continue;
+      }
+      const projMatch = /^projects\\.(?:"((?:[^"\\\\]|\\\\.)+)"|'([^']+)')$/.exec(header);
+      if (projMatch) {
+        const key = projMatch[1] !== undefined ? parseTomlDoubleString(projMatch[1]) : projMatch[2];
+        currentProject = { key, trustLevel: "" };
+        projects.push(currentProject);
+      }
+      continue;
+    }
+
+    if (currentServer) {
+      const cmdMatch = /^command\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|'([^']*)')/.exec(line);
+      if (cmdMatch) {
+        currentServer.command = cmdMatch[1] !== undefined ? parseTomlDoubleString(cmdMatch[1]) : cmdMatch[2];
+        continue;
+      }
+      const argsStart = /^args\\s*=\\s*\\[(.*)$/.exec(line);
+      if (argsStart) {
+        const rest = argsStart[1];
+        const closeIdx = rest.indexOf("]");
+        if (closeIdx >= 0) {
+          currentServer.args = parseTomlArrayStrings(rest.slice(0, closeIdx));
+        } else {
+          collectingArgs = true;
+          argsBuf = rest;
+        }
+      }
+      continue;
+    }
+
+    if (currentProject) {
+      const trustMatch = /^trust_level\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|'([^']*)')/.exec(line);
+      if (trustMatch) {
+        currentProject.trustLevel = trustMatch[1] !== undefined ? parseTomlDoubleString(trustMatch[1]) : trustMatch[2];
+      }
+      continue;
+    }
+
+    if (currentToolApproval) {
+      const appMatch = /^approval_mode\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|'([^']*)')/.exec(line);
+      if (appMatch) {
+        currentToolApproval.approvalMode = appMatch[1] !== undefined ? parseTomlDoubleString(appMatch[1]) : appMatch[2];
+      }
+    }
+  }
+
+  return { servers, projects, toolApprovals };
+}
+
+function extractTargetScriptFromArgs(args, baseDir) {
+  const list = Array.isArray(args) ? args : [];
+  for (const rawTok of list) {
+    const tok = String(rawTok || "").trim();
+    if (/\\.(?:mjs|cjs|js)$/i.test(tok)) {
+      if (path.isAbsolute(tok) || /^[A-Za-z]:[\\\\/]/.test(tok)) return tok;
+      return baseDir ? path.resolve(baseDir, tok) : tok;
+    }
+  }
+  return null;
+}
+
+function isPlanforgeMcpEntry(name, command, args) {
+  if (/^planforge/i.test(String(name || ""))) return true;
+  const hay = [String(command || ""), ...(Array.isArray(args) ? args.map(String) : [])].join(" ").toLowerCase();
+  return hay.includes("worker.mjs") || hay.includes("global-mcp.mjs") || hay.includes("planforge");
+}
+
+function parseJsonMcpConfigEntries(filePath, shape, scope, agentKey, root) {
+  const out = [];
+  if (!fs.existsSync(filePath)) return out;
+  let obj = null;
+  try {
+    obj = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch (err) {
+    out.push({
+      scope,
+      agentKey,
+      path: filePath,
+      serverName: "(json-invalid)",
+      command: "",
+      args: [],
+      targetScript: null,
+      scriptExists: false,
+      parseError: err instanceof Error ? err.message : String(err)
+    });
+    return out;
+  }
+  if (!obj || typeof obj !== "object") return out;
+  let map = null;
+  if (shape === "servers") map = obj.servers;
+  else if (shape === "opencode") map = (obj.mcp && obj.mcp.servers) || obj.mcp;
+  else map = obj.mcpServers || obj.servers;
+  if (!map || typeof map !== "object") return out;
+
+  for (const [serverName, rawSpec] of Object.entries(map)) {
+    if (!rawSpec || typeof rawSpec !== "object") continue;
+    let command = "";
+    let args = [];
+    if (Array.isArray(rawSpec.command)) {
+      command = String(rawSpec.command[0] || "");
+      args = rawSpec.command.slice(1).map(String);
+    } else {
+      command = String(rawSpec.command || "");
+      args = Array.isArray(rawSpec.args) ? rawSpec.args.map(String) : [];
+    }
+    if (!isPlanforgeMcpEntry(serverName, command, args)) continue;
+    const targetScript = extractTargetScriptFromArgs(args, scope === "local" ? root : path.dirname(filePath));
+    out.push({
+      scope,
+      agentKey,
+      path: filePath,
+      serverName,
+      command,
+      args,
+      targetScript,
+      scriptExists: Boolean(targetScript && fs.existsSync(targetScript)),
+      parseError: null
+    });
+  }
+  return out;
+}
+
+function resolveVscodeGlobalMcpPath(homeDir) {
+  if (process.platform === "win32") {
+    const appData = process.env.APPDATA || path.join(homeDir, "AppData", "Roaming");
+    return path.join(appData, "Code", "User", "mcp.json");
+  }
+  if (process.platform === "darwin") {
+    return path.join(homeDir, "Library", "Application Support", "Code", "User", "mcp.json");
+  }
+  return path.join(homeDir, ".config", "Code", "User", "mcp.json");
+}
+
+function probeMcpServerHandshake(spec) {
+  const REQUIRED_TOOLS = ["plan_status", "audit_plan", "next_task", "mark_done", "verify_status"];
+  const t0 = Date.now();
+  if (!spec.scriptPath || !fs.existsSync(spec.scriptPath)) {
+    return Promise.resolve({
+      label: spec.label,
+      scope: spec.scope,
+      scriptPath: spec.scriptPath || "",
+      args: spec.args || [],
+      scriptExists: false,
+      started: false,
+      handshakeOk: false,
+      latencyMs: 0,
+      serverName: null,
+      serverVersion: null,
+      toolCount: 0,
+      tools: [],
+      missingRequiredTools: REQUIRED_TOOLS,
+      exitCode: null,
+      error: "File server MCP tidak ditemukan di disk: " + (spec.scriptPath || "(kosong)")
+    });
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let started = false;
+    let initOk = false;
+    let serverName = null;
+    let serverVersion = null;
+    let stderrTail = "";
+    let stdoutBuf = "";
+    let exitCode = null;
+    let proc = null;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { if (proc && proc.stdin && !proc.stdin.destroyed) proc.stdin.end(); } catch {}
+      try { if (proc && !proc.killed) proc.kill(); } catch {}
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      finish({
+        label: spec.label,
+        scope: spec.scope,
+        scriptPath: spec.scriptPath,
+        args: spec.args,
+        scriptExists: true,
+        started,
+        handshakeOk: false,
+        latencyMs: Date.now() - t0,
+        serverName,
+        serverVersion,
+        toolCount: 0,
+        tools: [],
+        missingRequiredTools: REQUIRED_TOOLS,
+        exitCode,
+        error: "Timeout handshake MCP (8 detik)" + (stderrTail.trim() ? " | stderr: " + shortText(stderrTail, 240) : "")
+      });
+    }, 8000);
+
+    try {
+      proc = spawn(process.execPath, spec.args, {
+        cwd: spec.cwd,
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true
+      });
+      started = Boolean(proc && proc.pid);
+    } catch (err) {
+      finish({
+        label: spec.label,
+        scope: spec.scope,
+        scriptPath: spec.scriptPath,
+        args: spec.args,
+        scriptExists: true,
+        started: false,
+        handshakeOk: false,
+        latencyMs: Date.now() - t0,
+        serverName: null,
+        serverVersion: null,
+        toolCount: 0,
+        tools: [],
+        missingRequiredTools: REQUIRED_TOOLS,
+        exitCode: null,
+        error: "Gagal spawn Node MCP server: " + (err instanceof Error ? err.message : String(err))
+      });
+      return;
+    }
+
+    proc.stderr.setEncoding("utf8");
+    proc.stderr.on("data", (d) => {
+      stderrTail = (stderrTail + String(d)).slice(-1024);
+    });
+
+    proc.on("error", (err) => {
+      finish({
+        label: spec.label,
+        scope: spec.scope,
+        scriptPath: spec.scriptPath,
+        args: spec.args,
+        scriptExists: true,
+        started,
+        handshakeOk: false,
+        latencyMs: Date.now() - t0,
+        serverName,
+        serverVersion,
+        toolCount: 0,
+        tools: [],
+        missingRequiredTools: REQUIRED_TOOLS,
+        exitCode,
+        error: "Error proses MCP: " + (err instanceof Error ? err.message : String(err))
+      });
+    });
+
+    proc.on("exit", (code) => {
+      exitCode = code == null ? 0 : code;
+      if (!settled) {
+        finish({
+          label: spec.label,
+          scope: spec.scope,
+          scriptPath: spec.scriptPath,
+          args: spec.args,
+          scriptExists: true,
+          started,
+          handshakeOk: false,
+          latencyMs: Date.now() - t0,
+          serverName,
+          serverVersion,
+          toolCount: 0,
+          tools: [],
+          missingRequiredTools: REQUIRED_TOOLS,
+          exitCode,
+          error:
+            "Server MCP berhenti sebelum handshake selesai (exit=" + exitCode + ")" +
+            (stderrTail.trim() ? " | stderr: " + shortText(stderrTail, 240) : "")
+        });
+      }
+    });
+
+    proc.stdout.setEncoding("utf8");
+    proc.stdout.on("data", (chunk) => {
+      stdoutBuf += String(chunk);
+      let idx;
+      while ((idx = stdoutBuf.indexOf("\\n")) >= 0) {
+        const line = stdoutBuf.slice(0, idx).trim();
+        stdoutBuf = stdoutBuf.slice(idx + 1);
+        if (!line || !line.startsWith("{")) continue;
+        let msg = null;
+        try { msg = JSON.parse(line); } catch { continue; }
+        if (!msg || typeof msg !== "object") continue;
+
+        if (Number(msg.id) === 1) {
+          if (msg.error) {
+            finish({
+              label: spec.label,
+              scope: spec.scope,
+              scriptPath: spec.scriptPath,
+              args: spec.args,
+              scriptExists: true,
+              started,
+              handshakeOk: false,
+              latencyMs: Date.now() - t0,
+              serverName: null,
+              serverVersion: null,
+              toolCount: 0,
+              tools: [],
+              missingRequiredTools: REQUIRED_TOOLS,
+              exitCode,
+              error: "Handshake initialize ditolak: " + (msg.error.message || JSON.stringify(msg.error))
+            });
+            return;
+          }
+          initOk = true;
+          const info = (msg.result && msg.result.serverInfo) || {};
+          serverName = info.name ? String(info.name) : null;
+          serverVersion = info.version ? String(info.version) : null;
+          try {
+            proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\\n");
+            proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\\n");
+          } catch {}
+        } else if (Number(msg.id) === 2) {
+          if (msg.error) {
+            finish({
+              label: spec.label,
+              scope: spec.scope,
+              scriptPath: spec.scriptPath,
+              args: spec.args,
+              scriptExists: true,
+              started,
+              handshakeOk: false,
+              latencyMs: Date.now() - t0,
+              serverName,
+              serverVersion,
+              toolCount: 0,
+              tools: [],
+              missingRequiredTools: REQUIRED_TOOLS,
+              exitCode,
+              error: "tools/list gagal: " + (msg.error.message || JSON.stringify(msg.error))
+            });
+            return;
+          }
+          const rawTools = (msg.result && Array.isArray(msg.result.tools)) ? msg.result.tools : [];
+          const tools = rawTools.map((t) => String(t && t.name || "")).filter(Boolean);
+          const missingRequiredTools = REQUIRED_TOOLS.filter((req) => !tools.includes(req));
+          finish({
+            label: spec.label,
+            scope: spec.scope,
+            scriptPath: spec.scriptPath,
+            args: spec.args,
+            scriptExists: true,
+            started,
+            handshakeOk: initOk && missingRequiredTools.length === 0,
+            latencyMs: Date.now() - t0,
+            serverName,
+            serverVersion,
+            toolCount: tools.length,
+            tools,
+            missingRequiredTools,
+            exitCode: 0,
+            error:
+              missingRequiredTools.length > 0
+                ? "Tool wajib tidak ditemukan di tools/list: " + missingRequiredTools.join(", ")
+                : null
+          });
+          return;
+        }
+      }
+    });
+
+    try {
+      proc.stdin.write(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2024-11-05",
+            capabilities: {},
+            clientInfo: { name: "planforge-mcp-check", version: WORKER_V2_VERSION }
+          }
+        }) + "\\n"
+      );
+    } catch (err) {
+      finish({
+        label: spec.label,
+        scope: spec.scope,
+        scriptPath: spec.scriptPath,
+        args: spec.args,
+        scriptExists: true,
+        started,
+        handshakeOk: false,
+        latencyMs: Date.now() - t0,
+        serverName: null,
+        serverVersion: null,
+        toolCount: 0,
+        tools: [],
+        missingRequiredTools: REQUIRED_TOOLS,
+        exitCode,
+        error: "Gagal menulis initialize ke stdin server MCP: " + (err instanceof Error ? err.message : String(err))
+      });
+    }
+  });
+}
+
+async function runMcpCheckV2(root, opts) {
+  const agentFilter = opts && opts.agentKey ? String(opts.agentKey).trim().toLowerCase() : "";
+  const overrideHome = opts && opts.homeOverride ? String(opts.homeOverride).trim() : "";
+  const homeInfo = resolveHomeDirSafe(overrideHome);
+  const codexHomeDir = overrideHome
+    ? path.join(homeInfo.homeDir, ".codex")
+    : process.env.CODEX_HOME
+      ? path.resolve(process.env.CODEX_HOME)
+      : homeInfo.resolved
+        ? path.join(homeInfo.homeDir, ".codex")
+        : "";
+
+  const configs = [];
+  const codexToolApprovalEntries = [];
+  const normRoot = normalizeFsCompare(root);
+
+  // 1. Inspect local project MCP configs
+  const localCodexPath = path.join(root, ".codex", "config.toml");
+  if (fs.existsSync(localCodexPath)) {
+    try {
+      const parsedToml = parseCodexTomlConfig(fs.readFileSync(localCodexPath, "utf8"));
+      for (const a of parsedToml.toolApprovals || []) {
+        if (/^planforge/i.test(String(a.serverName || ""))) codexToolApprovalEntries.push(a);
+      }
+      for (const s of parsedToml.servers) {
+        if (!isPlanforgeMcpEntry(s.serverName, s.command, s.args)) continue;
+        const targetScript = extractTargetScriptFromArgs(s.args, root);
+        configs.push({
+          scope: "local",
+          agentKey: "codex",
+          path: localCodexPath,
+          serverName: s.serverName,
+          command: s.command,
+          args: s.args,
+          targetScript,
+          scriptExists: Boolean(targetScript && fs.existsSync(targetScript)),
+          parseError: null
+        });
+      }
+    } catch (err) {
+      configs.push({
+        scope: "local",
+        agentKey: "codex",
+        path: localCodexPath,
+        serverName: "(toml-invalid)",
+        command: "",
+        args: [],
+        targetScript: null,
+        scriptExists: false,
+        parseError: err instanceof Error ? err.message : String(err)
+      });
+    }
+  }
+
+  const localJsonSpecs = [
+    { agentKey: "claude", rel: ".mcp.json", shape: "mcpServers" },
+    { agentKey: "cursor", rel: ".cursor/mcp.json", shape: "mcpServers" },
+    { agentKey: "vscode", rel: ".vscode/mcp.json", shape: "servers" },
+    { agentKey: "opencode", rel: "opencode.json", shape: "opencode" },
+    { agentKey: "agy", rel: ".agents/mcp_config.json", shape: "mcpServers" }
+  ];
+  for (const spec of localJsonSpecs) {
+    configs.push(...parseJsonMcpConfigEntries(path.join(root, spec.rel), spec.shape, "local", spec.agentKey, root));
+  }
+
+  // 2. Inspect global MCP configs + read-only Codex trust_level
+  const globalCodexPath = codexHomeDir ? path.join(codexHomeDir, "config.toml") : "";
+  const codexTrust = {
+    globalConfigPath: globalCodexPath,
+    globalConfigExists: Boolean(globalCodexPath && fs.existsSync(globalCodexPath)),
+    trusted: null,
+    matchedKey: null,
+    note: ""
+  };
+
+  if (globalCodexPath && fs.existsSync(globalCodexPath)) {
+    try {
+      const parsedToml = parseCodexTomlConfig(fs.readFileSync(globalCodexPath, "utf8"));
+      for (const a of parsedToml.toolApprovals || []) {
+        if (/^planforge/i.test(String(a.serverName || ""))) codexToolApprovalEntries.push(a);
+      }
+      for (const s of parsedToml.servers) {
+        if (!isPlanforgeMcpEntry(s.serverName, s.command, s.args)) continue;
+        const targetScript = extractTargetScriptFromArgs(s.args, codexHomeDir);
+        configs.push({
+          scope: "global",
+          agentKey: "codex",
+          path: globalCodexPath,
+          serverName: s.serverName,
+          command: s.command,
+          args: s.args,
+          targetScript,
+          scriptExists: Boolean(targetScript && fs.existsSync(targetScript)),
+          parseError: null
+        });
+      }
+      const matchedProj = parsedToml.projects.find((p) => normalizeFsCompare(p.key) === normRoot);
+      if (matchedProj) {
+        codexTrust.matchedKey = matchedProj.key;
+        codexTrust.trusted = String(matchedProj.trustLevel || "").toLowerCase() === "trusted";
+        codexTrust.note = codexTrust.trusted
+          ? "Folder proyek tercatat trusted di " + globalCodexPath + "."
+          : "Folder proyek tercatat dengan trust_level='" + (matchedProj.trustLevel || "kosong") + "' di " + globalCodexPath + "; Codex mungkin tidak memuat .codex/config.toml proyek.";
+      } else {
+        codexTrust.trusted = false;
+        codexTrust.note =
+          "Folder proyek belum memiliki entri trust_level='trusted' di " + globalCodexPath +
+          ". Jika memakai .codex/config.toml lokal, tandai folder sebagai trusted di Codex (atau pakai Global MCP / mode CLI).";
+      }
+    } catch (err) {
+      codexTrust.note = "Gagal membaca " + globalCodexPath + ": " + (err instanceof Error ? err.message : String(err));
+    }
+  } else if (!homeInfo.resolved && !process.env.CODEX_HOME) {
+    codexTrust.note =
+      "HOME/USERPROFILE dan CODEX_HOME tidak tersedia di lingkungan terminal ini, sehingga ~/.codex/config.toml tidak dapat diperiksa.";
+  } else {
+    codexTrust.note =
+      "~/.codex/config.toml belum ditemukan (normal jika kamu belum memasang Global MCP Codex atau hanya memakai mode CLI).";
+  }
+
+  if (homeInfo.resolved) {
+    const globalJsonSpecs = [
+      { agentKey: "agy", abs: path.join(homeInfo.homeDir, ".gemini", "antigravity", "mcp_config.json"), shape: "mcpServers" },
+      { agentKey: "cursor", abs: path.join(homeInfo.homeDir, ".cursor", "mcp.json"), shape: "mcpServers" },
+      { agentKey: "claude", abs: path.join(homeInfo.homeDir, ".claude.json"), shape: "mcpServers" },
+      { agentKey: "windsurf", abs: path.join(homeInfo.homeDir, ".codeium", "windsurf", "mcp_config.json"), shape: "mcpServers" },
+      { agentKey: "opencode", abs: path.join(homeInfo.homeDir, ".config", "opencode", "opencode.json"), shape: "opencode" },
+      { agentKey: "vscode", abs: resolveVscodeGlobalMcpPath(homeInfo.homeDir), shape: "servers" }
+    ];
+    for (const spec of globalJsonSpecs) {
+      configs.push(...parseJsonMcpConfigEntries(spec.abs, spec.shape, "global", spec.agentKey, root));
+    }
+  }
+
+  const visibleConfigs = agentFilter
+    ? configs.filter((c) => c.agentKey === agentFilter)
+    : configs;
+
+  // 3. Detect local vs global override conflicts & stale cross-project targets
+  const conflicts = [];
+  const locals = visibleConfigs.filter((c) => c.scope === "local" && !c.parseError);
+  const globals = visibleConfigs.filter((c) => c.scope === "global" && !c.parseError);
+  for (const loc of locals) {
+    for (const glob of globals) {
+      if (loc.agentKey !== glob.agentKey) continue;
+      if (loc.serverName.toLowerCase() !== glob.serverName.toLowerCase()) continue;
+      const locTarget = normalizeFsCompare(loc.targetScript || "");
+      const globTarget = normalizeFsCompare(glob.targetScript || "");
+      if (locTarget !== globTarget) {
+        conflicts.push({
+          agentKey: loc.agentKey,
+          serverName: loc.serverName,
+          localPath: loc.path,
+          globalPath: glob.path,
+          localTarget: loc.targetScript || "(kosong)",
+          globalTarget: glob.targetScript || "(kosong)",
+          message:
+            "Konflik konfigurasi MCP '" + loc.serverName + "' (" + loc.agentKey + "): config lokal (" + loc.path +
+            " -> " + (loc.targetScript || "-") + ") berbeda dan berpotensi menimpa config global (" + glob.path +
+            " -> " + (glob.targetScript || "-") + "). Pilih 1 sumber saja (Global MCP ATAU Project MCP) lalu hapus entri yang tidak dipakai."
+        });
+      }
+    }
+    if (loc.targetScript && /worker\\.mjs$/i.test(loc.targetScript)) {
+      const expectedLocal = normalizeFsCompare(path.join(root, "worker.mjs"));
+      if (normalizeFsCompare(loc.targetScript) !== expectedLocal) {
+        conflicts.push({
+          agentKey: loc.agentKey,
+          serverName: loc.serverName,
+          localPath: loc.path,
+          globalPath: path.join(root, "worker.mjs"),
+          localTarget: loc.targetScript,
+          globalTarget: path.join(root, "worker.mjs"),
+          message:
+            "Config MCP lokal (" + loc.path + ") menunjuk worker.mjs di folder lain (" + loc.targetScript +
+            "), bukan folder proyek ini (" + path.join(root, "worker.mjs") + "). Jalankan 1-Klik Connect ulang."
+        });
+      }
+    }
+  }
+
+  // 4. Layer 2: Real spawn & JSON-RPC MCP handshake probes
+  const probeSpecs = [];
+  const seenProbeKeys = new Set();
+  const addProbe = (spec) => {
+    const k = normalizeFsCompare(spec.scriptPath) + "|" + spec.args.join("|");
+    if (seenProbeKeys.has(k)) return;
+    seenProbeKeys.add(k);
+    probeSpecs.push(spec);
+  };
+
+  const localWorkerPath = path.join(root, "worker.mjs");
+  if (fs.existsSync(localWorkerPath)) {
+    addProbe({
+      label: "Worker MCP Proyek (worker.mjs)",
+      scope: "local",
+      scriptPath: localWorkerPath,
+      args: [localWorkerPath, "mcp", "--dir", root],
+      cwd: root
+    });
+  }
+
+  for (const cfg of visibleConfigs) {
+    if (cfg.parseError || !cfg.targetScript) continue;
+    const isLocalSelf = normalizeFsCompare(cfg.targetScript) === normalizeFsCompare(localWorkerPath);
+    if (isLocalSelf) continue;
+    const resolvedArgs = cfg.args.map((a) => {
+      if (cfg.scope === "local" && /\\.(?:mjs|cjs|js)$/i.test(a) && !path.isAbsolute(a)) {
+        return path.resolve(root, a);
+      }
+      return a;
+    });
+    addProbe({
+      label:
+        cfg.scope === "global"
+          ? "Global MCP Router (" + path.basename(cfg.targetScript) + ")"
+          : "Config MCP Lokal (" + cfg.agentKey + ": " + cfg.serverName + ")",
+      scope: cfg.scope,
+      scriptPath: cfg.targetScript,
+      args: resolvedArgs.length ? resolvedArgs : [cfg.targetScript],
+      cwd: root
+    });
+  }
+
+  if (homeInfo.resolved) {
+    const defaultGlobalRouter = path.join(homeInfo.homeDir, ".planforge", "global-mcp.mjs");
+    if (fs.existsSync(defaultGlobalRouter)) {
+      addProbe({
+        label: "Global MCP Router (global-mcp.mjs)",
+        scope: "global",
+        scriptPath: defaultGlobalRouter,
+        args: [defaultGlobalRouter],
+        cwd: root
+      });
+    }
+  }
+
+  const probes = [];
+  for (const spec of probeSpecs) {
+    probes.push(await probeMcpServerHandshake(spec));
+  }
+
+  const localCount = visibleConfigs.filter((c) => c.scope === "local" && !c.parseError).length;
+  const globalCount = visibleConfigs.filter((c) => c.scope === "global" && !c.parseError).length;
+  const brokenConfigCount = visibleConfigs.filter((c) => Boolean(c.parseError) || !c.scriptExists).length;
+
+  let configStatus = "missing";
+  let configSummary = "Belum ada konfigurasi MCP PlanForge tersimpan (lokal maupun global). Kamu tetap bisa memakai Mode CLI: node worker.mjs cli next.";
+  if (conflicts.length > 0) {
+    configStatus = "conflict";
+    configSummary =
+      "Konfigurasi tersimpan (" + localCount + " lokal, " + globalCount + " global), tetapi ditemukan " +
+      conflicts.length + " konflik/tumpang tindih lokal vs global.";
+  } else if (brokenConfigCount > 0 && visibleConfigs.length > 0) {
+    configStatus = "conflict";
+    configSummary =
+      "Ditemukan " + visibleConfigs.length + " entri konfigurasi, tetapi " + brokenConfigCount +
+      " entri menunjuk file yang hilang atau JSON/TOML rusak.";
+  } else if (localCount + globalCount > 0) {
+    configStatus = "ok";
+    configSummary =
+      "Konfigurasi MCP tersimpan rapi (" + localCount + " lokal, " + globalCount + " global, 0 konflik).";
+  }
+
+  const okProbe = probes.find((p) => p.handshakeOk) || null;
+  const anyBrokenProbe = probes.some((p) => !p.handshakeOk);
+  let handshakeStatus = "missing";
+  let handshakeSummary = "Tidak ada server MCP PlanForge yang ditemukan untuk diuji.";
+  if (okProbe && !anyBrokenProbe) {
+    handshakeStatus = "ok";
+    handshakeSummary =
+      "Server MCP berhasil menyala & lulus handshake JSON-RPC (" + okProbe.toolCount + " tool terekspos · " + okProbe.latencyMs + " ms).";
+  } else if (okProbe && anyBrokenProbe) {
+    handshakeStatus = "ok";
+    handshakeSummary =
+      okProbe.label + " lulus handshake (" + okProbe.toolCount + " tool · " + okProbe.latencyMs +
+      " ms), namun ada target server lain yang gagal — cek detail di bawah.";
+  } else if (probes.length > 0) {
+    handshakeStatus = "failed";
+    handshakeSummary = "Server MCP gagal startup/handshake: " + (probes[0].error || "error tidak diketahui");
+  }
+
+  const WORKFLOW_APPROVAL_TOOLS = ["plan_status", "audit_plan", "next_task", "mark_done", "verify_status"];
+  const approvedSet = new Set();
+  for (const item of codexToolApprovalEntries) {
+    if (String(item.approvalMode || "").toLowerCase() === "approve" && item.toolName) {
+      approvedSet.add(String(item.toolName));
+    }
+  }
+  const approvedTools = WORKFLOW_APPROVAL_TOOLS.filter((t) => approvedSet.has(t));
+  const missingApprovalTools = WORKFLOW_APPROVAL_TOOLS.filter((t) => !approvedSet.has(t));
+  const partialApprovals = approvedTools.length > 0 && missingApprovalTools.length > 0;
+  const hasCodexConfig = visibleConfigs.some((c) => c.agentKey === "codex") || codexTrust.globalConfigExists;
+  const codexToolApprovals = {
+    checked: Boolean(hasCodexConfig),
+    approvedTools,
+    missingTools: missingApprovalTools,
+    partial: partialApprovals,
+    note: !hasCodexConfig
+      ? ""
+      : partialApprovals
+        ? "Persetujuan tool MCP Codex baru aktif sebagian (" + approvedTools.join(", ") + " disetujui; BELUM termasuk " + missingApprovalTools.join(", ") + "). Di mode approval_policy = never, tool yang belum disetujui bisa ditolak — aktifkan Full Access atau pakai fallback CLI 'node worker.mjs cli next'."
+        : approvedTools.length === WORKFLOW_APPROVAL_TOOLS.length
+          ? "Seluruh 5 tool inti PlanForge (" + WORKFLOW_APPROVAL_TOOLS.join(", ") + ") sudah berstatus approval_mode = 'approve' di Codex."
+          : "Belum ada entri [mcp_servers.planforge.tools.*] approval_mode = 'approve' di config Codex; jika sesi memakai approval_policy = never, aktifkan Full Access atau gunakan CLI 'node worker.mjs cli next'."
+  };
+
+  const windowsNotes = [];
+  if (process.platform === "win32" || agentFilter === "codex" || visibleConfigs.some((c) => c.agentKey === "codex")) {
+    windowsNotes.push(
+      "PowerShell ExecutionPolicy: jika 'codex mcp list' diblokir karena 'codex.ps1', gunakan 'codex.cmd' atau jalankan diagnostik mandiri 'node worker.mjs cli mcp-check' (tidak bergantung pada CLI Codex)."
+    );
+    windowsNotes.push(
+      "Sandbox tanpa HOME/CODEX_HOME: bila 'codex.cmd mcp list' gagal dengan 'Could not find home directory' / 'failed to resolve CODEX_HOME', 'node worker.mjs cli mcp-check' tetap memverifikasi server proyek lokal tanpa 'CODEX_HOME'."
+    );
+    windowsNotes.push(
+      "Codex project trust: Codex hanya memuat '.codex/config.toml' lokal bila folder proyek ditandai trust_level = 'trusted' di '~/.codex/config.toml'."
+    );
+    if (codexToolApprovals.checked && codexToolApprovals.partial) {
+      windowsNotes.push(codexToolApprovals.note);
+    }
+  }
+  windowsNotes.push(
+    "Jalur darurat tanpa macet: jika tool MCP tidak muncul atau ditolak kebijakan approval sesi ('requires approval'), jalankan langsung 'node worker.mjs cli status' -> 'node worker.mjs cli audit' -> 'node worker.mjs cli next'."
+  );
+
+  return {
+    checkedAt: new Date().toISOString(),
+    projectDir: root,
+    platform: process.platform,
+    nodePath: process.execPath,
+    nodeVersion: process.version,
+    homeDir: homeInfo.homeDir,
+    homeResolved: homeInfo.resolved,
+    codexHome: codexHomeDir || null,
+    layers: {
+      configSaved: {
+        ok: configStatus === "ok",
+        status: configStatus,
+        summary: configSummary,
+        localCount,
+        globalCount
+      },
+      serverHandshake: {
+        ok: handshakeStatus === "ok",
+        status: handshakeStatus,
+        summary: handshakeSummary,
+        toolCount: okProbe ? okProbe.toolCount : 0,
+        latencyMs: okProbe ? okProbe.latencyMs : null
+      },
+      agentHostVisibility: {
+        status: "unverifiable_outside_host",
+        summary:
+          "Status konfigurasi tersimpan & server MCP berjalan TIDAK otomatis membuktikan host agent sudah memuat atau menyetujui seluruh tool di sesi aktif.",
+        guidance: [
+          "Konfirmasi di chat agent apakah tool 'plan_status' dan 'audit_plan' muncul serta disetujui kebijakan sesi.",
+          "Jika belum muncul atau ditolak ('requires approval'): (1) pastikan tidak ada konflik config lokal vs global, (2) aktifkan Full Access / izinkan tool MCP di Codex, (3) mulai sesi baru, atau (4) langsung beralih ke CLI 'node worker.mjs cli next'."
+        ]
+      }
+    },
+    configs: visibleConfigs,
+    conflicts,
+    codexTrust,
+    codexToolApprovals,
+    probes,
+    windowsNotes,
+    cliFallbackCommand: "node worker.mjs cli status && node worker.mjs cli audit && node worker.mjs cli next"
+  };
+}
+
+function formatMcpCheckHuman(report) {
+  const lines = [
+    "=== PlanForge MCP Check (Diagnostik Mandiri Tanpa CLI Host) ===",
+    "Node     : " + report.nodePath + " (" + report.nodeVersion + ")",
+    "Proyek   : " + report.projectDir,
+    "Home     : " + (report.homeResolved ? report.homeDir : "(tidak terdeteksi — mode sandbox tanpa HOME/USERPROFILE)") +
+      (report.codexHome ? " | CODEX_HOME: " + report.codexHome : ""),
+    "",
+    "[1/3] Konfigurasi Tersimpan: " + report.layers.configSaved.status.toUpperCase() + " — " + report.layers.configSaved.summary
+  ];
+  if (report.configs.length === 0) {
+    lines.push("  - (tidak ada file config MCP PlanForge yang ditemukan)");
+  } else {
+    for (const c of report.configs) {
+      const targetInfo = c.parseError
+        ? "ERROR PARSE: " + c.parseError
+        : (c.command || "node") + " -> " + (c.targetScript || "-") + " [" + (c.scriptExists ? "file ADA" : "file HILANG") + "]";
+      lines.push("  - [" + c.scope + "/" + c.agentKey + "] " + c.serverName + " @ " + c.path + " :: " + targetInfo);
+    }
+  }
+  for (const cf of report.conflicts) {
+    lines.push("  ! KONFLIK: " + cf.message);
+  }
+  if (report.codexTrust && report.codexTrust.note) {
+    const trustBadge =
+      report.codexTrust.trusted === true ? "TRUSTED" : report.codexTrust.trusted === false ? "BELUM TRUSTED" : "INFO";
+    lines.push("  - [Codex Trust: " + trustBadge + "] " + report.codexTrust.note);
+  }
+  if (report.codexToolApprovals && report.codexToolApprovals.checked && report.codexToolApprovals.note) {
+    const appBadge = report.codexToolApprovals.partial
+      ? "PARSIAL"
+      : report.codexToolApprovals.missingTools.length === 0
+        ? "LENGKAP"
+        : "PERLU IZIN SESI";
+    lines.push("  - [Codex Tool Approval: " + appBadge + "] " + report.codexToolApprovals.note);
+  }
+
+  lines.push("");
+  lines.push("[2/3] Server Berjalan & Handshake MCP: " + report.layers.serverHandshake.status.toUpperCase() + " — " + report.layers.serverHandshake.summary);
+  if (report.probes.length === 0) {
+    lines.push("  - (tidak ada script server MCP untuk diuji)");
+  } else {
+    for (const p of report.probes) {
+      if (p.handshakeOk) {
+        lines.push(
+          "  - OK " + p.label + " (" + p.latencyMs + " ms) · server=" + (p.serverName || "-") +
+          " · " + p.toolCount + " tool: " + p.tools.join(", ")
+        );
+      } else {
+        lines.push(
+          "  - GAGAL " + p.label + " (" + p.scriptPath + ") · exists=" + p.scriptExists +
+          ", started=" + p.started + " :: " + (p.error || "handshake gagal")
+        );
+      }
+    }
+  }
+
+  lines.push("");
+  lines.push("[3/3] Ketersediaan Tool di Sesi Agent: PERLU KONFIRMASI HOST");
+  lines.push("  - " + report.layers.agentHostVisibility.summary);
+  for (const g of report.layers.agentHostVisibility.guidance) {
+    lines.push("  - " + g);
+  }
+
+  if (report.windowsNotes.length > 0) {
+    lines.push("");
+    lines.push("Catatan Windows & Fallback CLI:");
+    for (const w of report.windowsNotes) {
+      lines.push("  - " + w);
+    }
+  }
+
+  return lines.join("\\n");
 }
 
 function formatSubFeaturesClean(subFeatures) {
@@ -1392,15 +2361,23 @@ function runMcpV2(root) {
         jsonrpc: "2.0",
         id: msg.id,
         result: {
-          protocolVersion: "2024-11-05",
+          protocolVersion: (P && P.protocolVersion) || "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "planforge-worker", version: "2.0" }
+          serverInfo: { name: "planforge-worker", version: WORKER_V2_VERSION }
         }
       });
     }
-    if (method === "notifications/initialized") return;
+    if (msg.id === undefined || msg.id === null) return;
+    if (method === "ping") {
+      return send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    }
     if (method === "tools/list") {
-      return send({ jsonrpc: "2.0", id: msg.id, result: { tools: [...core.MCP_TOOLS, VERIFY_STATUS_TOOL, RETRY_BLOCKED_TOOL, DOCTOR_TOOL] } });
+      const toolsWithAnnotations = [...core.MCP_TOOLS, VERIFY_STATUS_TOOL, RETRY_BLOCKED_TOOL, DOCTOR_TOOL].map((t) =>
+        t && !t.annotations && MCP_TOOL_ANNOTATIONS[t.name]
+          ? { ...t, annotations: MCP_TOOL_ANNOTATIONS[t.name] }
+          : t
+      );
+      return send({ jsonrpc: "2.0", id: msg.id, result: { tools: toolsWithAnnotations } });
     }
 
     // Refresh ledger from disk before tool execution (syncs with background verify jobs)
@@ -1630,6 +2607,20 @@ async function runCliMode(root, rawSubArgs) {
     subArgs.push(rawSubArgs[i]);
   }
   const action = (subArgs[0] || "status").toLowerCase();
+
+  if (action === "mcp-check" || action === "mcp_check") {
+    const report = await runMcpCheckV2(root, {
+      agentKey: getFlagValue(subArgs, "--agent"),
+      homeOverride: getFlagValue(subArgs, "--home")
+    });
+    if (subArgs.includes("--json")) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatMcpCheckHuman(report));
+    }
+    return report.layers.serverHandshake.ok ? 0 : 1;
+  }
+
   const ctx = core.loadCtx(root);
 
   const printRpc = (res) => {
@@ -1748,7 +2739,7 @@ async function runCliMode(root, rawSubArgs) {
     return 0;
   }
 
-  console.log("Perintah CLI Mode Tanpa-MCP: node worker.mjs cli <status|doctor|audit|gates|next|get|done|verify-status|retry|blocked|failed>");
+  console.log("Perintah CLI Mode Tanpa-MCP: node worker.mjs cli <status|doctor|mcp-check|audit|gates|next|get|done|verify-status|retry|blocked|failed>");
   return 0;
 }
 
@@ -1763,6 +2754,10 @@ if (cmd === "_verify-job") {
 } else if (cmd === "cli") {
   const dir = path.resolve(getFlagValue(cliArgs, "--dir") || core.findRoot(process.cwd()) || process.cwd());
   const code = await runCliMode(dir, cliArgs.slice(1));
+  if (code !== 0) process.exit(code);
+} else if (cmd === "mcp-check" || cmd === "mcp_check") {
+  const dir = path.resolve(getFlagValue(cliArgs, "--dir") || core.findRoot(process.cwd()) || process.cwd());
+  const code = await runCliMode(dir, ["mcp-check", ...cliArgs.slice(1)]);
   if (code !== 0) process.exit(code);
 } else if (cmd === "mcp") {
   const dir = path.resolve(getFlagValue(cliArgs, "--dir") || core.findRoot(process.cwd()) || process.cwd());

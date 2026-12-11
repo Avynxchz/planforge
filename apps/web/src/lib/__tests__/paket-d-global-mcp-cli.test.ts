@@ -8,11 +8,16 @@ import {
   buildGlobalKickoffPrompt,
   buildGlobalMcpSnippet,
   buildLeanMcpRulesMarkdown,
+  buildMcpSnippetV2,
   buildPlanforgeBundleFiles,
+  buildProjectMcpConfigFile,
   buildResumePromptV2,
   buildZeroMcpCliKickoffPrompt,
-  defaultGatesConfig
+  defaultGatesConfig,
+  mergeProjectMcpConfigContent,
+  upsertCodexTomlMcpServer
 } from "../plan-engine/connect-bundle.ts";
+import { exportFullPlanMarkdown } from "../plan-engine/studio-helpers.ts";
 import { getDemoPlanV2 } from "../plan-engine/demo.ts";
 import {
   buildGlobalMcpRouterScript,
@@ -21,6 +26,7 @@ import {
   updateActiveProjectPointer
 } from "../plan-engine/global-mcp.ts";
 import { buildWorkerV2SupervisorScript } from "../plan-engine/worker-v2.ts";
+import { parseMcpCheckOutput } from "../plan-engine/worker-diagnostics.ts";
 
 function createIsolatedWorkerV2Project(rootWorker: string, prefix: string): string {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -295,14 +301,25 @@ test("paket D end-to-end: Global MCP router dynamically routes tools/call by pro
     assert.equal(initRes.result.serverInfo.name, "planforge-global-mcp");
 
     const listRes = (await rpc("tools/list")) as {
-      result: { tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }> };
+      result: {
+        tools: Array<{
+          name: string;
+          inputSchema: { properties: Record<string, unknown> };
+          annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean };
+        }>;
+      };
     };
     assert.equal(listRes.result.tools.length, 11);
     assert.ok(listRes.result.tools.some((t) => t.name === "retry_blocked"));
     assert.ok(listRes.result.tools.some((t) => t.name === "doctor"));
     for (const tool of listRes.result.tools) {
       assert.ok(tool.inputSchema.properties.projectDir, `Tool ${tool.name} must accept projectDir`);
+      assert.ok(tool.annotations, `Tool ${tool.name} must expose MCP annotations`);
     }
+    const auditTool = listRes.result.tools.find((t) => t.name === "audit_plan");
+    const doneTool = listRes.result.tools.find((t) => t.name === "mark_done");
+    assert.equal(auditTool?.annotations?.readOnlyHint, true);
+    assert.equal(doneTool?.annotations?.readOnlyHint, false);
 
     // Route plan_status to our isolated projectDir
     const stRes = (await rpc("tools/call", {
@@ -441,6 +458,322 @@ test("paket D end-to-end: Zero-MCP CLI mode drives full status -> audit -> next 
   } finally {
     try {
       fs.rmSync(projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      // ignore Windows handle release delay
+    }
+  }
+});
+
+test("codex TOML, portable project MCP configs (zero home path), and full Markdown export work at any stage", () => {
+  // 1) Codex snippets emit TOML, never JSON mcpServers
+  const codexGlobal = buildGlobalMcpSnippet("C:/Users/me/.planforge/global-mcp.mjs", "codex");
+  assert.match(codexGlobal, /\[mcp_servers\.planforge\]/);
+  assert.match(codexGlobal, /command = "node"/);
+  assert.doesNotMatch(codexGlobal, /"mcpServers"/);
+
+  const codexLocal = buildMcpSnippetV2("D:\\PROJECTS\\rental-kamera", "codex");
+  assert.match(codexLocal, /\[mcp_servers\.planforge-rental-kamera-[a-f0-9]{8}\]/);
+  assert.match(codexLocal, /codex mcp add/);
+
+  // 2) Codex TOML upsert preserves unrelated settings & prunes legacy planforge entries
+  const existingToml = [
+    'model = "o4-mini"',
+    "",
+    "[mcp_servers.github]",
+    'command = "npx"',
+    'args = ["-y", "github-mcp"]',
+    "",
+    '[mcp_servers."planforge-old-1234abcd"]',
+    'command = "node"',
+    'args = ["old/worker.mjs", "mcp"]'
+  ].join("\n");
+  const upserted = upsertCodexTomlMcpServer(existingToml, "planforge", ["worker.mjs", "mcp"], { pruneLegacy: true });
+  assert.equal(upserted.prunedCount, 1);
+  assert.match(upserted.content, /model = "o4-mini"/);
+  assert.match(upserted.content, /\[mcp_servers\.github\]/);
+  assert.match(upserted.content, /\[mcp_servers\.planforge\]/);
+  assert.doesNotMatch(upserted.content, /planforge-old-1234abcd/);
+
+  // 3) Global MCP installer & inspector auto-manage ~/.codex/config.toml
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "pf-codex-home-"));
+  try {
+    const codexCfg = path.join(fakeHome, ".codex", "config.toml");
+    fs.mkdirSync(path.dirname(codexCfg), { recursive: true });
+    fs.writeFileSync(codexCfg, existingToml + "\n", "utf8");
+
+    const before = inspectGlobalMcpStatus(fakeHome);
+    const codexBefore = before.targets.find((t) => t.key === "codex");
+    assert.ok(codexBefore);
+    assert.equal(codexBefore.globalInstalled, false);
+    assert.equal(codexBefore.legacyPlanforgeCount, 1);
+
+    const installed = installGlobalMcpForIdes({ homeOverride: fakeHome, targetKeys: ["codex"], pruneLegacy: true });
+    assert.equal(installed.updatedTargets.length, 1);
+    assert.equal(installed.updatedTargets[0].prunedCount, 1);
+
+    const after = inspectGlobalMcpStatus(fakeHome);
+    const codexAfter = after.targets.find((t) => t.key === "codex");
+    assert.equal(codexAfter?.globalInstalled, true);
+    assert.equal(codexAfter?.legacyPlanforgeCount, 0);
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
+
+  // 4) Portable project MCP configs embed relative `worker.mjs mcp` with ZERO machine/user paths
+  for (const [agentKey, expectedPath] of [
+    ["codex", ".codex/config.toml"],
+    ["claude", ".mcp.json"],
+    ["cursor", ".cursor/mcp.json"],
+    ["vscode", ".vscode/mcp.json"],
+    ["opencode", "opencode.json"]
+  ] as const) {
+    const spec = buildProjectMcpConfigFile({ agentKey, portable: true });
+    assert.ok(spec, `Expected portable project config for ${agentKey}`);
+    assert.equal(spec.path, expectedPath);
+    assert.deepEqual(spec.args, ["worker.mjs", "mcp"]);
+    assert.doesNotMatch(spec.content, /C:\/Users|\/home\/|global-mcp\.mjs/i);
+  }
+
+  // 5) Merging project JSON MCP config preserves sibling servers
+  const mergedCursor = mergeProjectMcpConfigContent(
+    JSON.stringify({ mcpServers: { context7: { command: "npx", args: ["context7"] } } }),
+    { shape: "mcpServers", serverName: "planforge", args: ["worker.mjs", "mcp"], portable: true }
+  );
+  assert.ok(mergedCursor);
+  const parsedCursor = JSON.parse(mergedCursor) as { mcpServers: Record<string, unknown> };
+  assert.ok(parsedCursor.mcpServers.context7);
+  assert.ok(parsedCursor.mcpServers.planforge);
+
+  // 6) exportFullPlanMarkdown works on partial (PRD-only) and full bundles
+  const demo = getDemoPlanV2("pos-fnb");
+  const partialMd = exportFullPlanMarkdown(
+    { brief: demo.brief, prd: demo.prd },
+    { title: "WarungKasir", idea: "Aplikasi kasir QR" }
+  );
+  assert.match(partialMd, /Paket Planning PlanForge/);
+  assert.match(partialMd, /Bagian 1 — Brief & Discovery/);
+  assert.match(partialMd, /# PRD —/);
+  assert.doesNotMatch(partialMd, /Daftar Task Eksekusi/);
+
+  const fullMd = exportFullPlanMarkdown(demo, { title: "WarungKasir", idea: "Aplikasi kasir QR" });
+  assert.match(fullMd, /Roadmap & Milestone/);
+  assert.match(fullMd, /Daftar Task Eksekusi/);
+});
+
+test("CLI MCP diagnostics (mcp-check): 3-layer check, real handshake, conflict detection, read-only Codex trust, and controlled CLI fallback", async () => {
+  const rootWorker = path.resolve(process.cwd(), "../../worker.mjs");
+  assert.ok(fs.existsSync(rootWorker), "Root worker.mjs must exist");
+
+  // 1) Controlled CLI fallback exists in BOTH global-mcp and project-mcp rules (without relaxing Git/gate rules)
+  for (const mode of ["global-mcp", "project-mcp"] as const) {
+    const rules = buildLeanMcpRulesMarkdown({
+      projectDir: "D:\\PROJECTS\\testingv3",
+      agentKey: "codex",
+      connectMode: mode,
+      projectName: "Testing V3"
+    });
+    assert.match(rules, /Fallback Terkendali ke CLI/i);
+    assert.match(rules, /requires approval|approval policy is never/i);
+    assert.match(rules, /node worker\.mjs cli mcp-check/);
+    assert.match(rules, /node worker\.mjs cli status/);
+    assert.match(rules, /node worker\.mjs cli next/);
+    assert.match(rules, /Dilarang `git commit` manual/);
+  }
+
+  const projectDir = createIsolatedWorkerV2Project(rootWorker, "pf-mcp-check-proj-");
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "pf-mcp-check-home-"));
+  try {
+    const workerPath = path.join(projectDir, "worker.mjs");
+
+    // 2) Healthy Global MCP for Codex (single source of truth, zero local conflict, trusted via Windows \\?\ path)
+    // Also seed partial per-tool Codex approval matching real-world issue (`plan_status` approved, `audit_plan` etc. not)
+    installGlobalMcpForIdes({ homeOverride: fakeHome, targetKeys: ["codex"], pruneLegacy: true });
+    const globalCodexToml = path.join(fakeHome, ".codex", "config.toml");
+    const trustedSuffix =
+      `\n[projects.'\\\\?\\${projectDir.replace(/\//g, "\\")}']\ntrust_level = "trusted"\n` +
+      `\n[mcp_servers.planforge.tools.plan_status]\napproval_mode = "approve"\n`;
+    fs.appendFileSync(globalCodexToml, trustedSuffix, "utf8");
+
+    const healthyRes = spawnSync(
+      process.execPath,
+      [workerPath, "cli", "mcp-check", "--json", "--agent", "codex", "--home", fakeHome],
+      { cwd: projectDir, encoding: "utf8", windowsHide: true }
+    );
+    assert.equal(healthyRes.status, 0, healthyRes.stdout + healthyRes.stderr);
+    const healthy = parseMcpCheckOutput(healthyRes.stdout);
+    assert.ok(healthy, "Expected valid JSON McpCheckReport");
+    assert.equal(healthy.nodePath, process.execPath);
+    assert.equal(healthy.layers.configSaved.status, "ok");
+    assert.equal(healthy.layers.configSaved.localCount, 0);
+    assert.equal(healthy.layers.configSaved.globalCount, 1);
+    assert.equal(healthy.conflicts.length, 0);
+    assert.equal(healthy.codexTrust.trusted, true);
+    assert.equal(healthy.codexToolApprovals?.checked, true);
+    assert.equal(healthy.codexToolApprovals?.partial, true);
+    assert.deepEqual(healthy.codexToolApprovals?.approvedTools, ["plan_status"]);
+    assert.ok(healthy.codexToolApprovals?.missingTools.includes("audit_plan"));
+    assert.ok(healthy.codexToolApprovals?.missingTools.includes("mark_done"));
+    assert.equal(healthy.layers.serverHandshake.ok, true);
+    assert.ok(healthy.probes.length >= 2, "Should probe both local worker.mjs and global-mcp.mjs");
+    for (const p of healthy.probes) {
+      assert.equal(p.handshakeOk, true, `Expected handshake OK for ${p.label}: ${p.error}`);
+      assert.equal(p.toolCount, 11);
+      assert.ok(p.tools.includes("plan_status"));
+      assert.ok(p.tools.includes("audit_plan"));
+      assert.ok(p.tools.includes("next_task"));
+      assert.ok(p.tools.includes("mark_done"));
+      assert.ok(p.tools.includes("verify_status"));
+    }
+    assert.equal(healthy.layers.agentHostVisibility.status, "unverifiable_outside_host");
+    assert.ok(healthy.windowsNotes.some((n) => /ExecutionPolicy/i.test(n)));
+    assert.ok(healthy.windowsNotes.some((n) => /CODEX_HOME/i.test(n)));
+    assert.ok(healthy.windowsNotes.some((n) => /sebagian.*plan_status/i.test(n)));
+
+    // Verify local worker.mjs tools/list also emits MCP annotations
+    const workerProc = spawn(process.execPath, [workerPath, "mcp", "--dir", projectDir], {
+      cwd: projectDir,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true
+    });
+    try {
+      const workerToolsReply = await new Promise<Record<string, unknown>>((resolve, reject) => {
+        let buf = "";
+        const timer = setTimeout(() => reject(new Error("Timeout waiting for worker tools/list")), 8000);
+        workerProc.stdout.setEncoding("utf8");
+        workerProc.stdout.on("data", (chunk: string) => {
+          buf += chunk;
+          const idx = buf.indexOf("\n");
+          if (idx >= 0) {
+            clearTimeout(timer);
+            resolve(JSON.parse(buf.slice(0, idx).trim()) as Record<string, unknown>);
+          }
+        });
+        workerProc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) + "\n");
+      });
+      const wTools = (workerToolsReply.result as { tools: Array<{ name: string; annotations?: { readOnlyHint?: boolean } }> }).tools;
+      assert.equal(wTools.length, 11);
+      assert.equal(wTools.find((t) => t.name === "audit_plan")?.annotations?.readOnlyHint, true);
+      assert.equal(wTools.find((t) => t.name === "doctor")?.annotations?.readOnlyHint, true);
+      assert.equal(wTools.find((t) => t.name === "mark_done")?.annotations?.readOnlyHint, false);
+    } finally {
+      workerProc.kill();
+    }
+
+    // Human-readable output clearly separates [1/3], [2/3], [3/3]
+    const humanRes = spawnSync(
+      process.execPath,
+      [workerPath, "cli", "mcp-check", "--agent", "codex", "--home", fakeHome],
+      { cwd: projectDir, encoding: "utf8", windowsHide: true }
+    );
+    assert.equal(humanRes.status, 0, humanRes.stdout + humanRes.stderr);
+    assert.match(humanRes.stdout, /\[1\/3\] Konfigurasi Tersimpan:/);
+    assert.match(humanRes.stdout, /\[2\/3\] Server Berjalan & Handshake MCP:/);
+    assert.match(humanRes.stdout, /\[3\/3\] Ketersediaan Tool di Sesi Agent:/);
+
+    // 3) Conflict detection (local .codex/config.toml 'planforge' overrides global 'planforge') + read-only untrusted check
+    const rawGlobalBefore = fs.readFileSync(globalCodexToml, "utf8").replace(trustedSuffix, "\n");
+    fs.writeFileSync(globalCodexToml, rawGlobalBefore, "utf8");
+
+    const localCodexToml = path.join(projectDir, ".codex", "config.toml");
+    fs.mkdirSync(path.dirname(localCodexToml), { recursive: true });
+    fs.writeFileSync(
+      localCodexToml,
+      [
+        "[mcp_servers.planforge]",
+        'command = "node"',
+        `args = ["${workerPath.replace(/\\/g, "/")}", "mcp", "--dir", "${projectDir.replace(/\\/g, "/")}"]`
+      ].join("\n") + "\n",
+      "utf8"
+    );
+
+    const conflictRes = spawnSync(
+      process.execPath,
+      [workerPath, "cli", "mcp-check", "--json", "--agent", "codex", "--home", fakeHome],
+      { cwd: projectDir, encoding: "utf8", windowsHide: true }
+    );
+    assert.equal(conflictRes.status, 0, conflictRes.stdout + conflictRes.stderr);
+    const conflict = parseMcpCheckOutput(conflictRes.stdout);
+    assert.ok(conflict);
+    assert.equal(conflict.layers.configSaved.status, "conflict");
+    assert.equal(conflict.conflicts.length, 1);
+    assert.match(conflict.conflicts[0].message, /Konflik konfigurasi MCP 'planforge'/i);
+    assert.equal(conflict.codexTrust.trusted, false);
+    // Verify PlanForge NEVER silently mutated ~/.codex/config.toml trust_level
+    assert.equal(fs.readFileSync(globalCodexToml, "utf8"), rawGlobalBefore);
+
+    // 4) Broken/missing server path in config is cleanly reported in probes without crashing
+    fs.writeFileSync(
+      localCodexToml,
+      [
+        "[mcp_servers.planforge-broken]",
+        'command = "node"',
+        'args = ["C:/nonexistent-planforge-dir/missing-server.mjs"]'
+      ].join("\n") + "\n",
+      "utf8"
+    );
+    const brokenRes = spawnSync(
+      process.execPath,
+      [workerPath, "cli", "mcp-check", "--json", "--agent", "codex", "--home", fakeHome],
+      { cwd: projectDir, encoding: "utf8", windowsHide: true }
+    );
+    const broken = parseMcpCheckOutput(brokenRes.stdout);
+    assert.ok(broken);
+    const brokenProbe = broken.probes.find((p) => p.scriptPath.includes("missing-server.mjs"));
+    assert.ok(brokenProbe, "Should include probe entry for missing configured script");
+    assert.equal(brokenProbe.scriptExists, false);
+    assert.equal(brokenProbe.started, false);
+    assert.equal(brokenProbe.handshakeOk, false);
+
+    // 5) Global MCP router survives startup & JSON-RPC handshake even when HOME/USERPROFILE are stripped
+    const globalRouterPath = path.join(fakeHome, ".planforge", "global-mcp.mjs");
+    const scrubbedEnv: NodeJS.ProcessEnv = { ...process.env };
+    delete scrubbedEnv.HOME;
+    delete scrubbedEnv.USERPROFILE;
+    delete scrubbedEnv.HOMEDRIVE;
+    delete scrubbedEnv.HOMEPATH;
+
+    const routerProc = spawn(process.execPath, [globalRouterPath], {
+      cwd: projectDir,
+      env: scrubbedEnv,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true
+    });
+    try {
+      const initReply = await new Promise<Record<string, unknown>>((resolve, reject) => {
+        let buf = "";
+        const timer = setTimeout(() => reject(new Error("Timeout waiting for global-mcp initialize")), 8000);
+        routerProc.stdout.setEncoding("utf8");
+        routerProc.stdout.on("data", (chunk: string) => {
+          buf += chunk;
+          const idx = buf.indexOf("\n");
+          if (idx >= 0) {
+            clearTimeout(timer);
+            resolve(JSON.parse(buf.slice(0, idx).trim()) as Record<string, unknown>);
+          }
+        });
+        routerProc.on("exit", (code) => {
+          clearTimeout(timer);
+          reject(new Error(`global-mcp exited early with code ${code}`));
+        });
+        routerProc.stdin.write(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: { protocolVersion: "2025-03-26" }
+          }) + "\n"
+        );
+      });
+      const resObj = initReply.result as { protocolVersion: string; serverInfo: { name: string } };
+      assert.equal(resObj.protocolVersion, "2025-03-26");
+      assert.equal(resObj.serverInfo.name, "planforge-global-mcp");
+    } finally {
+      routerProc.kill();
+    }
+  } finally {
+    try {
+      fs.rmSync(projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      fs.rmSync(fakeHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } catch {
       // ignore Windows handle release delay
     }

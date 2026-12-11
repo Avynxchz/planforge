@@ -37,11 +37,13 @@ export interface GatesConfigV2 {
 
 export type ConnectMode = "global-mcp" | "cli-only" | "project-mcp";
 
+export type McpConfigShape = "mcpServers" | "mcp" | "servers" | "toml";
+
 export interface GlobalIdeTargetStatus {
   key: string;
   label: string;
   configPath: string;
-  shape: "mcpServers" | "mcp" | "servers";
+  shape: McpConfigShape;
   configExists: boolean;
   parentExists: boolean;
   globalInstalled: boolean;
@@ -70,7 +72,7 @@ export interface ConnectAgentInfo {
   key: string;
   label: string;
   file: string | null;
-  shape: "mcpServers" | "servers" | "mcp";
+  shape: McpConfigShape;
   rules: string;
   globalPath?: string;
   hint: string;
@@ -147,10 +149,11 @@ export const CONNECT_AGENTS: Record<string, ConnectAgentInfo> = {
   codex: {
     key: "codex",
     label: "Codex CLI",
-    file: null,
-    shape: "mcpServers",
+    file: ".codex/config.toml",
+    shape: "toml",
     rules: "AGENTS.md",
-    hint: "Jalankan: codex mcp add <nama-server> -- node <path>/worker.mjs mcp --dir <path>"
+    globalPath: "~/.codex/config.toml",
+    hint: "Codex CLI otomatis membaca .codex/config.toml proyek (atau ~/.codex/config.toml). Bisa juga daftarkan lewat: codex mcp add <nama-server> -- node worker.mjs mcp"
   },
   generic: {
     key: "generic",
@@ -369,6 +372,72 @@ export function mcpServerNameV2(projectDir: string): string {
   return `planforge-${slug}-${(hash >>> 0).toString(16).padStart(8, "0")}`;
 }
 
+function tomlQuote(value: string): string {
+  return JSON.stringify(String(value));
+}
+
+function tomlTableKey(name: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(name) ? name : tomlQuote(name);
+}
+
+export function formatCodexMcpTomlSection(serverName: string, args: string[]): string {
+  const key = tomlTableKey(serverName);
+  const argsToml = `[${args.map((a) => tomlQuote(a)).join(", ")}]`;
+  return [
+    `[mcp_servers.${key}]`,
+    `command = "node"`,
+    `args = ${argsToml}`
+  ].join("\n");
+}
+
+const LEGACY_TOML_SERVER_RE = /^planforge-.+-[a-f0-9]{8}$/i;
+
+/**
+ * Safely upserts `[mcp_servers.<serverName>]` into a Codex TOML config file without
+ * disturbing other settings (model, approval_policy, or unrelated MCP servers).
+ */
+export function upsertCodexTomlMcpServer(
+  existingRaw: string | null,
+  serverName: string,
+  args: string[],
+  opts?: { pruneLegacy?: boolean }
+): { content: string; prunedCount: number } {
+  const source = String(existingRaw || "").replace(/\r\n/g, "\n");
+  const lines = source ? source.split("\n") : [];
+  const targetNorm = serverName.trim().toLowerCase();
+
+  const out: string[] = [];
+  let skipping = false;
+  let prunedCount = 0;
+
+  for (const line of lines) {
+    const headerMatch = /^\s*\[\s*mcp_servers\.([^\]]+?)\s*\]\s*(?:#.*)?$/.exec(line);
+    const anyTableMatch = /^\s*\[/.test(line);
+    if (headerMatch) {
+      const rawKey = headerMatch[1].trim().replace(/^["']|["']$/g, "");
+      const subKey = rawKey.split(".")[0];
+      if (subKey.toLowerCase() === targetNorm) {
+        skipping = true;
+        continue;
+      }
+      if (opts?.pruneLegacy && LEGACY_TOML_SERVER_RE.test(subKey)) {
+        skipping = true;
+        if (!rawKey.includes(".")) prunedCount++;
+        continue;
+      }
+      skipping = false;
+    } else if (anyTableMatch) {
+      skipping = false;
+    }
+    if (!skipping) out.push(line);
+  }
+
+  while (out.length > 0 && out[out.length - 1].trim() === "") out.pop();
+  const block = formatCodexMcpTomlSection(serverName, args);
+  const merged = out.length > 0 ? `${out.join("\n")}\n\n${block}\n` : `${block}\n`;
+  return { content: merged, prunedCount };
+}
+
 export function buildMcpSnippetV2(projectDir: string, agentKey: string): string {
   const normDir = projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
   const workerPath = `${normDir}/worker.mjs`;
@@ -376,6 +445,13 @@ export function buildMcpSnippetV2(projectDir: string, agentKey: string): string 
   const agent = CONNECT_AGENTS[agentKey] || CONNECT_AGENTS.generic;
   const name = mcpServerNameV2(normDir);
 
+  if (agent.shape === "toml") {
+    return [
+      `# Simpan di .codex/config.toml (folder proyek) atau ~/.codex/config.toml`,
+      formatCodexMcpTomlSection(name, args),
+      `# Atau via terminal: codex mcp add ${name} -- node "${workerPath}" mcp --dir "${normDir}"`
+    ].join("\n");
+  }
   if (agent.shape === "servers") {
     return JSON.stringify(
       { servers: { [name]: { type: "stdio", command: "node", args, cwd: "${workspaceFolder}" } }, inputs: [] },
@@ -409,6 +485,13 @@ export function buildKickoffPromptV2(projectDir: string, agentKey: string): stri
 
 export function buildGlobalMcpSnippet(scriptPath: string, agentKey: string): string {
   const norm = scriptPath.replace(/\\/g, "/");
+  if (agentKey === "codex") {
+    return [
+      `# Simpan di ~/.codex/config.toml (atau gunakan .codex/config.toml proyek)`,
+      formatCodexMcpTomlSection("planforge", [norm]),
+      `# Atau via terminal: codex mcp add planforge -- node "${norm}"`
+    ].join("\n");
+  }
   if (agentKey === "vscode") {
     return JSON.stringify(
       { servers: { planforge: { type: "stdio", command: "node", args: [norm] } } },
@@ -435,6 +518,146 @@ export function buildGlobalMcpSnippet(scriptPath: string, agentKey: string): str
     null,
     2
   );
+}
+
+export interface ProjectMcpConfigSpec {
+  path: string;
+  shape: McpConfigShape;
+  serverName: string;
+  args: string[];
+  content: string;
+}
+
+/**
+ * Merges a PlanForge MCP server entry into a project-scoped config file
+ * (`.codex/config.toml`, `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `opencode.json`, etc.)
+ * without overwriting sibling MCP servers.
+ */
+export function mergeProjectMcpConfigContent(
+  existingRaw: string | null,
+  params: {
+    shape: McpConfigShape;
+    serverName: string;
+    args: string[];
+    portable?: boolean;
+  }
+): string | null {
+  const { shape, serverName, args, portable } = params;
+  if (shape === "toml") {
+    return upsertCodexTomlMcpServer(existingRaw, serverName, args).content;
+  }
+
+  let doc: Record<string, unknown> = {};
+  if (existingRaw && existingRaw.trim()) {
+    try {
+      const parsed = JSON.parse(existingRaw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+      doc = parsed as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+
+  if (shape === "mcp") {
+    const mcpObj =
+      doc.mcp && typeof doc.mcp === "object" && !Array.isArray(doc.mcp)
+        ? (doc.mcp as Record<string, unknown>)
+        : {};
+    const srvObj =
+      mcpObj.servers && typeof mcpObj.servers === "object" && !Array.isArray(mcpObj.servers)
+        ? (mcpObj.servers as Record<string, unknown>)
+        : {};
+    const nextDoc = {
+      $schema: typeof doc.$schema === "string" ? doc.$schema : "https://opencode.ai/config.json",
+      ...doc,
+      mcp: {
+        ...mcpObj,
+        servers: {
+          ...srvObj,
+          [serverName]: { type: "local", command: ["node", ...args], environment: {}, enabled: true }
+        }
+      }
+    };
+    return JSON.stringify(nextDoc, null, 2) + "\n";
+  }
+
+  if (shape === "servers") {
+    const existing =
+      doc.servers && typeof doc.servers === "object" && !Array.isArray(doc.servers)
+        ? (doc.servers as Record<string, unknown>)
+        : {};
+    const nextDoc = {
+      ...doc,
+      servers: {
+        ...existing,
+        [serverName]: {
+          type: "stdio",
+          command: "node",
+          args,
+          cwd: "${workspaceFolder}"
+        }
+      },
+      inputs: Array.isArray(doc.inputs) ? doc.inputs : []
+    };
+    return JSON.stringify(nextDoc, null, 2) + "\n";
+  }
+
+  const existing =
+    doc.mcpServers && typeof doc.mcpServers === "object" && !Array.isArray(doc.mcpServers)
+      ? (doc.mcpServers as Record<string, unknown>)
+      : {};
+  const nextDoc = {
+    ...doc,
+    mcpServers: {
+      ...existing,
+      [serverName]: {
+        command: "node",
+        args,
+        env: {},
+        disabled: false,
+        ...(portable ? {} : { timeout: 600 })
+      }
+    }
+  };
+  return JSON.stringify(nextDoc, null, 2) + "\n";
+}
+
+/**
+ * Builds a project-scoped MCP config file placed directly inside the target project folder
+ * (and inside exported ZIPs) so Codex CLI, Claude Code, Cursor, VS Code, and OpenCode can
+ * connect immediately with zero hardcoded user/home paths when `portable: true`.
+ */
+export function buildProjectMcpConfigFile(params: {
+  agentKey: string;
+  projectDir?: string;
+  serverName?: string;
+  portable?: boolean;
+}): ProjectMcpConfigSpec | null {
+  const agent = CONNECT_AGENTS[params.agentKey] || CONNECT_AGENTS.generic;
+  if (!agent.file) return null;
+  const normDir = String(params.projectDir || "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "");
+  const portable = params.portable || !normDir;
+  const serverName = params.serverName || (portable ? "planforge" : mcpServerNameV2(normDir));
+  const args = portable
+    ? ["worker.mjs", "mcp"]
+    : [`${normDir}/worker.mjs`, "mcp", "--dir", normDir];
+  const content = mergeProjectMcpConfigContent(null, {
+    shape: agent.shape,
+    serverName,
+    args,
+    portable
+  });
+  if (!content) return null;
+  return {
+    path: agent.file,
+    shape: agent.shape,
+    serverName,
+    args,
+    content
+  };
 }
 
 export function buildGlobalKickoffPrompt(projectDir: string, rulesFile = "AGENTS.md"): string {
@@ -580,7 +803,8 @@ export function buildLeanMcpRulesMarkdown(params: {
             `2. **Audit Awal**: Panggil \`audit_plan({ projectDir: "${normDir}" })\` (harus 0 error). Jika ada warning lingkungan ringan sebelum \`T-001\` scaffold, lanjutkan normal ke \`T-001\`.`,
             `3. **Loop Kerja Otomatis**: Selalu sertakan \`projectDir: "${normDir}"\` pada setiap panggilan: \`next_task\` -> kerjakan HANYA 1 task aktif secara tuntas -> jalankan perintah verifikasi di terminal -> \`mark_done\`.`,
             `4. **Verifikasi Async Anti-Timeout**: Jika \`mark_done\` mengembalikan \`status: "running"\` beserta \`jobId\`, JANGAN commit manual—panggil \`verify_status({ projectDir: "${normDir}", jobId })\` setiap 6-10 detik sampai \`done\` atau \`failed\`.`,
-            "5. **Jika Gagal / Terkendala**: Bila verifikasi ditolak, perbaiki akar masalah lalu panggil `mark_done` ulang. Panggil `mark_blocked` HANYA untuk kendala eksternal nyata; untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol."
+            "5. **Jika Gagal / Terkendala**: Bila verifikasi ditolak, perbaiki akar masalah lalu panggil `mark_done` ulang. Panggil `mark_blocked` HANYA untuk kendala eksternal nyata; untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol.",
+            "6. **Fallback Terkendali ke CLI (Jika Tool MCP Tidak Tersedia atau Ditolak Kebijakan Sesi)**: Jika `plan_status` tidak muncul di daftar tool sesimu ATAU panggilan MCP apa pun (`plan_status`, `audit_plan`, `next_task`, `mark_done`, `verify_status`) ditolak host karena `requires approval` / `approval policy is never` / izin sesi / timeout, JANGAN berhenti dan JANGAN melewati gerbang kualitas atau menjalankan `git commit` manual. Kamu boleh menjalankan `node worker.mjs cli mcp-check` untuk cek cepat, lalu langsung beralih ke loop mandor setara di terminal: `node worker.mjs cli status` -> `node worker.mjs cli audit` -> ulangi `node worker.mjs cli next` -> kerjakan 1 task -> `node worker.mjs cli done <TASK_ID> --proof \"<bukti>\"`."
           ]
         : [
             `Connector MCP aktif: \`${serverName}\` | Folder proyek: \`${normDir}\``,
@@ -590,7 +814,8 @@ export function buildLeanMcpRulesMarkdown(params: {
             "2. **Audit Awal**: Panggil `audit_plan` (harus 0 error). Jika ada warning lingkungan ringan (mis. `package.json` belum ada sebelum `T-001` scaffold), lanjutkan normal ke `T-001`.",
             "3. **Loop Kerja Otomatis**: Panggil `next_task` -> kerjakan HANYA 1 task aktif secara tuntas -> jalankan perintah verifikasi di terminal -> panggil `mark_done`.",
             "4. **Verifikasi Async Anti-Timeout**: Jika `mark_done` (terutama saat `GILIRAN` atau build berat) mengembalikan `status: \"running\"` beserta `jobId`, JANGAN panik dan JANGAN commit manual—panggil `verify_status({ jobId })` setiap 6–10 detik sampai `status` menjadi `done` atau `failed`.",
-            "5. **Jika Gagal / Terkendala**: Bila verifikasi ditolak, perbaiki akar masalah lalu panggil `mark_done` ulang. Panggil `mark_blocked` HANYA untuk kendala eksternal nyata (kredensial/API key rahasia tidak tersedia atau akses sistem ditolak); untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol."
+            "5. **Jika Gagal / Terkendala**: Bila verifikasi ditolak, perbaiki akar masalah lalu panggil `mark_done` ulang. Panggil `mark_blocked` HANYA untuk kendala eksternal nyata (kredensial/API key rahasia tidak tersedia atau akses sistem ditolak); untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol.",
+            "6. **Fallback Terkendali ke CLI (Jika Tool MCP Tidak Tersedia atau Ditolak Kebijakan Sesi)**: Jika `plan_status` tidak muncul di daftar tool sesimu ATAU panggilan MCP apa pun (`plan_status`, `audit_plan`, `next_task`, `mark_done`, `verify_status`) ditolak host karena `requires approval` / `approval policy is never` / izin sesi / timeout, JANGAN berhenti dan JANGAN melewati gerbang kualitas atau menjalankan `git commit` manual. Kamu boleh menjalankan `node worker.mjs cli mcp-check` untuk cek cepat, lalu langsung beralih ke loop mandor setara di terminal: `node worker.mjs cli status` -> `node worker.mjs cli audit` -> ulangi `node worker.mjs cli next` -> kerjakan 1 task -> `node worker.mjs cli done <TASK_ID> --proof \"<bukti>\"`."
           ];
 
   return [
@@ -796,11 +1021,26 @@ export function buildPlanforgeBundleFiles(params: {
     content: [
       `# Setup Cepat PlanForge — ${projectName}`,
       "",
-      "## Jika diekspor lewat ZIP (Cloud / Manual)",
+      "## Cara 1 — Paling Gampang (Tanpa Setting MCP, Jalan di Semua Agen)",
       "1. Ekstrak seluruh isi arsip ZIP ini ke dalam folder root proyekmu.",
-      `2. Jalankan 1 perintah ini di terminal folder proyek: \`node worker.mjs connect ${agentKey}\``,
-      "3. Opsional cek kelayakan rencana: `node worker.mjs audit` (harus 0 error).",
-      "4. Buka proyek di IDE agen coding pilihanmu, reload/aktifkan MCP server, lalu tempel prompt di `.planforge/KICKOFF.txt`.",
+      "2. Buka folder proyek di Codex CLI, Claude Code, Cursor, VS Code, Antigravity, atau terminal biasa.",
+      "3. Langsung jalankan perintah CLI tanpa setting MCP apa pun:",
+      "   - `node worker.mjs cli status`",
+      "   - `node worker.mjs cli audit`",
+      "   - `node worker.mjs cli next` -> kerjakan 1 task -> `node worker.mjs cli done T-001 --proof \"ringkasan bukti\"`",
+      "",
+      "## Cara 2 — Pakai MCP Langsung dari Folder Proyek",
+      `1. File konfigurasi MCP portabel untuk \`${CONNECT_AGENTS[agentKey]?.label || agentKey}\` sudah disertakan langsung di dalam folder proyek (tanpa path laptop/server siapa pun).`,
+      `2. Buka folder proyek di IDE/CLI pilihanmu (untuk Codex CLI: \`.codex/config.toml\`; Claude: \`.mcp.json\`; Cursor: \`.cursor/mcp.json\`; VS Code: \`.vscode/mcp.json\`), reload MCP bila diminta, lalu tempel prompt di \`.planforge/KICKOFF.txt\`.`,
+      "",
+      "## Cara 3 — Baca atau Tempel Dokumen Planning Saja",
+      "- Buka `PLANNING-LENGKAP.md` (atau file satuan di `.planforge/PRD.md`, `.planforge/SOP.md`, `.planforge/ROADMAP.md`, `.planforge/TASKS.md`) lalu berikan langsung ke AI coding pilihanmu.",
+      "",
+      "## Diagnostik MCP Mandiri & Catatan Windows (Codex CLI)",
+      "- Jalankan `node worker.mjs cli mcp-check` untuk memeriksa 3 lapis terpisah tanpa bergantung pada CLI host (`codex mcp list`): (1) konfigurasi lokal vs global & deteksi konflik, (2) startup + handshake JSON-RPC nyata + daftar tool yang diekspos, dan (3) status ketersediaan tool di sesi agent.",
+      "- **PowerShell ExecutionPolicy (`codex.ps1` diblokir)**: jalankan `codex.cmd` sebagai pengganti `codex`, atau gunakan `node worker.mjs cli mcp-check` langsung lewat Node.",
+      "- **Terminal sandbox tanpa `HOME` / `CODEX_HOME`**: jika `codex.cmd mcp list` gagal dengan error `Could not find home directory`, diagnostik `node worker.mjs cli mcp-check` tetap berjalan untuk mengecek server proyek.",
+      "- **Codex project trust**: Codex hanya memuat `.codex/config.toml` lokal bila folder ditandai `trust_level = \"trusted\"` di `~/.codex/config.toml`. Jika tool MCP belum muncul di sesi chat, agen bisa langsung beralih ke Cara 1 (`node worker.mjs cli status` -> `cli next` -> `cli done`) tanpa melewati gerbang kualitas.",
       "",
       "## Cara Kerja Eksekusi Otomatis (Ketat di Hasil, Luwes di Cara)",
       "- Agen menerima 1 task per giliran lewat `next_task` agar fokus dan akurat.",

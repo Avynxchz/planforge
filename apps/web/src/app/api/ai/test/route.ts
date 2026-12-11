@@ -7,6 +7,7 @@ import {
   diagnoseUpstreamError,
   formatModelName,
   formatNetworkError,
+  isLocalLoopbackUrl,
   isProviderId,
   PROVIDERS,
   safeUpstreamFetch,
@@ -72,7 +73,8 @@ export async function POST(req: Request) {
     const user = await getCurrentUser();
     const rawResolved = await resolveServerSavedKey(user?.id || null, provider, apiKey);
     const resolvedKey = sanitizeApiKey(rawResolved);
-    if (profile.needsKey && !resolvedKey) {
+    const isLocalCustom = provider === "custom" && isLocalLoopbackUrl(cleanBase);
+    if (profile.needsKey && !isLocalCustom && !resolvedKey) {
       return NextResponse.json({ ok: false, error: `API key ${profile.label} belum diisi.` }, { status: 400 });
     }
 
@@ -183,10 +185,17 @@ export async function POST(req: Request) {
         if (rawReply) reply = String(rawReply).trim().slice(0, 40);
       }
 
+      const responseModel =
+        (typeof data.model === "string" && data.model.trim()) ||
+        res.headers.get("x-9router-model") ||
+        res.headers.get("x-model") ||
+        cleanModel;
+
       return NextResponse.json({
         ok: true,
         latencyMs,
         model: cleanModel,
+        modelUsed: responseModel,
         modelLabel: formatModelName(cleanModel),
         reply
       });

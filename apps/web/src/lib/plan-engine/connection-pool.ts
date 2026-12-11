@@ -1,4 +1,4 @@
-import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
+import { isLocalLoopbackUrl, PROVIDERS, type ProviderId } from "../ai/providers.ts";
 
 export interface PlanningConnection {
   provider: ProviderId;
@@ -23,10 +23,15 @@ export class PlanningRouter {
     send: (connection: PlanningConnection) => Promise<Response>,
     onAttempt: (label: string) => void
   ): Promise<Response> {
+    const primaryModelKey = primary.model.trim();
     const candidates = [{ ...primary, id: "primary" }, ...(mode === "primary" ? [] : backups.filter(
-      b => b.primaryModel.trim() === primary.model && b.model.trim() && (b.provider !== "custom" || b.baseUrl.trim()) && (b.apiKey.trim() || !PROVIDERS[b.provider].needsKey)
+      b =>
+        b.primaryModel.trim() === primaryModelKey &&
+        b.model.trim() &&
+        (b.provider !== "custom" || b.baseUrl.trim()) &&
+        (b.apiKey.trim() || !PROVIDERS[b.provider].needsKey || (b.provider === "custom" && isLocalLoopbackUrl(b.baseUrl)))
     ))];
-    const start = mode === "round-robin" ? this.cursor.get(primary.model) || 0 : 0;
+    const start = mode === "round-robin" ? this.cursor.get(primaryModelKey) || 0 : 0;
     let last: Response | undefined;
     for (let n = 0; n < candidates.length; n++) {
       const index = (start + n) % candidates.length;
@@ -35,10 +40,10 @@ export class PlanningRouter {
       onAttempt(connection.provider + " / " + connection.model);
       const res = await send(connection);
       if (res.ok) {
-        this.cursor.set(primary.model, (index + 1) % candidates.length);
+        this.cursor.set(primaryModelKey, (index + 1) % candidates.length);
         return res;
       }
-      if (res.status !== 402 && res.status !== 429) return res;
+      if (res.status !== 402 && res.status !== 429 && res.status !== 413) return res;
       const body = await res.clone().json().catch(() => null);
       if (body?.upstreamStatus !== res.status) return res;
       const hint = res.headers.get("retry-after");

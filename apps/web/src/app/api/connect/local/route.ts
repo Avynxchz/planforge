@@ -14,10 +14,12 @@ import {
   buildLeanMcpRulesMarkdown,
   buildMcpSnippetV2,
   buildPlanforgeBundleFiles,
+  buildProjectMcpConfigFile,
   CONNECT_AGENTS,
   defaultGatesConfig,
   ensureWorkerReadyPlan,
   mcpServerNameV2,
+  mergeProjectMcpConfigContent,
   planFingerprintV2,
   type GatesConfigV2
 } from "@/lib/plan-engine/connect-bundle";
@@ -271,6 +273,45 @@ export async function POST(req: Request) {
     const agent = CONNECT_AGENTS[agentKey];
     const rulesFileName = agent?.rules || "AGENTS.md";
 
+    const serverName =
+      connectMode === "global-mcp"
+        ? "planforge"
+        : connectMode === "cli-only"
+          ? "cli-terminal"
+          : mcpServerNameV2(projectDir);
+
+    // Single Source of Truth for MCP config:
+    // - "cli-only": writes 0 MCP config files (uses `node worker.mjs cli ...`).
+    // - "global-mcp": uses only the 1x global router (`~/.planforge/global-mcp.mjs`) without
+    //   writing a competing local `[mcp_servers.planforge]` file that conflicts with global config.
+    // - "project-mcp": auto-writes/merges project-level MCP config inside projectDir
+    //   (.codex/config.toml, .mcp.json, .cursor/mcp.json, .vscode/mcp.json, opencode.json).
+    if (connectMode === "project-mcp") {
+      const projectMcpSpec = buildProjectMcpConfigFile({
+        agentKey,
+        projectDir,
+        serverName,
+        portable: false
+      });
+      if (projectMcpSpec) {
+        const absMcpPath = path.join(projectDir, projectMcpSpec.path);
+        const existingRaw = fs.existsSync(absMcpPath) ? fs.readFileSync(absMcpPath, "utf8") : null;
+        const merged = mergeProjectMcpConfigContent(existingRaw, {
+          shape: projectMcpSpec.shape,
+          serverName: projectMcpSpec.serverName,
+          args: projectMcpSpec.args,
+          portable: false
+        });
+        if (merged) {
+          fs.mkdirSync(path.dirname(absMcpPath), { recursive: true });
+          fs.writeFileSync(absMcpPath, merged, "utf8");
+          if (!filesWritten.includes(projectMcpSpec.path)) {
+            filesWritten.push(`${projectMcpSpec.path} (MCP lokal proyek)`);
+          }
+        }
+      }
+    }
+
     // Write concise, mode-matched rules file (Global MCP / Zero-MCP CLI / Legacy per-project MCP)
     if (agent?.rules) {
       const rulesTarget = path.join(projectDir, agent.rules);
@@ -286,12 +327,6 @@ export async function POST(req: Request) {
     }
 
     const fingerprint = planFingerprintV2(readyBundle);
-    const serverName =
-      connectMode === "global-mcp"
-        ? "planforge"
-        : connectMode === "cli-only"
-          ? "cli-terminal"
-          : mcpServerNameV2(projectDir);
     const mcpSnippet =
       connectMode === "global-mcp"
         ? buildGlobalMcpSnippet(getGlobalMcpScriptPath(), agentKey)
@@ -308,9 +343,10 @@ export async function POST(req: Request) {
     // Keep .planforge/KICKOFF.txt synced with the chosen connection mode
     fs.writeFileSync(path.join(projectDir, ".planforge", "KICKOFF.txt"), kickoffPrompt + "\n", "utf8");
 
-    // Run real pre-flight `worker.mjs audit` + `doctor`
+    // Run real pre-flight `worker.mjs audit` + `doctor` + 3-layer `mcp-check`
     const diagnostics = await runWorkerDiagnostics(projectDir, {
-      autoRefreshStale: connectMode === "project-mcp"
+      autoRefreshStale: connectMode === "project-mcp",
+      agentKey
     });
 
     const connectMeta = {
