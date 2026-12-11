@@ -59,7 +59,10 @@ export function shouldRunFullHardGates(params: {
  * behavior spec to an isolated free ephemeral port so browser verification never collides
  * with the user's running dev server or zombie processes.
  */
-export const WORKER_V2_VERSION = "2.4.0";
+export const WORKER_V2_VERSION = "2.4.1";
+
+// Shared verbatim with the standalone supervisor; validates the declared report, not reviewer identity or truth.
+export const ADVERSARIAL_REPORT_VALIDATOR_SOURCE = "function validateAdversarialReport(verification) {\n  const rows = String(verification || \"\").split(String.fromCharCode(10)).map(line => line.trim()).filter(line => line.toLowerCase().startsWith(\"adversarial:\"));\n  if (rows.length !== 1) return \"adversarial: wajib tepat satu baris laporan JSON\";\n  let report;\n  try { report = JSON.parse(rows[0].slice(\"adversarial:\".length).trim()); }\n  catch { return \"adversarial: JSON verdict tidak valid\"; }\n  if (!report || typeof report !== \"object\" || Array.isArray(report)) return \"adversarial: verdict harus objek\";\n  if (![\"PASS\", \"REJECT\", \"BLOCKED\"].includes(report.status)) return \"adversarial: status tidak valid\";\n  if (report.status !== \"PASS\") return \"adversarial: \" + report.status + \" - selesaikan temuan/bukti wajib sebelum delivery\";\n  if (![\"standard\", \"deep\"].includes(report.risk) || ![\"self\", \"independent\"].includes(report.reviewer)) return \"adversarial: risk/reviewer tidak valid\";\n  if (report.risk === \"deep\" && report.reviewer !== \"independent\") return \"adversarial: DEEP memerlukan reviewer independen\";\n  if (report.critical !== 0 || report.high !== 0) return \"adversarial: temuan critical/high belum selesai\";\n  if (!Array.isArray(report.missing) || report.missing.length !== 0) return \"adversarial: bukti wajib masih kurang\";\n  if (!Array.isArray(report.evidence) || report.evidence.length === 0 || report.evidence.some(x => typeof x !== \"string\" || !x.trim())) return \"adversarial: referensi bukti wajib diisi\";\n  if (!Array.isArray(report.findings) || !Array.isArray(report.residual_risks)) return \"adversarial: findings/residual_risks wajib berupa array\";\n  return \"\";\n}";
 
 export interface ServerDiagnosticInfo {
   cmd: string;
@@ -864,6 +867,8 @@ function gitCommitV2(ctx, cwd, task, stickyAwal) {
   return { ikut, bawaan, ditinggal, ok, recoveredHollow };
 }
 
+${ADVERSARIAL_REPORT_VALIDATOR_SOURCE}
+
 async function executeVerifyJob(root, jobId) {
   const jFile = jobFilePath(root);
   const job = readJsonSafe(jFile, null);
@@ -895,6 +900,10 @@ async function executeVerifyJob(root, jobId) {
       if (v.length < 12) kurang.push("verification terlalu pendek (" + v.length + " karakter)");
       const absen = (gl.langkah || []).filter((stepId) => !new RegExp("(^|[^\\\\w-])" + stepId + "\\\\s*[:=]", "i").test(v));
       if (absen.length) kurang.push("laporan tidak menyebut hasil langkah: " + absen.join(", "));
+      if ((gl.langkah || []).includes("adversarial")) {
+        const reviewError = validateAdversarialReport(v);
+        if (reviewError) kurang.push(reviewError);
+      }
 
       const hard = runHardGatesV2(ctx, root, true, cache);
       const blok = hard.filter((h) => !h.pass && h.blocking);

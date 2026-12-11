@@ -172,18 +172,11 @@ export function defaultGatesConfig(agent = "agy"): GatesConfigV2 {
       "Pastikan tidak ada error TypeScript, import putus, atau console error saat build & runtime.",
       "Dilarang menyetel typescript.ignoreBuildErrors: true atau eslint.ignoreDuringBuilds: true di next.config.* atau konfigurasi build.",
       "Ikuti .planforge/DESIGN.md: maks 2 tombol CTA di Hero, bar filter/tab muat 1 baris di desktop (0 orphan wrap), kontras logo/SVG >= 4.5:1 pada mode Terang & Gelap, dan 0 overflow di 320px-1440px.",
-      "Disiplin Ponytail: tulis kode minimal, utamakan API native sebelum menambah library, dan hapus dependensi menganggur di package.json yang tidak di-import di src/.",
+      "Disiplin Ponytail: tulis kode minimal, utamakan API native; hapus dependensi hanya setelah memeriksa pemakaian src, runtime, dynamic import, konfigurasi dan tooling.",
       "Jangan menyimpan secret/API key secara hardcode di kode frontend."
     ],
     fullEvery: 5,
-    lightReview: [
-      "Kamu reviewer, bukan penulis. Nilai HANYA task di atas.",
-      "Cek: (1) semua acceptance criteria & kontrak publik terpenuhi, (2) verification dijalankan dan hijau,",
-      "(3) prinsip Ponytail terpenuhi: tidak ada kode mati, duplikasi baru, wrapper spekulatif, atau dependensi menganggur di package.json,",
-      "(4) kepatuhan pada .planforge/SOP.md (state machine sah, anti-race-condition/double-submit, tanpa silent catch, dan 5 kondisi UI) serta .planforge/DESIGN.md (anti-slop, kontras jelas, tanpa fitur di luar scope; improvisasi kualitas internal/UI Y > X TETAP SAH selama kontrak & tes hijau),",
-      "(5) tidak ada TODO sementara yang tertinggal.",
-      'Balas HANYA JSON: {"pass": true|false, "issues": ["<temuan + file:line>"], "fix": "<perbaikan>"}'
-    ].join("\n"),
+    lightReview: "Review only the active task and its diff. Challenge each acceptance criterion, public contract, SOP/DESIGN invariant and actual verification result. Look for concrete boundary/conflict counterexamples, false-green mocks, weakened tests, scope drift, dead code, speculative wrappers, unused dependencies (check tooling/config/runtime), silent catches, TODOs and applicable UI state/accessibility defects. Do not re-audit unrelated work. Distinguish observed failures from missing proof; never claim an independent reviewer if this is self-review. Reply ONLY JSON: {\"pass\":true|false,\"issues\":[\"finding + file:line or missing evidence\"],\"fix\":\"required correction or empty\"}.",
     hardChecks: [
       { id: "build", label: "Build + type-check", cmd: "npm run build", enabled: true, blocking: true },
       { id: "tsc", label: "Type-check (tsc)", cmd: "npx tsc --noEmit", enabled: false, blocking: true },
@@ -193,45 +186,46 @@ export function defaultGatesConfig(agent = "agy"): GatesConfigV2 {
     fullGates: [
       {
         id: "audit",
-        label: "Audit menyeluruh",
+        label: "Audit menyeluruh & Depth",
         enabled: true,
-        prompt:
-          'Audit kualitas kode dari task {FROM} sampai {TO} tanpa menambah fitur. Periksa kepatuhan terhadap .planforge/SOP.md (transisi state machine, pencegahan race condition/double-submit, 5-state UI), cari bug batas (empty/null/0), state tidak konsisten, error ditelan diam-diam, dan celah keamanan dasar. Balas JSON: {"issues":[{"file":"","line":0,"severity":"high|med|low","what":"","why":""}]}'
+        prompt: "Audit ONLY completed tasks {FROM}..{TO} and their affected contracts/call sites, not unrelated code. Establish relevant baseline checks and map trust boundaries, data/state invariants, authorization, concurrency, error recovery, and existing SOP/DESIGN requirements before changes. Seek concrete counterexamples, broken access control, unsafe retries, silent failures, invalid inputs and weak tests. For material risks, inspect accessible Git history/issues/prior fixes; convert relevant historical defects into proposed regression properties, not invented incidents. Use property-based/stateful tests, fuzzing, mutation checks or bounded/formal verification only where suitable and available; distinguish tested, bounded-verified, proven and not run. Report actual locations, reproductions, risk and missing evidence; do not edit yet. Reply JSON: {\"issues\":[{\"file\":\"\",\"line\":0,\"severity\":\"high|med|low\",\"what\":\"\",\"why\":\"\"}],\"invariants\":[],\"baseline\":[],\"missing_evidence\":[]}."
       },
       {
         id: "fixbug",
-        label: "Perbaiki bug hasil audit",
+        label: "Root-Cause Fix & Altitude",
         enabled: true,
-        prompt:
-          'Perbaiki HANYA temuan severity high dan med dari audit barusan satu per satu tanpa mengubah perilaku tampilan atau menambah fitur. Balas JSON: {"fixed":["..."],"skipped":["..."],"reason_skipped":"..."}'
+        prompt: "Fix only confirmed high/med findings from the preceding audit inside {FROM}..{TO}; if none, report no change. Reproduce failures and protect legitimate behavior with a failing regression/characterization test before risky edits where feasible. Remove the underlying defect class through clear state ownership, authoritative constraints, valid transitions, idempotency or bounded concurrency; prefer the smallest durable mechanism over symptom patches. Turn relevant historical bugs into executable properties or targeted regressions when practical. Preserve public contracts, storage, security and accessibility; never preserve a demonstrated bug for parity. Do not expand features, rewrite architecture outside scope, weaken tests or add unauthorized dependencies. Run affected checks; report actual evidence and unresolved findings. Reply JSON: {\"fixed\":[],\"skipped\":[],\"reason_skipped\":\"\",\"evidence\":[]}."
       },
       {
         id: "visual",
         label: "Visual Polish & Anti-Slop Redline",
         enabled: true,
-        prompt:
-          'Evaluasi tampilan UI nyata dari task {FROM} sampai {TO} berdasarkan .planforge/DESIGN.md & web-design-guidelines (cek desktop 1440px, mobile 390px, serta mode Terang & Gelap jika ada): pastikan 0 orphan wrap pada bar filter/tab, maks 2 tombol CTA utama di Hero, kontras logo/SVG & teks tajam (bukan kotak gelap seperti skeleton), focus ring & keyboard a11y lengkap, serta label Data contoh jujur. Perbaiki cacat visual yang ditemukan. Balas JSON: {"checked":["1440px","390px"],"fixed":["..."],"notes":"..."}'
+        prompt: "Review actual affected UI for tasks {FROM}..{TO}; skip non-UI work with an explicit reason. Follow .planforge/DESIGN.md and applicable web-design-guidelines; check desktop 1440px, mobile 390px, supported themes, keyboard/focus, truthful loading/empty/error/retry states, readable contrast, no orphan wrap, max 2 Hero CTAs and honest sample-data labels. Inspect the real user workflow: seek fewer unnecessary decisions, defaults and clearer recovery while protecting agency, accessibility, privacy and required behavior. Use relevant human-factors/domain methods; distinguish observed friction from untested hypotheses. Fix only verified defects or in-scope visual polish; do not silently change product scope, contracts or remove meaningful controls. Report actual browser checks; if unavailable, label unverified, never claim visual proof. Reply JSON: {\"checked\":[],\"fixed\":[],\"notes\":\"\",\"evidence\":[]}."
       },
       {
         id: "refactor",
-        label: "Rapikan & Ponytail Hygiene",
+        label: "Radical Simplification & Ponytail",
         enabled: true,
-        prompt:
-          'Refactor mengikuti prinsip Ponytail tanpa mengubah perilaku: hapus kode mati/duplikasi/abstraksi spekulatif, rapikan fungsi panjang, dan audit dependencies di package.json untuk MENGHAPUS paket menganggur yang tidak pernah di-import di src/. Hasil verifikasi WAJIB tetap hijau. Balas JSON: {"changed":["..."],"removed":["..."],"unused_deps_removed":["..."]}'
+        prompt: "For completed tasks {FROM}..{TO}, explore whether up to half of unnecessary implementation complexity can be removed; this is a search ambition, not a quota. Challenge redundant subsystems, duplicate state, wrappers and dependencies before small cleanup. Inspect static references AND runtime/config consumers, dynamic imports, CLI/build/test tooling, public exports, migrations and lockfiles; absence of a src import alone is not proof a package is unused. Protect authoritative validation, auth, rate limits, types, error handling and meaningful tests. No code golf, speculative rewrite, feature removal, new dependencies or scope drift. Establish relevant parity checks before risky deletions; make reversible batches, update consumers/lockfiles, and measure net reduction with consistent scope. If no safe useful reduction, report no change. Reply JSON: {\"changed\":[],\"removed\":[],\"unused_deps_removed\":[],\"measured\":\"\",\"evidence\":[]}."
       },
       {
         id: "perf",
-        label: "Performa & ukuran bundle",
+        label: "Extreme Empirical Performance",
         enabled: true,
-        prompt:
-          'Optimalkan performa render, hindari loop sinkron berat atau animasi non-GPU, pastikan modul/modal tidak aktif tidak boros resource, dan jaga ukuran bundle ringan tanpa mengubah fitur. Balas JSON: {"changes":["..."],"measured":"..."}'
+        prompt: "For affected critical paths in {FROM}..{TO}, first profile or inspect for material waste. Explore order-of-magnitude and up to 100x speedups for pathological bottlenecks; seek work elimination rather than cosmetic latency masking. These are exploration targets, not promises. Use reproducible baseline and comparable before/after workload, environment, revision, data size, concurrency and warm/cold state; record relevant latency, throughput, CPU, memory, network or bundle metrics. Distinguish static hypotheses from executed measurements. Prefer lean algorithms/query plans/native mechanisms; preserve output precision, ordering where required, auth, cache isolation/invalidation, bounded resources and correctness. No unapproved infra/dependencies, unmeasured speedup claims or speculative tuning. No change is valid if evidence does not justify a fix. Re-run affected regression checks. Reply JSON: {\"changes\":[],\"measured\":\"\",\"evidence\":[],\"limitations\":[]}."
+      },
+      {
+        id: "adversarial",
+        label: "Adversarial Review & Delivery Gate",
+        enabled: true,
+        prompt: "Review the final diff for {FROM}..{TO} AFTER all other enabled GILIRAN steps (including watchlist). Try to falsify acceptance criteria, SOP/public contracts, security, concurrency, compatibility, visual recovery, test sensitivity and performance claims. Inspect affected call sites and actual evidence, not author summaries alone; reproduce serious counterexamples where possible. Reviewer must not patch during review: route fixes to implementer and repeat affected checks/review. Record actual mode self or independent; persona-switching is not independence. Classify risk standard or deep (deep includes material auth, money, sensitive data, concurrency invariants, migrations or major contract/architecture changes); deep requires a fresh-context independent reviewer. If unavailable or mandatory proof missing, report BLOCKED; confirmed unresolved critical/high defects or failed required checks mean REJECT. PASS only when required checks and acceptance criteria pass, no unresolved critical/high findings, no missing mandatory evidence, and review mode is adequate. No new features, fabricated proof or forced changes. Include concise evidence references and residual risks. Output exactly ONE single-line JSON report (no fences); when reporting GILIRAN verification prefix it with adversarial: . Format: {\"status\":\"PASS|REJECT|BLOCKED\",\"risk\":\"standard|deep\",\"reviewer\":\"self|independent\",\"critical\":0,\"high\":0,\"missing\":[],\"evidence\":[\"actual check or location\"],\"findings\":[],\"residual_risks\":[]}."
       }
     ],
     limits: {
       maxCostUsd: 0,
       maxCallsPerRun: 120,
       maxCalls: 240,
-      fullAtMilestoneEnd: false
+      fullAtMilestoneEnd: true
     }
   };
 }
@@ -833,7 +827,8 @@ export function buildLeanMcpRulesMarkdown(params: {
     "- **Baca `.planforge/SOP.md` sebelum mengeksekusi task**: patuhi 5 Hukum SOP Pro-Builder, gembok integritas data/constraint, aturan transisi state machine, kontrak 5 kondisi UI, dan pencegahan skenario konflik proyek ini.",
     "- **Baca `.planforge/DESIGN.md` sebelum menyentuh file UI**: ikuti 1 kompas desain tunggal tersebut (Hero maks 2 CTA, bar filter/tab 1 baris utuh di desktop tanpa orphan wrap, kontras logo/SVG >=4.5:1 di mode Terang & Gelap, jujur melabeli `Data contoh`).",
     "- **Tangga Minimal-Code Ponytail**: (1) YAGNI dulu -> (2) reuse kode yang ada -> (3) stdlib & HTML/CSS/Browser API native -> (4) baru tulis kode kustom secukupnya tanpa boilerplate spekulatif.",
-    "- **Zero dependensi menganggur**: DILARANG menambah paket ke `package.json` (`three`, `framer-motion`, dll.) jika tidak benar-benar di-`import` di `src/`; hapus paket tak terpakai sebelum commit.",
+    "- **Zero dependensi menganggur**: tambah paket hanya jika benar-benar perlu dan diizinkan. Sebelum menghapus paket, cek juga konfigurasi, script CLI/build/test, dynamic import, runtime dan lockfile; tidak di-import di src/ bukan bukti aman dihapus.",
+    "- **Engineering intelligence**: be extreme in ambition, economical in execution, conservative in claims. Pilih metode sesuai risiko task; jangan menambah fitur, meminta approval rutin, mengulang audit tanpa alasan, atau mengabaikan scope/izin. Untuk perubahan berisiko, lindungi invariant dengan baseline/regression test sebelum edit. Target ekstrem adalah eksplorasi, bukan kuota. Self-review diff dan counterexample yang relevan sebelum menyerahkan bukti ke Worker; jangan mengaku reviewer independen. Jangan melemahkan gate atau mengarang hasil.",
     "- **Berhenti bila tuntas**: jika semua task selesai seluruhnya, tampilkan ringkasan hasil akhir ke pengguna.",
     ""
   ].join("\n");
@@ -856,7 +851,7 @@ export function toWorkerGatesJson(
     .join("\n");
 
   const fullGates = [
-    ...gates.fullGates.map((g) => ({ ...g, tier: "full" })),
+    ...gates.fullGates.filter((g) => g.id !== "adversarial").map((g) => ({ ...g, tier: "full" })),
     {
       id: "watch",
       label: "Watchlist tambahanmu",
@@ -865,7 +860,8 @@ export function toWorkerGatesJson(
       prompt: watchText
         ? `Periksa watchlist proyek wajib berikut satu per satu:\n${watchText}\nBalas JSON: {"issues":[{"file":"","line":0,"severity":"high|med|low","what":"","why":""}]}`
         : ""
-    }
+    },
+    ...gates.fullGates.filter((g) => g.id === "adversarial").map((g) => ({ ...g, tier: "full" }))
   ];
 
   const hard = gates.hardChecks.map((h) => {
