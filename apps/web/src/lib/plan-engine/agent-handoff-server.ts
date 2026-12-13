@@ -48,8 +48,8 @@ interface DiskGatesShape {
   fullEvery?: number;
   limits?: {
     fullEvery?: number;
-    maxCallsPerRun?: number;
-    maxCalls?: number;
+    maxCallsPerRun?: number | null;
+    maxCalls?: number | null;
     fullAtMilestoneEnd?: boolean;
     [key: string]: unknown;
   };
@@ -293,11 +293,6 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
 
   if (opts.optimizeAntiTimeout !== false) {
     const hasWorkerV2 = fs.existsSync(path.join(pfDir, "worker-core.mjs"));
-    const safeFullEvery = hasWorkerV2
-      ? 10
-      : recommendedFullEvery(diskPlan, diskPlan.meta?.starterId || "");
-    const budget = recommendedCallBudget(tasks.length, hasWorkerV2 ? 5 : safeFullEvery);
-
     if (fs.existsSync(gatesFile)) {
       try {
         const gates = JSON.parse(fs.readFileSync(gatesFile, "utf8")) as DiskGatesShape;
@@ -306,33 +301,32 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
         ) as NonNullable<DiskGatesShape["limits"]>;
         let gatesChanged = false;
 
-        const curFullEvery = Math.max(1, Number(limits.fullEvery ?? gates.fullEvery ?? 5));
-        if (!hasWorkerV2 && curFullEvery > safeFullEvery) {
+        const curFullEvery = [limits.fullEvery, gates.fullEvery].map(Number)
+          .find(n => Number.isSafeInteger(n) && n > 0) ?? 5;
+        // Only the synchronous legacy worker needs a shorter interval to avoid MCP timeouts.
+        const safeFullEvery = hasWorkerV2
+          ? curFullEvery
+          : Math.min(curFullEvery, recommendedFullEvery(diskPlan, diskPlan.meta?.starterId || ""));
+        const budget = recommendedCallBudget(tasks.length, safeFullEvery);
+        // The Worker scheduler reads only limits.fullEvery. Keep both representations in sync.
+        if (limits.fullEvery !== safeFullEvery || gates.fullEvery !== safeFullEvery) {
           limits.fullEvery = safeFullEvery;
           gates.fullEvery = safeFullEvery;
           gatesChanged = true;
           actionsApplied.push(
             `Optimasi fullEvery ${curFullEvery} -> ${safeFullEvery} di gates.json (anti-timeout MCP 3 menit)`
           );
-        } else if (hasWorkerV2 && curFullEvery <= 2) {
-          limits.fullEvery = 5;
-          gates.fullEvery = 5;
-          limits.fullAtMilestoneEnd = false;
-          gatesChanged = true;
-          actionsApplied.push(
-            `Upgrade ritme Worker v2: fullEvery ${curFullEvery} -> 5 di gates.json (hemat panggilan GILIRAN)`
-          );
         }
 
         const curPerRun = Number(limits.maxCallsPerRun || 0);
-        if (curPerRun < budget.maxCallsPerRun) {
+        if (limits.maxCallsPerRun !== null && curPerRun < budget.maxCallsPerRun) {
           limits.maxCallsPerRun = budget.maxCallsPerRun;
           gatesChanged = true;
           actionsApplied.push(`Naikkan batas maxCallsPerRun -> ${budget.maxCallsPerRun}`);
         }
 
         const curMax = Number(limits.maxCalls || 0);
-        if (curMax < budget.maxCalls) {
+        if (limits.maxCalls !== null && curMax < budget.maxCalls) {
           limits.maxCalls = budget.maxCalls;
           gatesChanged = true;
         }

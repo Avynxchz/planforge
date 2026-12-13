@@ -115,15 +115,30 @@ function normKey(value: string): string {
     .replace(/\s+/g, " ");
 }
 
+function matchesFeature(ref: string, feature: { name: string; id: string }): boolean {
+  if (ref === feature.name || (feature.id && ref === feature.id)) return true;
+  if (ref.length === feature.name.length) return false;
+  return ref.length < feature.name.length ? feature.name.includes(ref) : ref.includes(feature.name);
+}
+
 export function matchTaskToFeature(
   task: TaskItem,
   feature: { id?: string; name: string }
 ): boolean {
   const tf = normKey(task.feature);
   if (!tf) return false;
-  const fn = normKey(feature.name);
-  const fid = normKey(feature.id || "");
-  return tf === fn || (Boolean(fid) && tf === fid) || fn.includes(tf) || tf.includes(fn);
+  return matchesFeature(tf, { name: normKey(feature.name), id: normKey(feature.id || "") });
+}
+
+type Progress = { doneTasks: number; totalTasks: number };
+
+function emptyProgress(): Progress {
+  return { doneTasks: 0, totalTasks: 0 };
+}
+
+function addProgress(target: Progress, source: Progress) {
+  target.doneTasks += source.doneTasks;
+  target.totalTasks += source.totalTasks;
 }
 
 export function buildRoadmapGraphData(
@@ -135,7 +150,64 @@ export function buildRoadmapGraphData(
   const milestones = [...(roadmap?.milestones || [])].sort((a, b) => a.order - b.order);
   const features = prd?.features || [];
 
-  const totalDone = tasks.filter((t) => t.status === "selesai").length;
+  // Normalization is shared only within this snapshot, including repeated task references.
+  const normalized = new Map<string, string>();
+  function keyOf(value: string): string {
+    let key = normalized.get(value);
+    if (key === undefined) {
+      key = normKey(value);
+      normalized.set(value, key);
+    }
+    return key;
+  }
+  const keys = features.map(f => ({ name: keyOf(f.name), id: keyOf(f.id || "") }));
+  // Tasks with the same normalized label match exactly the same set of features.
+  const groups = new Map<string, Progress & { direct: Map<string, Progress> }>();
+  let totalDone = 0;
+  for (const task of tasks) {
+    const done = task.status === "selesai" ? 1 : 0;
+    totalDone += done;
+    const label = keyOf(task.feature);
+    let group = groups.get(label);
+    if (!group) {
+      group = { ...emptyProgress(), direct: new Map() };
+      groups.set(label, group);
+    }
+    group.totalTasks++;
+    group.doneTasks += done;
+    if (milestones.length) {
+      const id = keyOf(task.milestone_ref);
+      let direct = group.direct.get(id);
+      if (!direct) {
+        direct = emptyProgress();
+        group.direct.set(id, direct);
+      }
+      direct.totalTasks++;
+      direct.doneTasks += done;
+    }
+  }
+
+  function countBlock(indices: number[], milestoneId?: string) {
+    const milestone = emptyProgress();
+    const counts = indices.map(emptyProgress);
+    for (const [label, group] of groups) {
+      let matched = false;
+      if (label) {
+        for (let i = 0; i < indices.length; i++) {
+          if (!matchesFeature(label, keys[indices[i]])) continue;
+          addProgress(counts[i], group);
+          matched = true;
+        }
+      }
+      // A feature match already includes every direct reference in this group.
+      if (milestoneId !== undefined) {
+        const included = matched ? group : group.direct.get(milestoneId);
+        if (included) addProgress(milestone, included);
+      }
+    }
+    return { milestone, counts };
+  }
+
   const nodes: RoadmapGraphSpec["nodes"] = [];
   const edges: RoadmapGraphSpec["edges"] = [];
 
@@ -144,13 +216,11 @@ export function buildRoadmapGraphData(
   const milestoneFeatureMap = new Map<string, number[]>();
 
   for (const m of milestones) {
-    const refs = (m.feature_refs || []).map(normKey);
+    const refs = (m.feature_refs || []).map(keyOf);
     const matchedIndices: number[] = [];
-    features.forEach((f, idx) => {
+    keys.forEach((key, idx) => {
       if (assignedFeatureIndices.has(idx)) return;
-      const fn = normKey(f.name);
-      const fid = normKey(f.id || "");
-      if (refs.some((r) => r === fn || (fid && r === fid) || fn.includes(r) || r.includes(fn))) {
+      if (refs.some(r => matchesFeature(r, key))) {
         matchedIndices.push(idx);
         assignedFeatureIndices.add(idx);
       }
@@ -184,12 +254,7 @@ export function buildRoadmapGraphData(
       const mY = currentY + (blockHeight - 96) / 2;
       milestoneYCenters.push(mY);
 
-      const mTasks = tasks.filter(
-        (t) =>
-          normKey(t.milestone_ref) === normKey(m.id) ||
-          fIndices.some((fi) => matchTaskToFeature(t, features[fi]))
-      );
-      const mDone = mTasks.filter((t) => t.status === "selesai").length;
+      const { milestone, counts } = countBlock(fIndices, keyOf(m.id));
 
       const mNodeId = `ms-${m.id}`;
       nodes.push({
@@ -203,8 +268,7 @@ export function buildRoadmapGraphData(
           title: m.title,
           subtitle: m.outcome || `${fIndices.length} fitur terkait`,
           effort: m.effort,
-          doneTasks: mDone,
-          totalTasks: mTasks.length,
+          ...milestone,
           milestoneId: m.id
         }
       });
@@ -213,14 +277,13 @@ export function buildRoadmapGraphData(
         id: `e-root-${mNodeId}`,
         source: "root-project",
         target: mNodeId,
-        animated: mDone > 0 && mDone < mTasks.length
+        animated: milestone.doneTasks > 0 && milestone.doneTasks < milestone.totalTasks
       });
 
       fIndices.forEach((fi, localIdx) => {
         const feat = features[fi];
         const fNodeId = `feat-${feat.id || fi}`;
-        const fTasks = tasks.filter((t) => matchTaskToFeature(t, feat));
-        const fDone = fTasks.filter((t) => t.status === "selesai").length;
+        const progress = counts[localIdx];
         const fY = currentY + localIdx * FEATURE_ROW_H;
 
         nodes.push({
@@ -235,8 +298,7 @@ export function buildRoadmapGraphData(
             subtitle: feat.summary || feat.goal || "Fitur inti produk",
             phase: feat.phase,
             priority: feat.priority,
-            doneTasks: fDone,
-            totalTasks: fTasks.length,
+            ...progress,
             milestoneId: m.id,
             featureName: feat.name
           }
@@ -246,7 +308,7 @@ export function buildRoadmapGraphData(
           id: `e-${mNodeId}-${fNodeId}`,
           source: mNodeId,
           target: fNodeId,
-          animated: fDone > 0 && fDone < fTasks.length
+          animated: progress.doneTasks > 0 && progress.doneTasks < progress.totalTasks
         });
       });
 
@@ -254,10 +316,9 @@ export function buildRoadmapGraphData(
     }
   } else {
     // Fallback if roadmap has no milestones yet but features exist
+    const { counts } = countBlock(features.map((_, i) => i));
     features.forEach((feat, fi) => {
       const fNodeId = `feat-${feat.id || fi}`;
-      const fTasks = tasks.filter((t) => matchTaskToFeature(t, feat));
-      const fDone = fTasks.filter((t) => t.status === "selesai").length;
       const fY = currentY + fi * FEATURE_ROW_H;
       milestoneYCenters.push(fY);
 
@@ -273,8 +334,7 @@ export function buildRoadmapGraphData(
           subtitle: feat.summary || feat.goal || "Fitur inti produk",
           phase: feat.phase,
           priority: feat.priority,
-          doneTasks: fDone,
-          totalTasks: fTasks.length,
+          ...counts[fi],
           featureName: feat.name
         }
       });

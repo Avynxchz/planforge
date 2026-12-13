@@ -1,14 +1,7 @@
-import { ensureWorkerReadyPlan } from "./connect-bundle.ts";
+import { ensureWorkerReadyPlan } from "./worker-contract.ts";
 import { detectDomainPack, getDomainPack } from "./domains.ts";
 import { evaluatePlanHealthV2 } from "./health.ts";
-import {
-  extractJson,
-  normalizePlanV2,
-  parseBriefDoc,
-  parsePrdDoc,
-  parseRoadmapDoc,
-  parseTasksDoc
-} from "./normalize.ts";
+import { extractJson, normalizePlanV2, parsePlanBundle } from "./normalize.ts";
 import { buildMasterSystemPrompt, estimateScopeProfile } from "./prompts.ts";
 import type {
   DomainPackId,
@@ -482,8 +475,10 @@ export function buildWebChatRevisionPrompt(params: {
     `PERMINTAAN REVISI PENGGUNA:\n${params.instruction.trim()}`,
     "",
     "WAJIB KELUARKAN SATU OBJEK JSON VALID DI DALAM ```json ... ``` DENGAN FORMAT PATCH:",
-    `{"reply":"ringkasan singkat perubahan dalam Bahasa Indonesia","summary":"1 kalimat ringkas","patches":[{"op":"add_feature|update_feature|remove_feature|switch_storage|set_tech_stack|regenerate_tasks","payload":{}}]}`,
-    "ATAU jika perubahan besar, boleh keluarkan objek lengkap `{ prd, roadmap, tasks }` yang sudah diperbarui.",
+    `{"reply":"Ringkasan perubahan","patches":[{"document":"prd","collection":"features","action":"add","object":{"name":"Ekspor laporan","summary":"Unduh laporan dalam format CSV"}}]}`,
+    "Sesuaikan contoh dengan permintaan. Gunakan document prd, roadmap atau tasks, nama collection, dan action add/update/remove. Untuk update/remove sertakan target_id yang ada. Untuk add/update sertakan object berisi perubahan.",
+    'Untuk metadata gunakan "prd_meta_updates" seperti {"storage_mode":"local_storage"} di samping "patches".',
+    "ATAU kirim dokumen lengkap yang diperbarui dalam objek `{ prd, roadmap, tasks }` tanpa patches atau prd_meta_updates. Abaikan dokumen yang tidak berubah.",
     `Bungkus JSON final dengan ${WEBCHAT_START_MARKER} ... ${WEBCHAT_END_MARKER}.`
   ]
     .filter(Boolean)
@@ -501,7 +496,7 @@ export function buildWebChatContinuePrompt(partialRaw: string): string {
   ].join("\n");
 }
 
-function stripThinkingAndMarkers(raw: string): string {
+export function stripThinkingAndMarkers(raw: string): string {
   let s = String(raw || "")
     .replace(/^\uFEFF/, "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
@@ -727,14 +722,7 @@ export function parseWebChatBundleText(rawText: string, cfg: PlanConfig): WebCha
     };
   }
 
-  const rawBundle: PlanBundle = {
-    brief: rec.brief ? parseBriefDoc(rec.brief) : undefined,
-    prd: rec.prd ? parsePrdDoc(rec.prd) : undefined,
-    roadmap: rec.roadmap ? parseRoadmapDoc(rec.roadmap) : undefined,
-    tasks: rec.tasks
-      ? parseTasksDoc(Array.isArray(rec.tasks) ? { tasks: rec.tasks } : rec.tasks)
-      : undefined
-  };
+  const rawBundle = parsePlanBundle(rec);
 
   if (!rawBundle.prd && !rawBundle.tasks?.tasks.length) {
     return {

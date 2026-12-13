@@ -3,18 +3,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser, getGuestId } from "@/lib/auth";
 import { getDb, schema } from "@/lib/db";
-import { evaluatePlanHealthV2 } from "@/lib/plan-engine/health";
-import {
-  extractJson,
-  parseBriefDoc,
-  parsePrdDoc,
-  parseRoadmapDoc,
-  parseTasksDoc
-} from "@/lib/plan-engine/normalize";
-import {
-  applyRefinementWithCascade,
-  RefinePatchResponseSchema
-} from "@/lib/plan-engine/refine";
+import { extractJson } from "@/lib/plan-engine/normalize";
+import { stripThinkingAndMarkers } from "@/lib/plan-engine/webchat-bridge";
+import { applyWebChatRevision } from "@/lib/plan-engine/webchat-revision";
 import type {
   BriefDoc,
   HealthReport,
@@ -144,20 +135,9 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       );
     }
 
-    let cleaned = parsed.data.rawText
-      .replace(/<think>[\s\S]*?<\/think>/gi, "")
-      .replace(/<thinking>[\s\S]*?<\/thinking>/gi, "")
-      .trim();
-    const startIdx = cleaned.indexOf("<<<PLANFORGE_JSON_START>>>");
-    if (startIdx >= 0) {
-      cleaned = cleaned.slice(startIdx + "<<<PLANFORGE_JSON_START>>>".length);
-      const endIdx = cleaned.indexOf("<<<PLANFORGE_JSON_END>>>");
-      if (endIdx >= 0) cleaned = cleaned.slice(0, endIdx);
-    }
-
     let extracted: unknown;
     try {
-      extracted = extractJson(cleaned.trim());
+      extracted = extractJson(stripThinkingAndMarkers(parsed.data.rawText));
     } catch (err) {
       return NextResponse.json(
         {
@@ -176,53 +156,18 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       tasks: currentTasks || undefined
     };
 
-    const patchValidated = RefinePatchResponseSchema.safeParse(extracted);
-    let nextBundle: PlanBundle;
-    let nextHealth: HealthReport;
-    let replyText = "Revisi rencana dari Web Chat berhasil diterapkan.";
-    let appliedPatches = 0;
-    let syncLog: string[] = [];
-    let changedStages: string[] = ["prd", "roadmap", "tasks", "health"];
-    const beforeScore = currentHealth?.score ?? 100;
-    let effectiveStarterId = starterId;
-
-    if (patchValidated.success) {
-      const cascaded = applyRefinementWithCascade(baseBundle, patchValidated.data, starterId);
-      nextBundle = cascaded.bundle;
-      nextHealth = cascaded.health;
-      replyText = cascaded.reply;
-      appliedPatches = cascaded.appliedPatches;
-      syncLog = cascaded.syncLog;
-      changedStages = cascaded.changedStages;
-      effectiveStarterId = cascaded.effectiveStarterId;
-    } else if (
-      extracted &&
-      typeof extracted === "object" &&
-      !Array.isArray(extracted) &&
-      ("prd" in extracted || "tasks" in extracted || "roadmap" in extracted)
-    ) {
-      const rec = extracted as Record<string, unknown>;
-      nextBundle = {
-        brief: rec.brief ? parseBriefDoc(rec.brief) : baseBundle.brief,
-        prd: rec.prd ? parsePrdDoc(rec.prd) : baseBundle.prd,
-        roadmap: rec.roadmap ? parseRoadmapDoc(rec.roadmap) : baseBundle.roadmap,
-        tasks: rec.tasks
-          ? parseTasksDoc(Array.isArray(rec.tasks) ? { tasks: rec.tasks } : rec.tasks)
-          : baseBundle.tasks
-      };
-      nextHealth = evaluatePlanHealthV2(nextBundle, starterId);
-      appliedPatches = 1;
-      syncLog = ["Menerapkan pembaruan dokumen penuh dari Web Chat"];
-    } else {
+    const revision = applyWebChatRevision(baseBundle, extracted, starterId);
+    if (!revision) {
       return NextResponse.json(
-        {
-          ok: false,
-          error:
-            "JSON tidak cocok dengan format patch (`patches`) maupun dokumen PlanForge (`prd`/`roadmap`/`tasks`)."
-        },
+        { ok: false, error: "Revisi tidak valid atau tidak mengubah rencana. Kirim patch atau dokumen yang diperbarui." },
         { status: 422 }
       );
     }
+    const {
+      bundle: nextBundle, health: nextHealth, reply: replyText, appliedPatches,
+      syncLog, changedStages, effectiveStarterId
+    } = revision;
+    const beforeScore = currentHealth?.score ?? 100;
 
     const revisionId = await snapshotPlanRevision(
       owned.id,

@@ -419,7 +419,8 @@ export function WorkspaceShell() {
           status: next.status,
           brief: next.brief,
           prd: next.prd,
-          ...(next.prdDraft !== undefined ? { prdDraft: next.prdDraft } : {}),
+          // An autosave with no local progress must not clear another tab's committed prefix.
+          ...(next.prdDraft || (next.prd && next.prdDraft === null) ? { prdDraft: next.prdDraft } : {}),
           roadmap: next.roadmap,
           tasks: next.tasks,
           health: next.health,

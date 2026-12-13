@@ -97,3 +97,22 @@ export function readPrdSection(index: number, raw: unknown): Partial<PrdDoc> {
 export function readPrdPrefix(parts: unknown[]): Partial<PrdDoc> {
   return Object.assign({}, ...parts.map((part, index) => readPrdSection(index, part)));
 }
+
+// Legacy or damaged checkpoints can have an unusable suffix. Only validated fields own progress.
+export function validPrdParts(parts: unknown[]) {
+  const valid = [];
+  for (let i = 0; i < Math.min(parts.length, PRD_SECTIONS.length); i++) {
+    try {
+      valid.push(readPrdSection(i, parts[i]));
+    } catch {
+      break;
+    }
+  }
+  return valid;
+}
+
+export function extendsPrdPrefix(saved: unknown[], next: unknown[]): boolean {
+  return saved.length <= next.length && saved.every((section, index) =>
+    JSON.stringify(section) === JSON.stringify(next[index])
+  );
+}

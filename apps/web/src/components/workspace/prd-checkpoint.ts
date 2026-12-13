@@ -1,5 +1,5 @@
 import type { ActivePlanRecord, PrdDraftSnapshot } from "../types";
-import { PRD_SECTIONS, readPrdSection } from "../../lib/plan-engine/prd-sections.ts";
+import { extendsPrdPrefix, PRD_SECTIONS, readPrdSection, validPrdParts } from "../../lib/plan-engine/prd-sections.ts";
 
 export interface PrdCheckpoint extends PrdDraftSnapshot {
   invalidatedByContextChange?: boolean;
@@ -85,18 +85,6 @@ function readStorageDraft(kind: "local" | "session", key: string): PrdDraftSnaps
   }
 }
 
-function sanitizeValidPrefix(parts: unknown[]): unknown[] {
-  const valid: unknown[] = [];
-  for (let i = 0; i < Math.min(parts.length, PRD_SECTIONS.length); i++) {
-    try {
-      valid.push(readPrdSection(i, parts[i]));
-    } catch {
-      break;
-    }
-  }
-  return valid;
-}
-
 export function savePrdCheckpoint(plan: Pick<ActivePlanRecord, "id">, draft: PrdDraftSnapshot): void {
   if (!plan.id) return;
   const key = checkpointKey(plan);
@@ -161,10 +149,12 @@ export function loadPrdCheckpoint(plan: ActivePlanRecord): PrdCheckpoint {
       ? plan.prdDraft
       : null;
 
+  if (fromDb) candidates.push(fromDb);
   if (fromSession) candidates.push(fromSession);
   if (fromLocal) candidates.push(fromLocal);
-  if (fromDb) candidates.push(fromDb);
 
+  let committed: unknown[] = [];
+  let conflict = false;
   let best: PrdDraftSnapshot | null = null;
   let sawMismatchedDraft = false;
   let migratedLegacy = false;
@@ -178,7 +168,12 @@ export function loadPrdCheckpoint(plan: ActivePlanRecord): PrdCheckpoint {
       }
       continue;
     }
-    const validParts = sanitizeValidPrefix(cand.parts);
+    const validParts = validPrdParts(cand.parts);
+    if (cand === fromDb) committed = validParts;
+    else if (!extendsPrdPrefix(committed, validParts)) {
+      conflict = true;
+      continue;
+    }
     const normalized: PrdDraftSnapshot = {
       context,
       parts: validParts,
@@ -195,7 +190,7 @@ export function loadPrdCheckpoint(plan: ActivePlanRecord): PrdCheckpoint {
   }
 
   if (best) {
-    if (migratedLegacy || (fromDb && (!fromLocal || fromLocal.parts.length < best.parts.length))) {
+    if (conflict || migratedLegacy || (fromDb && (!fromLocal || fromLocal.parts.length < best.parts.length))) {
       savePrdCheckpoint(plan, best);
     }
     return best;

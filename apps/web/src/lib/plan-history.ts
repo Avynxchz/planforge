@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import { generateId } from "./crypto.ts";
 import { getDb, schema } from "./db/index.ts";
+import { extendsPrdPrefix, validPrdParts } from "./plan-engine/prd-sections.ts";
 import type { BriefDoc, HealthReport, PrdDoc, RoadmapDoc, TasksDoc } from "./plan-engine/schema.ts";
 
 export interface RevisionSnapshot {
@@ -54,6 +55,24 @@ export function buildPlanOwnerFilter(userId: string | null, guestId?: string | n
   if (userId) return eq(schema.plans.userId, userId);
   if (guestId) return and(isNull(schema.plans.userId), eq(schema.plans.guestId, guestId));
   return null;
+}
+
+type PrdState = { prdJson: string | null; prdDraftJson: string | null };
+type Draft = { context: string; parts: unknown[] };
+
+// Compare against the state read before generation, not a timestamp or a post-response read.
+export function unchangedPrdState(row: PrdState) {
+  const { prdJson, prdDraftJson } = schema.plans;
+  return and(
+    row.prdJson === null ? isNull(prdJson) : eq(prdJson, row.prdJson),
+    row.prdDraftJson === null ? isNull(prdDraftJson) : eq(prdDraftJson, row.prdDraftJson)
+  );
+}
+
+export function extendsPrdDraft(row: PrdState, next: Draft) {
+  const saved = safeJson<Draft>(row.prdDraftJson);
+  if (saved?.context !== next.context || !Array.isArray(saved.parts)) return true;
+  return extendsPrdPrefix(validPrdParts(saved.parts), validPrdParts(next.parts));
 }
 
 export async function verifyOwnedPlan(planId: string, userId: string | null, guestId?: string | null) {

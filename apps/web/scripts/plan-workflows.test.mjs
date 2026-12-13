@@ -1,0 +1,264 @@
+// Run after npm run build. Exercise the production routes with isolated SQLite and loopback HTTP.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import fs from "node:fs";
+import { createServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { createClient } from "@libsql/client";
+import { defaultGatesConfig } from "../src/lib/plan-engine/connect-bundle.ts";
+import { getDemoPlanV2 } from "../src/lib/plan-engine/demo.ts";
+import { PRD_SECTIONS, readPrdSection } from "../src/lib/plan-engine/prd-sections.ts";
+import { buildWebChatRevisionPrompt } from "../src/lib/plan-engine/webchat-bridge.ts";
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pf-workflows-"));
+const demo = getDemoPlanV2("pos-fnb");
+const config = { idea: "Coffee shop", domainPack: "pos-fnb" };
+const answers = [];
+let server, origin, baseUrl, calls = 0;
+const upstream = createServer(async (req, res) => {
+  req.resume();
+  calls++;
+  const content = await answers.shift()?.();
+  res.writeHead(content ? 200 : 400, { "content-type": "application/json" });
+  res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) }, finish_reason: "stop" }] }));
+});
+
+async function listen(http) {
+  http.listen(0, "127.0.0.1");
+  await once(http, "listening");
+  return "http://127.0.0.1:" + http.address().port;
+}
+
+const dbUrl = "file:" + path.join(dir, "plans.db").replaceAll("\\", "/");
+before(async () => {
+  // Keep Next and its native SQLite handles in a child so Windows can remove the DB after exit.
+  server = spawn(process.execPath, ["--input-type=module", "-e", `
+    import next from "next";
+    import { createServer } from "node:http";
+    const app = next({ dev: false });
+    await app.prepare();
+    const server = createServer(app.getRequestHandler());
+    server.listen(0, "127.0.0.1", () => process.send(server.address().port));
+    process.on("disconnect", () => process.exit());
+  `], {
+    stdio: ["ignore", "inherit", "inherit", "ipc"], windowsHide: true,
+    env: { ...process.env, NODE_ENV: "production", PLANFORGE_DB_URL: dbUrl, PLANFORGE_ENABLE_LOCAL_CONNECT: "true" }
+  });
+  const [port] = await Promise.race([
+    once(server, "message"), once(server, "exit").then(() => { throw Error("Next exited before startup"); })
+  ]);
+  origin = "http://127.0.0.1:" + port;
+  baseUrl = await listen(upstream);
+});
+
+after(async () => {
+  upstream.close();
+  if (server?.connected) {
+    const exited = once(server, "exit");
+    server.disconnect();
+    await exited;
+  }
+  await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+
+function request(route, body, method = body ? "POST" : "GET", guest = "guest_workflows") {
+  return fetch(origin + "/api/" + route, {
+    method, headers: { "content-type": "application/json", cookie: "pf_guest_id=" + guest },
+    body: JSON.stringify(body)
+  });
+}
+async function json(route, body, method, expected = 200) {
+  const res = await request(route, body, method);
+  const data = await res.json();
+  assert.equal(res.status, expected, route + " HTTP " + res.status + " " + (data.error || ""));
+  return data;
+}
+async function plan(docs) {
+  const route = "plans/" + (await json("plans", config)).plan.id;
+  if (docs) await json(route, docs, "PATCH");
+  return route;
+}
+const revision = data => ({
+  action: "webchat-revise", instruction: "Revise project",
+  rawText: "<think>ignore</think><<<PLANFORGE_JSON_START>>>" + JSON.stringify(data) + "<<<PLANFORGE_JSON_END>>>"
+});
+
+test("Web Chat applies the advertised patch and previously issued feature operations", async () => {
+  const route = await plan(demo);
+  const prompt = buildWebChatRevisionPrompt({ instruction: "Revise project", bundle: demo });
+  const example = JSON.parse(prompt.split("\n").find(line => line.startsWith('{"reply"')));
+  await json(route + "/chat", revision(example));
+  const saved = (await json(route)).plan;
+  assert.notDeepEqual(saved.prd.features, demo.prd.features);
+  const id = demo.prd.features[0].id;
+  const legacy = { patches: [{ op: "update_feature", payload: { id, summary: "Saved legacy edit" } }] };
+  await json(route + "/chat", revision(legacy));
+  assert.equal((await json(route)).plan.prd.features.find(f => f.id === id).summary, "Saved legacy edit");
+});
+
+test("Web Chat persists a revised PRD, preserves omitted documents, snapshots the original and rejects no-ops", async () => {
+  const route = await plan(demo);
+  const chat = route + "/chat";
+  const doc = { prd: { ...demo.prd, project_name: "Revised", summary: "New summary" } };
+  assert.equal((await request(chat, revision(doc), "POST", "guest_otherperson")).status, 404);
+  const result = await json(chat, revision(doc));
+  assert.equal(result.bundle.prd.summary, "New summary");
+  const saved = (await json(route)).plan;
+  assert.equal(saved.title, "Revised");
+  assert.equal(saved.prd.summary, "New summary");
+  assert.deepEqual(saved.tasks, demo.tasks);
+  assert.deepEqual(saved.roadmap, demo.roadmap);
+  for (const bad of [{}, { reply: "ok" }, { patches: [] }, { prd: {} }, { prd: "invalid" },
+    { prd: saved.prd }, { ...doc, patches: [] }, { patches: [{ op: "unknown", payload: {} }] }]) {
+    await json(chat, revision(bad), "POST", 422);
+  }
+  const history = await json(chat);
+  assert.equal(history.messages.length, 2);
+  assert.equal(history.revisions.length, 1);
+  await json(route + "/revisions", { action: "restore", revisionId: history.revisions[0].id });
+  assert.deepEqual((await json(route)).plan.prd, demo.prd);
+});
+
+async function zip(gates, docs = demo) {
+  const res = await request("connect/export", { gates, docs });
+  assert.equal(res.status, 200);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  const files = {};
+  for (let i = 0; bytes.readUInt32LE(i) === 0x04034b50;) {
+    assert.equal(bytes.readUInt16LE(i + 8), 0);
+    const nameEnd = i + 30 + bytes.readUInt16LE(i + 26);
+    const name = bytes.toString("utf8", i + 30, nameEnd);
+    const start = nameEnd + bytes.readUInt16LE(i + 28);
+    i = start + bytes.readUInt32LE(i + 18);
+    if (/^\.planforge\/(gates|plan)\.json$/.test(name)) files[name] = bytes.toString("utf8", start, i);
+  }
+  return { files, disk: JSON.parse(files[".planforge/gates.json"]) };
+}
+
+test("ZIP -> folder -> Studio -> ZIP preserves blocking gates, review order and cadence", async () => {
+  const gates = defaultGatesConfig("codex");
+  Object.assign(gates.hardChecks.find(h => h.id === "lint"), { cmd: "npm run validate", enabled: true, blocking: true });
+  gates.fullEvery = 3;
+  gates.fullGates[0].prompt = "Project-specific review";
+  gates.watchlist = ["One", "Two"];
+  const { files, disk } = await zip(gates);
+  const projectDir = path.join(dir, "project");
+  fs.mkdirSync(path.join(projectDir, ".planforge"), { recursive: true });
+  for (const [name, value] of Object.entries(files)) fs.writeFileSync(path.join(projectDir, name), value);
+  const imported = (await json("plans/open-folder", { projectDir })).plan;
+  assert.equal(imported.gates.fullGates[0].prompt, gates.fullGates[0].prompt);
+  assert.equal(imported.gates.agent, "codex");
+  const saved = (await json("plans/" + imported.id)).plan;
+  assert.deepEqual(saved.gates, imported.gates);
+  for (const input of [saved.gates, disk]) {
+    const again = (await zip(input, saved)).disk;
+    assert.deepEqual(again.hard, disk.hard);
+    assert.deepEqual(again.reviews, disk.reviews);
+    assert.deepEqual(again.limits, disk.limits);
+  }
+  fs.writeFileSync(path.join(projectDir, ".planforge/gates.json"), "{");
+  await json("plans/open-folder", { projectDir }, "POST", 422);
+  assert.deepEqual((await json("plans/" + imported.id)).plan.gates, saved.gates);
+});
+
+function generate(route, fields) {
+  return request("plan/generate", {
+    provider: "custom", baseUrl, model: "fixture", config, sessionId: route.split("/")[1], ...fields
+  });
+}
+
+test("a delayed first section cannot roll back two saved PRD sections", { timeout: 30000 }, async () => {
+  const route = await plan();
+  const first = readPrdSection(0, demo.prd);
+  const second = readPrdSection(1, demo.prd);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const fields = { stage: "prd", prdDraftContext: "same", prdParts: [] };
+  answers.push(() => { started.resolve(); return release.promise; }, () => second);
+  const delayed = generate(route, fields);
+  await started.promise;
+  try {
+    const newer = await generate(route, { ...fields, prdParts: [first] });
+    assert.equal(newer.status, 200);
+  } finally {
+    release.resolve({ ...first, project_name: "Late" });
+  }
+  const late = await delayed;
+  const draft = { context: "same", parts: [first, second] };
+  assert.deepEqual((await json(route)).plan.prdDraft, draft);
+  assert.equal(late.status, 409);
+  const before = calls;
+  assert.equal((await generate(route, fields)).status, 409);
+  assert.equal(calls, before);
+  await json(route, { prdDraft: { ...draft, parts: [first] } }, "PATCH", 409);
+  await json(route, { prdDraft: { ...draft, parts: [{ ...first, summary: "Conflict" }, second] } }, "PATCH", 409);
+  assert.deepEqual((await json(route)).plan.prdDraft, draft);
+  const db = createClient({ url: dbUrl });
+  try {
+    const saved = await db.execute({ sql: "select prd_draft_json from plans where id = ?", args: [route.split("/")[1]] });
+    assert.deepEqual(JSON.parse(saved.rows[0].prd_draft_json), draft);
+  } finally {
+    db.close();
+  }
+  const prdParts = PRD_SECTIONS.map((_, i) => readPrdSection(i, demo.prd));
+  assert.equal((await generate(route, { ...fields, prdParts })).status, 200);
+  const completed = (await json(route)).plan;
+  assert.equal(completed.prdDraft, null);
+  assert.equal(completed.prd.project_name, first.project_name);
+  await json(route, { prd: null, prdDraft: draft }, "PATCH", 409);
+});
+
+test("a context change can start a new checkpoint and invalidates in-flight writes", { timeout: 30000 }, async () => {
+  const first = readPrdSection(0, demo.prd);
+  const route = await plan({ prdDraft: { context: "old", parts: [first] } });
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  answers.push(() => { started.resolve(); return release.promise; });
+  const old = generate(route, { stage: "prd", prdDraftContext: "old", prdParts: [first] });
+  await started.promise;
+  const next = { context: "new", parts: [{ ...first, summary: "Changed" }] };
+  try {
+    await json(route, { prdDraft: next }, "PATCH");
+  } finally {
+    release.resolve(readPrdSection(1, demo.prd));
+  }
+  assert.equal((await old).status, 409);
+  assert.deepEqual((await json(route)).plan.prdDraft, next);
+});
+
+test("invalid task indices cannot spend provider calls or replace saved tasks", async () => {
+  const route = await plan(demo);
+  const before = calls;
+  for (const n of [0, 1, 2]) {
+    const docs = { ...demo, roadmap: { milestones: demo.roadmap.milestones.slice(0, n) } };
+    for (const milestoneIndex of [-1, 0.5, n, n + 100]) {
+      const res = await generate(route, { stage: "tasks", milestoneIndex, docs });
+      assert.equal(res.status, 400);
+    }
+  }
+  assert.equal(calls, before);
+  assert.deepEqual((await json(route)).plan.tasks, demo.tasks);
+  answers.push(() => ({ tasks: [demo.tasks.tasks[1]] }));
+  assert.equal((await generate(route, { stage: "tasks", milestoneIndex: 1, docs: demo })).status, 200);
+  assert.equal(calls, before + 1);
+});
+
+test("repair accepts the exact sync issue emitted by health", async () => {
+  const docs = { ...demo, tasks: { tasks: demo.tasks.tasks.slice(0, 1) } };
+  const { health } = await json("plan/health", { docs });
+  const targetIssue = health.blockers.find(b => b.code === "uncovered-feature");
+  assert.equal(targetIssue.stage, "sync");
+  const input = { provider: "demo", config, docs, targetIssue };
+  assert.ok((await json("plan/repair", input)).ok);
+  const feature = demo.prd.features.find(f => f.id === targetIssue.targetId);
+  const object = demo.tasks.tasks.find(t => t.feature === feature.name);
+  assert.ok(object);
+  answers.push(() => ({ patches: [{ document: "tasks", collection: "tasks", action: "add", object }] }));
+  const repaired = await json("plan/repair", { ...input, provider: "custom", model: "fixture", baseUrl, maxRounds: 1 });
+  assert.equal(repaired.summary.aiPatchesApplied, 1);
+  assert.ok(!repaired.health.blockers.some(b => b.code === targetIssue.code && b.targetId === targetIssue.targetId));
+  await json("plan/repair", { ...input, targetIssue: { ...targetIssue, stage: "typo" } }, "POST", 400);
+});

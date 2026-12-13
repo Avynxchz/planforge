@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { PlanDocsSchema } from "@/app/api/plan-request";
 import { getCurrentUser, getGuestId } from "@/lib/auth";
 import { getDb, schema } from "@/lib/db";
 import { buildPlanOwnerFilter, verifyOwnedPlan } from "@/lib/plan-history";
@@ -16,13 +17,12 @@ import {
   buildPlanforgeBundleFiles,
   buildProjectMcpConfigFile,
   CONNECT_AGENTS,
-  defaultGatesConfig,
   ensureWorkerReadyPlan,
   mcpServerNameV2,
   mergeProjectMcpConfigContent,
-  planFingerprintV2,
-  type GatesConfigV2
+  planFingerprintV2
 } from "@/lib/plan-engine/connect-bundle";
+import { readGatesConfig } from "@/lib/plan-engine/gates-config";
 import { evaluatePlanHealthV2 } from "@/lib/plan-engine/health";
 import {
   buildGlobalKickoffPrompt,
@@ -34,13 +34,7 @@ import {
 } from "@/lib/plan-engine/global-mcp";
 import { runWorkerDiagnostics } from "@/lib/plan-engine/worker-diagnostics";
 import { buildWorkerV2SupervisorScript } from "@/lib/plan-engine/worker-v2";
-import {
-  parseBriefDoc,
-  parsePrdDoc,
-  parseRoadmapDoc,
-  parseTasksDoc
-} from "@/lib/plan-engine/normalize";
-import type { PlanBundle } from "@/lib/plan-engine/schema";
+import { parsePlanBundle } from "@/lib/plan-engine/normalize";
 
 export const runtime = "nodejs";
 
@@ -55,12 +49,7 @@ const ConnectLocalSchema = z.object({
   starterId: z.string().optional().default(""),
   domainPack: z.string().optional().default("auto"),
   gates: z.unknown().optional(),
-  docs: z.object({
-    brief: z.unknown().optional(),
-    prd: z.unknown().optional(),
-    roadmap: z.unknown().optional(),
-    tasks: z.unknown().optional()
-  })
+  docs: PlanDocsSchema
 });
 
 function findRootWorkerFile(): string | null {
@@ -131,12 +120,7 @@ export async function POST(req: Request) {
     const projectDir = pathCheck.normalized;
 
     const agentKey = CONNECT_AGENTS[input.agentKey] ? input.agentKey : "generic";
-    const bundle: PlanBundle = {
-      brief: input.docs.brief ? parseBriefDoc(input.docs.brief) : undefined,
-      prd: input.docs.prd ? parsePrdDoc(input.docs.prd) : undefined,
-      roadmap: input.docs.roadmap ? parseRoadmapDoc(input.docs.roadmap) : undefined,
-      tasks: input.docs.tasks ? parseTasksDoc(input.docs.tasks) : undefined
-    };
+    const bundle = parsePlanBundle(input.docs);
 
     if (!bundle.tasks?.tasks.length) {
       return NextResponse.json(
@@ -145,10 +129,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const gates: GatesConfigV2 =
-      input.gates && typeof input.gates === "object"
-        ? { ...defaultGatesConfig(agentKey), ...(input.gates as Partial<GatesConfigV2>) }
-        : defaultGatesConfig(agentKey);
+    const gates = readGatesConfig(input.gates, agentKey);
+    if (!gates) return NextResponse.json({ ok: false, error: "Konfigurasi gates tidak valid." }, { status: 400 });
 
     fs.mkdirSync(projectDir, { recursive: true });
 

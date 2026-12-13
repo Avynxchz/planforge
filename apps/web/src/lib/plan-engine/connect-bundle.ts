@@ -25,12 +25,22 @@ export interface GatesConfigV2 {
   watchlist: string[];
   fullEvery: number;
   lightReview: string;
+  lightReviewEnabled?: boolean;
+  lightReviewLabel?: string;
+  extraLightReviews?: FullGateRule[];
+  autoScaleBudget?: boolean;
   hardChecks: HardCheckRule[];
   fullGates: FullGateRule[];
   limits: {
-    maxCostUsd: number;
-    maxCallsPerRun: number;
-    maxCalls: number;
+    maxCostUsd: number | null;
+    maxCallsPerRun: number | null;
+    maxCalls: number | null;
+    maxTokens?: number | null;
+    maxConsecutiveFails?: number;
+    fixRounds?: number;
+    autoCommit?: boolean;
+    twoTierHardGates?: boolean;
+    dedupeCommands?: boolean;
     fullAtMilestoneEnd?: boolean;
   };
 }
@@ -206,7 +216,7 @@ export function defaultGatesConfig(agent = "agy"): GatesConfigV2 {
         id: "refactor",
         label: "Radical Simplification & Ponytail",
         enabled: true,
-        prompt: "For completed tasks {FROM}..{TO}, explore whether up to half of unnecessary implementation complexity can be removed; this is a search ambition, not a quota. Challenge redundant subsystems, duplicate state, wrappers and dependencies before small cleanup. Inspect static references AND runtime/config consumers, dynamic imports, CLI/build/test tooling, public exports, migrations and lockfiles; absence of a src import alone is not proof a package is unused. Protect authoritative validation, auth, rate limits, types, error handling and meaningful tests. No code golf, speculative rewrite, feature removal, new dependencies or scope drift. Establish relevant parity checks before risky deletions; make reversible batches, update consumers/lockfiles, and measure net reduction with consistent scope. If no safe useful reduction, report no change. Reply JSON: {\"changed\":[],\"removed\":[],\"unused_deps_removed\":[],\"measured\":\"\",\"evidence\":[]}."
+        prompt: "For completed tasks {FROM}..{TO}, explore whether up to half of unnecessary implementation complexity can be removed; this is a search ambition, not a quota. Apply Ponytail to redundant subsystems, duplicate state and wrappers. Audit dependencies in package.json before removal. Inspect static references AND runtime/config consumers, dynamic imports, CLI/build/test tooling, public exports, migrations and lockfiles; absence of a src import alone is not proof a package is unused. Protect authoritative validation, auth, rate limits, types, error handling and meaningful tests. No code golf, speculative rewrite, feature removal, new dependencies or scope drift. Establish relevant parity checks before risky deletions; make reversible batches, update consumers/lockfiles, and measure net reduction with consistent scope. If no safe useful reduction, report no change. Reply JSON: {\"changed\":[],\"removed\":[],\"unused_deps_removed\":[],\"measured\":\"\",\"evidence\":[]}."
       },
       {
         id: "perf",
@@ -827,11 +837,18 @@ export function buildLeanMcpRulesMarkdown(params: {
     "- **Baca `.planforge/SOP.md` sebelum mengeksekusi task**: patuhi 5 Hukum SOP Pro-Builder, gembok integritas data/constraint, aturan transisi state machine, kontrak 5 kondisi UI, dan pencegahan skenario konflik proyek ini.",
     "- **Baca `.planforge/DESIGN.md` sebelum menyentuh file UI**: ikuti 1 kompas desain tunggal tersebut (Hero maks 2 CTA, bar filter/tab 1 baris utuh di desktop tanpa orphan wrap, kontras logo/SVG >=4.5:1 di mode Terang & Gelap, jujur melabeli `Data contoh`).",
     "- **Tangga Minimal-Code Ponytail**: (1) YAGNI dulu -> (2) reuse kode yang ada -> (3) stdlib & HTML/CSS/Browser API native -> (4) baru tulis kode kustom secukupnya tanpa boilerplate spekulatif.",
-    "- **Zero dependensi menganggur**: tambah paket hanya jika benar-benar perlu dan diizinkan. Sebelum menghapus paket, cek juga konfigurasi, script CLI/build/test, dynamic import, runtime dan lockfile; tidak di-import di src/ bukan bukti aman dihapus.",
+    "- **Zero dependensi menganggur**: tambah paket hanya jika benar-benar perlu dan diizinkan. Sebelum menghapus paket dari `package.json`, cek juga konfigurasi, script CLI/build/test, dynamic import, runtime dan lockfile; tidak di-import di src/ bukan bukti aman dihapus.",
     "- **Engineering intelligence**: be extreme in ambition, economical in execution, conservative in claims. Pilih metode sesuai risiko task; jangan menambah fitur, meminta approval rutin, mengulang audit tanpa alasan, atau mengabaikan scope/izin. Untuk perubahan berisiko, lindungi invariant dengan baseline/regression test sebelum edit. Target ekstrem adalah eksplorasi, bukan kuota. Self-review diff dan counterexample yang relevan sebelum menyerahkan bukti ke Worker; jangan mengaku reviewer independen. Jangan melemahkan gate atau mengarang hasil.",
     "- **Berhenti bila tuntas**: jika semua task selesai seluruhnya, tampilkan ringkasan hasil akhir ke pengguna.",
     ""
   ].join("\n");
+}
+
+export function watchlistPrompt(watchlist: string[]) {
+  const text = watchlist.map(w => w.trim()).filter(Boolean).map((w, i) => `${i + 1}. ${w}`).join("\n");
+  return text
+    ? `Periksa watchlist proyek wajib berikut satu per satu:\n${text}\nBalas JSON: {"issues":[{"file":"","line":0,"severity":"high|med|low","what":"","why":""}]}`
+    : "";
 }
 
 export function toWorkerGatesJson(
@@ -844,23 +861,17 @@ export function toWorkerGatesJson(
     twoTierHardGates?: boolean;
   }
 ): Record<string, unknown> {
-  const watchText = gates.watchlist
-    .map((w) => w.trim())
-    .filter(Boolean)
-    .map((w, i) => `${i + 1}. ${w}`)
-    .join("\n");
-
+  const watchText = watchlistPrompt(gates.watchlist);
+  const hasWatch = gates.fullGates.some(g => g.id === "watch") || gates.extraLightReviews?.some(g => g.id === "watch");
   const fullGates = [
     ...gates.fullGates.filter((g) => g.id !== "adversarial").map((g) => ({ ...g, tier: "full" })),
-    {
-      id: "watch",
+    ...(!hasWatch || watchText ? [{
+      id: hasWatch ? "watchlist" : "watch",
       label: "Watchlist tambahanmu",
       tier: "full",
       enabled: Boolean(watchText),
       prompt: watchText
-        ? `Periksa watchlist proyek wajib berikut satu per satu:\n${watchText}\nBalas JSON: {"issues":[{"file":"","line":0,"severity":"high|med|low","what":"","why":""}]}`
-        : ""
-    },
+    }] : []),
     ...gates.fullGates.filter((g) => g.id === "adversarial").map((g) => ({ ...g, tier: "full" }))
   ];
 
@@ -871,13 +882,14 @@ export function toWorkerGatesJson(
     return { ...h, tier: "hard" };
   });
   const reviews = [
-    {
+    ...(gates.fullGates.some(g => g.id === "light") ? [] : [{
       id: "light",
-      label: "Review ringan tiap task",
+      label: gates.lightReviewLabel ?? "Review ringan tiap task",
       tier: "light",
-      enabled: true,
+      enabled: gates.lightReviewEnabled !== false,
       prompt: gates.lightReview
-    },
+    }]),
+    ...(gates.extraLightReviews ?? []).map(g => ({ ...g, tier: "light" })),
     ...fullGates
   ];
   const rawFullEvery = Math.max(1, Number(gates.fullEvery) || 5);
@@ -890,12 +902,14 @@ export function toWorkerGatesJson(
       : Math.min(20, rawFullEvery);
   const fullAtMilestoneEnd = gates.limits?.fullAtMilestoneEnd === true;
   const taskCount = Math.max(0, Number(opts?.taskCount) || 0);
-  const autoScale = opts?.autoScaleBudget !== false && taskCount > 0;
+  const autoScale = (opts?.autoScaleBudget ?? gates.autoScaleBudget ?? true) && taskCount > 0;
   const rec = recommendedCallBudget(taskCount, fullEvery);
-  const rawPerRun = Math.max(5, Number(gates.limits?.maxCallsPerRun) || 120);
-  const rawTotal = Math.max(10, Number(gates.limits?.maxCalls) || 240);
-  const maxCallsPerRun = autoScale ? Math.max(rawPerRun, rec.maxCallsPerRun) : rawPerRun;
-  const maxCalls = autoScale ? Math.max(rawTotal, rec.maxCalls, maxCallsPerRun) : Math.max(rawTotal, maxCallsPerRun);
+  // A null Worker ceiling explicitly means unlimited. Imported budgets require an opt-in to increase.
+  const limits = gates.limits;
+  const maxCallsPerRun = !autoScale || limits.maxCallsPerRun === null
+    ? limits.maxCallsPerRun : Math.max(limits.maxCallsPerRun, rec.maxCallsPerRun);
+  const maxCalls = !autoScale || limits.maxCalls === null
+    ? limits.maxCalls : Math.max(limits.maxCalls, rec.maxCalls, maxCallsPerRun ?? 0);
 
   // Uses exact worker.mjs schema (`hard`, `reviews`, `limits.fullEvery`) while omitting string `agent`
   // so worker.mjs preserves its structured `defaultGates().agent` object.
@@ -908,16 +922,17 @@ export function toWorkerGatesJson(
     reviews,
     watchlist: gates.watchlist,
     limits: {
-      maxCostUsd: gates.limits.maxCostUsd,
+      maxCostUsd: limits.maxCostUsd,
+      ...(limits.maxTokens !== undefined ? { maxTokens: limits.maxTokens } : {}),
       maxCallsPerRun,
       maxCalls,
       fullEvery,
       fullAtMilestoneEnd,
-      maxConsecutiveFails: 3,
-      fixRounds: 2,
-      autoCommit: true,
-      twoTierHardGates: opts?.twoTierHardGates !== false,
-      dedupeCommands: true
+      maxConsecutiveFails: limits.maxConsecutiveFails ?? 3,
+      fixRounds: limits.fixRounds ?? 2,
+      autoCommit: limits.autoCommit ?? true,
+      twoTierHardGates: limits.twoTierHardGates ?? opts?.twoTierHardGates ?? true,
+      dedupeCommands: limits.dedupeCommands ?? true
     }
   };
 }

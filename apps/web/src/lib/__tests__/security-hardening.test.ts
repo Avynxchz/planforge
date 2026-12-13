@@ -158,6 +158,18 @@ test("WARN-01: persistent DB-backed rate limiter enforces limits across SQLite/L
     assert.equal(r2.remaining, 0);
     assert.equal(r3.allowed, false);
     assert.ok(r3.retryAfterSec >= 1);
+
+    const burstKey = key + "-burst";
+    const burst = await Promise.all(Array.from({ length: 12 }, () => checkRateLimitPersistent(burstKey, 3, 60_000)));
+    assert.equal(burst.filter(result => result.allowed).length, 3);
+    const { getDbClient } = await import("../db/index.ts");
+    const client = await getDbClient();
+    const stored = await client.execute({ sql: "SELECT count FROM rate_limits WHERE key = ?", args: [burstKey] });
+    assert.equal(stored.rows[0].count, 12);
+    await client.execute({ sql: "UPDATE rate_limits SET reset_at = 0 WHERE key = ?", args: [burstKey] });
+    assert.deepEqual(await checkRateLimitPersistent(burstKey, 3, 60_000), {
+      allowed: true, remaining: 2, retryAfterSec: 0
+    });
   });
 });
 

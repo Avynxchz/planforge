@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { eq } from "drizzle-orm";
 import { classifyGenerationError, parseAffordableTokens } from "../ai/providers.ts";
-import { getDb, schema } from "../db/index.ts";
+import { getDb, getDbClient, schema } from "../db/index.ts";
 import { getDemoPlanV2 } from "../plan-engine/demo.ts";
 import { parsePrdDoc } from "../plan-engine/normalize.ts";
 import { PRD_SECTIONS, readPrdSection, readPrdPrefix } from "../plan-engine/prd-sections.ts";
@@ -80,11 +83,27 @@ test("only approved model routes rotate and quota errors fail over once; local t
   assert.equal(attempts, 1);
 });
 
+function installMemoryStorage(name: "sessionStorage" | "localStorage") {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+  const entries = new Map<string, string>();
+  const storage: Storage = {
+    get length() { return entries.size; },
+    key: (index) => Array.from(entries.keys())[index] ?? null,
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+    removeItem: (key) => entries.delete(key),
+    clear: () => entries.clear()
+  };
+  Object.defineProperty(globalThis, name, { configurable: true, value: storage });
+  return () => {
+    if (previous) Object.defineProperty(globalThis, name, previous);
+    else Reflect.deleteProperty(globalThis, name);
+  };
+}
+
 test("checkpoint resumes only missing sections after invalid JSON and invalidates on changed decisions", async () => {
-  const store = new Map<string,string>();
-  Object.defineProperty(globalThis, "sessionStorage", {configurable:true, value: {
-    getItem: (k: string) => store.get(k) ?? null, setItem:(k: string,v: string) => store.set(k,v)
-  }});
+  const restoreSession = installMemoryStorage("sessionStorage");
+  const restoreLocal = installMemoryStorage("localStorage");
   try {
     const docs = getDemoPlanV2("pos-fnb");
     const plan = { id: "owned-session", brief: docs.brief, idea: "test" } as ActivePlanRecord;
@@ -110,7 +129,10 @@ test("checkpoint resumes only missing sections after invalid JSON and invalidate
     assert.throws(() => readPrdSection(0, { features: sample.features }),
       /bagian 2 \(Fitur MVP\).*1 \(Tujuan produk\)/);
     assert.deepEqual(readPrdSection(0, sample), readPrdSection(0, merged));
-  } finally { Reflect.deleteProperty(globalThis,"sessionStorage"); }
+  } finally {
+    restoreSession();
+    restoreLocal();
+  }
 });
 
 test("OpenAI-compatible gateway preserves the output cap, raw response and quota status", async () => {
@@ -429,22 +451,31 @@ test("mock provider distinguishes 401 auth, 402 affordable tokens, 429 rate limi
   }
 });
 
-test("PRD checkpoint survives retry, tab refresh, DB reopen, title truncation, key-order changes, model switch, reaches 6/6 with zero duplicate calls, and resets only on Discovery/Brief change", async () => {
-  const sessionMap = new Map<string, string>();
-  const localMap = new Map<string, string>();
-  const makeMemStorage = (m: Map<string, string>) => ({
-    get length() {
-      return m.size;
-    },
-    key: (i: number) => Array.from(m.keys())[i] ?? null,
-    getItem: (k: string) => m.get(k) ?? null,
-    setItem: (k: string, v: string) => m.set(k, v),
-    removeItem: (k: string) => m.delete(k)
+test("PRD checkpoint survives retry, tab refresh, DB reopen, title truncation, key-order changes, model switch, reaches 6/6 with zero duplicate calls, and resets only on Discovery/Brief change", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pf-prd-"));
+  const previousUrl = process.env.PLANFORGE_DB_URL;
+  const dbCache = globalThis as Record<string, unknown>;
+  const previousDb = dbCache.__planforgeDb;
+  delete dbCache.__planforgeDb;
+  process.env.PLANFORGE_DB_URL = "file:" + path.join(dir, "checkpoint.db").replaceAll("\\", "/");
+  const closeDb = async () => {
+    if (dbCache.__planforgeDb) (await getDbClient()).close();
+    delete dbCache.__planforgeDb;
+  };
+  t.after(async () => {
+    try {
+      await closeDb();
+    } finally {
+      if (previousDb) dbCache.__planforgeDb = previousDb;
+      if (previousUrl === undefined) delete process.env.PLANFORGE_DB_URL;
+      else process.env.PLANFORGE_DB_URL = previousUrl;
+      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
+    }
   });
-  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: makeMemStorage(sessionMap) });
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: makeMemStorage(localMap) });
+  let db = await getDb();
+  const restoreSession = installMemoryStorage("sessionStorage");
+  const restoreLocal = installMemoryStorage("localStorage");
 
-  const db = await getDb();
   const planId = `pln_resumable_test_${Date.now()}`;
   const demo = getDemoPlanV2("web-fullstack");
   const samplePrd = demo.prd!;
@@ -562,12 +593,14 @@ test("PRD checkpoint survives retry, tab refresh, DB reopen, title truncation, k
     assert.equal(loadPrdCheckpoint(plan).parts.length, 2);
 
     // 5) Simulate tab close / refresh (wipe sessionStorage ONLY) -> localStorage still has 2/6!
-    sessionMap.clear();
+    sessionStorage.clear();
     assert.equal(loadPrdCheckpoint(plan).parts.length, 2);
 
     // 6) Simulate brand-new browser + DB reopen with trimmed title, different targetAgent, and reordered brief keys
-    sessionMap.clear();
-    localMap.clear();
+    sessionStorage.clear();
+    localStorage.clear();
+    await closeDb();
+    db = await getDb();
     const [reopenedRow] = await db.select().from(schema.plans).where(eq(schema.plans.id, planId)).limit(1);
     assert.ok(reopenedRow?.prdDraftJson);
     const parsedBrief = JSON.parse(reopenedRow.briefJson!);
@@ -581,6 +614,18 @@ test("PRD checkpoint survives retry, tab refresh, DB reopen, title truncation, k
     };
     const restored = loadPrdCheckpoint(reopenedPlan);
     assert.equal(restored.parts.length, 2, "DB reopen with different title/targetAgent/key-order must keep 2/6");
+    const third = readPrdSection(2, samplePrd);
+    const divergent = [{ ...readPrdSection(0, samplePrd), summary: "Other tab" }, restored.parts[1]];
+    for (const parts of [divergent, [...divergent, third]]) {
+      savePrdCheckpoint(plan, { context: restored.context, parts });
+      assert.deepEqual(loadPrdCheckpoint(reopenedPlan).parts, restored.parts);
+      assert.deepEqual(loadPrdCheckpoint(plan).parts, restored.parts, "reload repairs both browser copies");
+    }
+    const longer = { context: restored.context, parts: [...restored.parts, third] };
+    savePrdCheckpoint(plan, longer);
+    assert.deepEqual(loadPrdCheckpoint(reopenedPlan).parts, longer.parts);
+    assert.deepEqual(loadPrdCheckpoint({ ...plan, prdDraft: { ...restored, parts: [...restored.parts, {}] } }).parts, longer.parts);
+    savePrdCheckpoint(plan, restored);
 
     // 7) Discovery answer change MUST invalidate checkpoint and mark invalidatedByContextChange
     const changedDiscoveryPlan: ActivePlanRecord = {
@@ -616,7 +661,7 @@ test("PRD checkpoint survives retry, tab refresh, DB reopen, title truncation, k
       plan.idea, plan.audience, plan.constraints, plan.brief, plan.language,
       plan.targetAgent, plan.starterId, plan.domainPack, plan.title
     ]);
-    sessionMap.set("pf:prd-parts:v1:" + plan.id, JSON.stringify({
+    sessionStorage.setItem("pf:prd-parts:v1:" + plan.id, JSON.stringify({
       context: legacyCtx,
       parts: [readPrdSection(0, samplePrd)]
     }));
@@ -626,8 +671,7 @@ test("PRD checkpoint survives retry, tab refresh, DB reopen, title truncation, k
     savePrdCheckpoint(plan, migrated);
     clearPrdCheckpoint(plan);
   } finally {
-    await db.delete(schema.plans).where(eq(schema.plans.id, planId));
-    Reflect.deleteProperty(globalThis, "sessionStorage");
-    Reflect.deleteProperty(globalThis, "localStorage");
+    restoreSession();
+    restoreLocal();
   }
 });

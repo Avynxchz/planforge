@@ -455,6 +455,47 @@ test("paket D end-to-end: Zero-MCP CLI mode drives full status -> audit -> next 
       windowsHide: true
     }).stdout;
     assert.match(committed, /src\/core\.js/);
+
+    // Finish the milestone through the generated CLI and exercise rejection and retry on disk.
+    const cli = (...args: string[]) => spawnSync(process.execPath, [workerPath, "cli", ...args], {
+      cwd: projectDir, encoding: "utf8", windowsHide: true, timeout: 90000
+    });
+    const readState = () => JSON.parse(fs.readFileSync(path.join(projectDir, ".planforge", "state.json"), "utf8"));
+    const next = cli("next");
+    assert.equal(next.status, 0, next.stderr);
+    assert.match(next.stdout, /T-002/);
+    fs.writeFileSync(path.join(projectDir, "src", "extra.js"), "export const extra = 2;\n");
+    const finish = cli("done", "T-002", "--proof", "npm test -> TEST_OK");
+    assert.equal(finish.status, 0, finish.stdout + finish.stderr);
+    const card = cli("next");
+    assert.equal(card.status, 0, card.stderr);
+    assert.match(card.stdout, /GILIRAN-1/);
+    assert.match(card.stdout, /\[adversarial\]/);
+    const before = readState();
+    assert.equal(before.giliran.id, "GILIRAN-1");
+    assert.equal(before.giliran.langkah.at(-1), "adversarial");
+    const steps = before.giliran.langkah.slice(0, -1).map((id: string) => id + ": {}");
+    const review = (status: string) => {
+      const report = {
+        status, risk: "standard", reviewer: "self", critical: 0, high: 0,
+        missing: [], evidence: ["npm test: TEST_OK"], findings: [], residual_risks: []
+      };
+      return cli("done", "GILIRAN-1", "--proof", [...steps, "adversarial: " + JSON.stringify(report)].join("\n"));
+    };
+    const blocked = review("BLOCKED");
+    assert.equal(blocked.status, 1, blocked.stdout + blocked.stderr);
+    assert.match(blocked.stdout, /adversarial: BLOCKED/);
+    const pending = readState();
+    assert.equal(pending.giliran.id, before.giliran.id);
+    assert.equal(pending.lastFullMark, before.lastFullMark);
+    assert.equal(pending.sinceFull, before.sinceFull);
+    const accepted = review("PASS");
+    assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+    const after = readState();
+    assert.equal(after.giliran, undefined);
+    assert.equal(after.lastFullMark, "T-002");
+    assert.equal(after.sinceFull, 0);
+    assert.equal(after.history.filter((entry: { gate: string }) => entry.gate === "GILIRAN-1").length, 1);
   } finally {
     try {
       fs.rmSync(projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

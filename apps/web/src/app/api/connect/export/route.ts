@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { PlanDocsSchema } from "@/app/api/plan-request";
 import {
   buildGlobalKickoffPrompt,
   buildLeanMcpRulesMarkdown,
@@ -10,19 +11,12 @@ import {
   buildZeroMcpCliKickoffPrompt,
   CONNECT_AGENTS,
   createZipBuffer,
-  defaultGatesConfig,
-  type ConnectMode,
-  type GatesConfigV2
+  type ConnectMode
 } from "@/lib/plan-engine/connect-bundle";
+import { readGatesConfig } from "@/lib/plan-engine/gates-config";
 import { exportFullPlanMarkdown, slugifyProjectName } from "@/lib/plan-engine/studio-helpers";
 import { buildWorkerV2SupervisorScript } from "@/lib/plan-engine/worker-v2";
-import {
-  parseBriefDoc,
-  parsePrdDoc,
-  parseRoadmapDoc,
-  parseTasksDoc
-} from "@/lib/plan-engine/normalize";
-import type { PlanBundle } from "@/lib/plan-engine/schema";
+import { parsePlanBundle } from "@/lib/plan-engine/normalize";
 import { formatSafeServerError } from "@/lib/security";
 
 export const runtime = "nodejs";
@@ -36,12 +30,7 @@ const ExportRequestSchema = z.object({
   connectMode: z.enum(["global-mcp", "cli-only", "project-mcp"]).optional().default("cli-only"),
   projectDir: z.string().optional().default(""),
   gates: z.unknown().optional(),
-  docs: z.object({
-    brief: z.unknown().optional(),
-    prd: z.unknown().optional(),
-    roadmap: z.unknown().optional(),
-    tasks: z.unknown().optional()
-  })
+  docs: PlanDocsSchema
 });
 
 function findRootWorkerFile(): string | null {
@@ -61,12 +50,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Payload ekspor ZIP tidak valid." }, { status: 400 });
     }
     const input = parsed.data;
-    const bundle: PlanBundle = {
-      brief: input.docs.brief ? parseBriefDoc(input.docs.brief) : undefined,
-      prd: input.docs.prd ? parsePrdDoc(input.docs.prd) : undefined,
-      roadmap: input.docs.roadmap ? parseRoadmapDoc(input.docs.roadmap) : undefined,
-      tasks: input.docs.tasks ? parseTasksDoc(input.docs.tasks) : undefined
-    };
+    const bundle = parsePlanBundle(input.docs);
 
     if (!bundle.brief && !bundle.prd && !bundle.roadmap && !bundle.tasks?.tasks.length) {
       return NextResponse.json(
@@ -75,10 +59,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const gates: GatesConfigV2 =
-      input.gates && typeof input.gates === "object"
-        ? { ...defaultGatesConfig(input.agentKey), ...(input.gates as Partial<GatesConfigV2>) }
-        : defaultGatesConfig(input.agentKey);
+    const gates = readGatesConfig(input.gates, input.agentKey);
+    if (!gates) return NextResponse.json({ ok: false, error: "Konfigurasi gates tidak valid." }, { status: 400 });
 
     const hasTasks = Boolean(bundle.tasks?.tasks.length);
     const files = buildPlanforgeBundleFiles({

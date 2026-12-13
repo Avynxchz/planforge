@@ -706,15 +706,14 @@ export function applyRepairPatchesV2(
 } {
   const baseNormalized = normalizePlanV2(bundle).bundle;
   const before = evaluatePlanHealthV2(baseNormalized, starterId);
-  const beforeCodes = new Set(before.blockers.map((b) => `${b.code}:${b.targetId || ""}`));
   const targetKey = options?.targetIssue
     ? `${options.targetIssue.code}:${options.targetIssue.targetId || ""}`
     : "";
 
   const isImproved = (cur: HealthReport, next: HealthReport): boolean => {
     const curCodes = new Set(cur.blockers.map((b) => `${b.code}:${b.targetId || ""}`));
-    const introduced = next.blockers.filter((b) => !curCodes.has(`${b.code}:${b.targetId || ""}`));
-    if (introduced.length > 0 || next.blockers.length > cur.blockers.length) return false;
+    if (next.blockers.length > cur.blockers.length) return false;
+    if (next.blockers.some((b) => !curCodes.has(`${b.code}:${b.targetId || ""}`))) return false;
     if (next.blockers.length < cur.blockers.length) return true;
     if (targetKey) {
       const allNext = [...next.blockers, ...next.suggestions].map(
@@ -730,9 +729,8 @@ export function applyRepairPatchesV2(
 
   const batchResult = applyRawPatches(baseNormalized, patchBundle);
   const batchHealth = evaluatePlanHealthV2(batchResult.bundle, starterId);
-  const batchNewBlockers = batchHealth.blockers.filter((b) => !beforeCodes.has(`${b.code}:${b.targetId || ""}`));
 
-  if (batchResult.applied > 0 && batchNewBlockers.length === 0 && isImproved(before, batchHealth)) {
+  if (batchResult.applied > 0 && isImproved(before, batchHealth)) {
     return {
       bundle: batchResult.bundle,
       health: batchHealth,
