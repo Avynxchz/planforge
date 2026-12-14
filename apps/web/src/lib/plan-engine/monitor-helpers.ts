@@ -13,6 +13,28 @@ export interface LedgerGateObject {
   at?: string;
 }
 
+export interface GitDelivery {
+  status: "committed" | "disabled" | "unavailable" | "failed" | "partial" | "ownership_conflict" | "pending";
+  sha?: string;
+}
+
+function deliverySha(entry: { git?: GitDelivery; commit?: string }, fallback?: string) {
+  if (!entry.git) return entry.commit || fallback;
+  return entry.git.status === "committed" && /^[0-9a-f]{40,64}$/.test(entry.git.sha || "") ? entry.git.sha : undefined;
+}
+
+export function gitSummary(state: WorkerStateDisk) {
+  const counts = new Map<string, number>();
+  for (const entry of Object.values(state.tasks || {})) {
+    if (entry?.status !== "selesai") continue;
+    const status = deliverySha(entry) && entry.git ? "committed" :
+      entry.git && ["disabled", "unavailable", "failed", "partial", "ownership_conflict", "pending"].includes(entry.git.status)
+        ? entry.git.status : "unknown";
+    counts.set(status, (counts.get(status) ?? 0) + 1);
+  }
+  return "Git (task): " + ([...counts].map(([name, n]) => name + "=" + n).join(", ") || "belum ada bukti");
+}
+
 export interface LedgerTaskEntry {
   status?: string;
   tries?: number;
@@ -20,6 +42,7 @@ export interface LedgerTaskEntry {
   note?: string;
   finishedAt?: string;
   startedAt?: string;
+  git?: GitDelivery;
   commit?: string;
 }
 
@@ -34,6 +57,7 @@ export interface WorkerHistoryEntry {
   task?: string;
   status?: string;
   note?: string;
+  git?: GitDelivery;
   commit?: string;
 }
 
@@ -302,7 +326,7 @@ export function buildMonitorActivityLog(
         badge,
         tone: cekTotal === 0 || cekOk === cekTotal ? "ok" : "warn",
         detail: summarizeGiliranOutput(h.out),
-        commit: h.commit || commitMap.get(gateId),
+        commit: deliverySha(h, commitMap.get(gateId)),
         timeLabel: formatClockLabel(at),
         at,
         sortMs
@@ -316,7 +340,7 @@ export function buildMonitorActivityLog(
         badge: h.status || "update",
         tone: h.status === "gagal" ? "error" : h.status === "terkendala" ? "warn" : "ok",
         detail: h.note || "Pembaruan eksekusi worker.",
-        commit: h.commit || commitMap.get(taskId.toUpperCase()),
+        commit: deliverySha(h, commitMap.get(taskId.toUpperCase())),
         timeLabel: formatClockLabel(at),
         at,
         sortMs
@@ -336,7 +360,7 @@ export function buildMonitorActivityLog(
       id: `task-${taskId}`,
       kind: "task",
       title: taskId,
-      badge: entry.status,
+      badge: entry.status + (entry.git ? " · Git " + entry.git.status : ""),
       tone:
         entry.status === "selesai"
           ? "ok"
@@ -346,7 +370,7 @@ export function buildMonitorActivityLog(
               ? "warn"
               : "info",
       detail: `${titleSuffix}${summary}`.slice(0, 170),
-      commit: entry.commit || commitMap.get(taskId.toUpperCase()),
+      commit: deliverySha(entry, commitMap.get(taskId.toUpperCase())),
       timeLabel: formatClockLabel(at),
       at,
       sortMs

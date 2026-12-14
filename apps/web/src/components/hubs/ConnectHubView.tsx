@@ -2220,8 +2220,8 @@ export const ConnectHubView = memo(function ConnectHubView({
               title: "3. Lanjut Otomatis & Auto-Commit",
               body: (
                 <>
-                  Begitu 1 task hijau, worker otomatis membuat commit Git sebagai titik aman lalu
-                  agen langsung menarik task berikutnya sampai seluruh daftar tuntas.
+                  Worker melaporkan verifikasi dan hasil Git secara terpisah. Auto-commit hanya
+                  berlaku untuk perubahan agen yang jelas kepemilikannya.
                 </>
               )
             },

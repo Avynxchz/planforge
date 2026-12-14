@@ -1,7 +1,4 @@
-import { execFile } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-import { promisify } from "node:util";
+import { gitSummary } from "@/lib/plan-engine/monitor-helpers";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -17,7 +14,7 @@ import {
   prepareSafeResumeAndHandoffOnDisk
 } from "@/lib/plan-engine/agent-handoff-server";
 import {
-  buildLeanMcpRulesMarkdown,
+  buildKickoffPromptV2,
   CONNECT_AGENTS,
   mcpServerNameV2,
   planFingerprintV2,
@@ -28,9 +25,9 @@ import {
   buildZeroMcpCliKickoffPrompt,
   inspectGlobalMcpStatus,
   installGlobalMcpForIdes,
-  updateActiveProjectPointer
+  prepareActiveProjectPointer
 } from "@/lib/plan-engine/global-mcp";
-import { buildWorkerV2SupervisorScript } from "@/lib/plan-engine/worker-v2";
+import { ProjectConflict, ProjectInstall } from "@/lib/plan-engine/project-install";
 import {
   formatSafeServerError,
   isLocalFsBridgeAllowed,
@@ -38,8 +35,6 @@ import {
 } from "@/lib/security";
 
 export const runtime = "nodejs";
-
-const execFileAsync = promisify(execFile);
 
 const HandoffRequestSchema = z.object({
   planId: z.string().optional().default(""),
@@ -49,15 +44,6 @@ const HandoffRequestSchema = z.object({
   targetConnectMode: z.enum(["global-mcp", "cli-only", "project-mcp"]).optional().default("global-mcp"),
   optimizeAntiTimeout: z.boolean().optional().default(true)
 });
-
-function findRootWorkerFile(): string | null {
-  const candidates = [
-    path.resolve(process.cwd(), "../../worker.mjs"),
-    path.resolve(process.cwd(), "../worker.mjs"),
-    path.resolve(process.cwd(), "worker.mjs")
-  ];
-  return candidates.find((p) => fs.existsSync(p)) || null;
-}
 
 export async function POST(req: Request) {
   try {
@@ -83,7 +69,8 @@ export async function POST(req: Request) {
     }
 
     const projectDir = pathCheck.normalized;
-    const pfDir = path.join(projectDir, ".planforge");
+    const install = new ProjectInstall(projectDir);
+    install.worker();
     const targetAgentKey = CONNECT_AGENTS[parsed.data.targetAgentKey]
       ? parsed.data.targetAgentKey
       : "agy";
@@ -92,6 +79,7 @@ export async function POST(req: Request) {
     // Prepare safely without wiping state.json or git commits
     const prepared = await prepareSafeResumeAndHandoffOnDisk({
       projectDir,
+      install,
       optimizeAntiTimeout: parsed.data.optimizeAntiTimeout
     });
     if (!prepared.ok) {
@@ -104,55 +92,56 @@ export async function POST(req: Request) {
 
     // Resolve connection mode: Codex CLI & generic terminal default cleanly to cli-only if project-specific MCP isn't supported globally
     let effectiveMode: ConnectMode = parsed.data.targetConnectMode;
-    if (effectiveMode === "global-mcp" && (targetAgentKey === "codex" || targetAgentKey === "generic")) {
-      // Check if global script is already installed, otherwise cli-only works instantaneously for CLI agents
-      const st = inspectGlobalMcpStatus();
-      if (!st.targets.some((t) => t.key === targetAgentKey && t.globalInstalled)) {
-        actionsApplied.push(
-          `${targetAgent.label} tidak memakai file MCP IDE standar; otomatis diarahkan ke Mode Tanpa-MCP (CLI Terminal)`
-        );
+    if (effectiveMode === "global-mcp") {
+      const status = inspectGlobalMcpStatus();
+      const target = status.targets.find(t => t.key === targetAgentKey);
+      // Do not silently replace an existing global router or the user's IDE settings.
+      if (!target?.globalInstalled && (!target || target.configExists || status.scriptInstalled || targetAgentKey === "codex")) {
+        actionsApplied.push("Konfigurasi global dipertahankan. Menggunakan CLI sampai Global MCP disiapkan.");
         effectiveMode = "cli-only";
       }
     }
 
-    // Ensure Worker v2 Supervisor exists on disk
-    const workerFile = path.join(projectDir, "worker.mjs");
-    const coreWorkerFile = path.join(pfDir, "worker-core.mjs");
-    if (!fs.existsSync(coreWorkerFile)) {
-      const rootWorker = findRootWorkerFile();
-      if (rootWorker) {
-        fs.copyFileSync(rootWorker, coreWorkerFile);
-      }
-    }
-    if (!fs.existsSync(workerFile)) {
-      fs.writeFileSync(workerFile, buildWorkerV2SupervisorScript(), "utf8");
-      actionsApplied.push("Menyiapkan mesin Worker v2 (worker.mjs) di folder proyek");
-    }
+    const rulesFile = targetAgent.rules;
+    const nextLabel = progress.pendingGiliranId
+      ? `${progress.pendingGiliranId} -> ${progress.nextTaskId || "berikutnya"}`
+      : progress.nextTaskId || "task berikutnya";
 
-    // Write target agent's instruction file (CLAUDE.md, .cursorrules, AGENTS.md, etc.)
-    const rulesFile = targetAgent.rules || "AGENTS.md";
-    const rulesTarget = path.join(projectDir, rulesFile);
-    fs.mkdirSync(path.dirname(rulesTarget), { recursive: true });
-    fs.writeFileSync(
-      rulesTarget,
-      buildLeanMcpRulesMarkdown({
-        projectDir,
-        agentKey: targetAgentKey,
-        connectMode: effectiveMode,
-        projectName
-      }),
-      "utf8"
-    );
-    actionsApplied.push(`Menulis aturan agen baru (${rulesFile}) untuk ${targetAgent.label}`);
+    const kickoffPrompt =
+      effectiveMode === "global-mcp"
+        ? buildGlobalKickoffPrompt(projectDir, rulesFile)
+        : effectiveMode === "cli-only"
+          ? buildZeroMcpCliKickoffPrompt(projectDir, rulesFile)
+          : buildKickoffPromptV2(projectDir, targetAgentKey);
+    install.agent(targetAgentKey, effectiveMode, projectName, kickoffPrompt);
+
+    const handoffPrompt = buildAgentHandoffPrompt({
+      projectDir,
+      fromAgentKey,
+      targetAgentKey,
+      connectMode: effectiveMode,
+      doneTasks: progress.done,
+      totalTasks: progress.total,
+      gitSummary: gitSummary(prepared.diskState),
+      lastTask: progress.lastTask,
+      nextTaskId: progress.nextTaskId,
+      nextTaskTitle: progress.nextTaskTitle,
+      giliranCount: progress.giliranCount,
+      pendingGiliranId: progress.pendingGiliranId
+    });
+
+    install.document(".planforge/RESUME.txt", handoffPrompt + "\n");
+    const updatePointer = effectiveMode === "global-mcp" ? prepareActiveProjectPointer(projectDir) : null;
+    for (const file of install.apply()) actionsApplied.push("Memperbarui " + file);
 
     // Configure connector according to effectiveMode
     let globalAutoInstalled = false;
     if (effectiveMode === "global-mcp") {
-      updateActiveProjectPointer(projectDir);
+      updatePointer?.();
       const statusBefore = inspectGlobalMcpStatus();
       const targetEntry = statusBefore.targets.find((t) => t.key === targetAgentKey);
       if (!statusBefore.scriptInstalled || (targetEntry && !targetEntry.globalInstalled)) {
-        const keysToInstall = targetEntry ? [targetAgentKey] : undefined;
+        const keysToInstall = [targetAgentKey];
         const installRes = installGlobalMcpForIdes({
           targetKeys: keysToInstall,
           pruneLegacy: false
@@ -169,54 +158,11 @@ export async function POST(req: Request) {
         );
       }
     } else if (effectiveMode === "project-mcp") {
-      try {
-        await execFileAsync(
-          process.execPath,
-          [workerFile, "connect", targetAgentKey, "--dir", projectDir],
-          { cwd: projectDir, timeout: 15_000, windowsHide: true }
-        );
-        actionsApplied.push(`Memasang config MCP proyek khusus (${targetAgent.file || "MCP"})`);
-      } catch {
-        actionsApplied.push(`Menyiapkan template MCP proyek (${targetAgent.file || "MCP"})`);
-      }
+      actionsApplied.push(`Menyiapkan config MCP proyek (${targetAgent.file || "MCP"})`);
     } else {
       actionsApplied.push(
         "Mode Tanpa-MCP (CLI) aktif: 0% pengaturan MCP IDE, siap dijalankan via `node worker.mjs cli`"
       );
-    }
-
-    const nextLabel = progress.pendingGiliranId
-      ? `${progress.pendingGiliranId} -> ${progress.nextTaskId || "berikutnya"}`
-      : progress.nextTaskId || "task berikutnya";
-
-    const kickoffPrompt =
-      effectiveMode === "global-mcp"
-        ? buildGlobalKickoffPrompt(projectDir, rulesFile)
-        : effectiveMode === "cli-only"
-          ? buildZeroMcpCliKickoffPrompt(projectDir, rulesFile)
-          : undefined;
-    if (kickoffPrompt) {
-      fs.writeFileSync(path.join(pfDir, "KICKOFF.txt"), kickoffPrompt + "\n", "utf8");
-    }
-
-    const handoffPrompt = buildAgentHandoffPrompt({
-      projectDir,
-      fromAgentKey,
-      targetAgentKey,
-      connectMode: effectiveMode,
-      doneTasks: progress.done,
-      totalTasks: progress.total,
-      lastTask: progress.lastTask,
-      nextTaskId: progress.nextTaskId,
-      nextTaskTitle: progress.nextTaskTitle,
-      giliranCount: progress.giliranCount,
-      pendingGiliranId: progress.pendingGiliranId
-    });
-
-    try {
-      fs.writeFileSync(path.join(pfDir, "RESUME.txt"), handoffPrompt + "\n", "utf8");
-    } catch {
-      // optional
     }
 
     const serverName =
@@ -287,6 +233,9 @@ export async function POST(req: Request) {
       progress
     });
   } catch (err) {
+    if (err instanceof ProjectConflict) {
+      return NextResponse.json({ ok: false, code: "ownership_conflict", file: err.file, error: err.message }, { status: 409 });
+    }
     return NextResponse.json(
       { ok: false, error: formatSafeServerError(err, "Gagal menyiapkan pindah agen.") },
       { status: 500 }

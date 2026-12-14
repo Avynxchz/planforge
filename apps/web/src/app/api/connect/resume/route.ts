@@ -1,3 +1,4 @@
+import { ProjectConflict, ProjectInstall } from "@/lib/plan-engine/project-install";
 import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
@@ -61,6 +62,8 @@ export async function POST(req: Request) {
     }
 
     const projectDir = pathCheck.normalized;
+    const install = new ProjectInstall(projectDir);
+    install.worker();
     const pfDir = path.join(projectDir, ".planforge");
     const agentKey = CONNECT_AGENTS[parsed.data.agentKey] ? parsed.data.agentKey : "agy";
     const connectMode = inferConnectModeOnDisk(pfDir, parsed.data.connectMode);
@@ -70,7 +73,8 @@ export async function POST(req: Request) {
       const stateFile = path.join(pfDir, "state.json");
       if (fs.existsSync(stateFile)) {
         try {
-          const stateObj = JSON.parse(fs.readFileSync(stateFile, "utf8")) as {
+          const previous = fs.readFileSync(stateFile, "utf8");
+          const stateObj = JSON.parse(previous) as {
             tasks?: Record<string, { status?: string; note?: string; tries?: number }>;
             consecFails?: number;
           };
@@ -79,7 +83,7 @@ export async function POST(req: Request) {
             entry.status = "dikerjakan";
             entry.note = `${entry.note ? entry.note + " | " : ""}Dibuka ulang untuk retry (${new Date().toISOString()})`;
             stateObj.consecFails = 0;
-            fs.writeFileSync(stateFile, JSON.stringify(stateObj, null, 2) + "\n", "utf8");
+            install.retryState(previous, JSON.stringify(stateObj, null, 2) + "\n");
             retriedTaskId = parsed.data.retryTaskId;
           }
         } catch {
@@ -90,6 +94,7 @@ export async function POST(req: Request) {
 
     const prepared = await prepareSafeResumeAndHandoffOnDisk({
       projectDir,
+      install,
       optimizeAntiTimeout: parsed.data.optimizeAntiTimeout
     });
     if (!prepared.ok) {
@@ -113,11 +118,8 @@ export async function POST(req: Request) {
       pendingGiliranId: progress.pendingGiliranId
     });
 
-    try {
-      fs.writeFileSync(path.join(pfDir, "RESUME.txt"), resumePrompt + "\n", "utf8");
-    } catch {
-      // ignore optional file write error
-    }
+    install.document(".planforge/RESUME.txt", resumePrompt + "\n");
+    install.apply();
 
     const serverName =
       connectMode === "global-mcp"
@@ -142,6 +144,7 @@ export async function POST(req: Request) {
       progress
     });
   } catch (err) {
+    if (err instanceof ProjectConflict) return NextResponse.json({ ok: false, code: "ownership_conflict", file: err.file, error: err.message }, { status: 409 });
     return NextResponse.json(
       { ok: false, error: formatSafeServerError(err, "Gagal memulihkan sesi proyek lokal.") },
       { status: 500 }

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { ProjectConflict } from "./project-install.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -248,21 +250,43 @@ export function inspectGlobalMcpStatus(homeOverride?: string): GlobalMcpStatusRe
   };
 }
 
+export function prepareActiveProjectPointer(projectDir: string, homeOverride?: string) {
+  const file = getActiveProjectPointerPath(homeOverride);
+  const dir = path.dirname(file);
+  const conflict = () => new ProjectConflict("~/.planforge/active-project.json");
+  const read = () => {
+    const parent = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (parent && (!parent.isDirectory() || parent.isSymbolicLink())) throw conflict();
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (!stat.isFile() || stat.nlink !== 1) throw conflict();
+    const raw = fs.readFileSync(file, "utf8");
+    const doc = readJsonObjSafe(file);
+    if (!doc || typeof doc.projectDir !== "string" || typeof doc.updatedAt !== "string" ||
+        !Number.isFinite(Date.parse(doc.updatedAt)) || raw !== JSON.stringify({ projectDir: doc.projectDir, updatedAt: doc.updatedAt }, null, 2) + "\n") {
+      throw conflict();
+    }
+    return doc.projectDir;
+  };
+  const previous = read();
+  const next = projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  return () => {
+    if (read() !== previous) throw conflict();
+    if (previous === next) return;
+    fs.mkdirSync(dir, { recursive: true });
+    const text = JSON.stringify({ projectDir: next, updatedAt: new Date().toISOString() }, null, 2) + "\n";
+    if (previous === null) return fs.writeFileSync(file, text, { flag: "wx" });
+    const tmp = file + ".tmp-" + randomUUID();
+    fs.writeFileSync(tmp, text, { flag: "wx" });
+    try {
+      if (read() !== previous) throw conflict();
+      fs.renameSync(tmp, file);
+    } finally { fs.rmSync(tmp, { force: true }); }
+  };
+}
+
 export function updateActiveProjectPointer(projectDir: string, homeOverride?: string): void {
-  const pointerFile = getActiveProjectPointerPath(homeOverride);
-  fs.mkdirSync(path.dirname(pointerFile), { recursive: true });
-  fs.writeFileSync(
-    pointerFile,
-    JSON.stringify(
-      {
-        projectDir: projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, ""),
-        updatedAt: new Date().toISOString()
-      },
-      null,
-      2
-    ) + "\n",
-    "utf8"
-  );
+  prepareActiveProjectPointer(projectDir, homeOverride)();
 }
 
 export function installGlobalMcpForIdes(opts?: {
@@ -476,13 +500,14 @@ const GLOBAL_TOOLS = [
   {
     name: "mark_done",
     description:
-      "Laporkan task/GILIRAN selesai dengan bukti nyata. Worker v2 menjalankan gerbang & auto-commit (jika >25 detik, mengembalikan jobId untuk dipantau lewat verify_status).",
+      "Laporkan task/GILIRAN selesai dengan bukti nyata. Worker v2 menjalankan gerbang & melaporkan status Git (jika >25 detik, mengembalikan jobId untuk dipantau lewat verify_status).",
     inputSchema: {
       type: "object",
       properties: {
         ...PROJECT_DIR_PROP,
         id: { type: "string", description: "ID task atau GILIRAN (mis. T-001 / GILIRAN-1)" },
-        verification: { type: "string", description: "Perintah & output verifikasi asli" }
+        verification: { type: "string", description: "Perintah & output verifikasi asli" },
+        files: { type: "array", items: { type: "string" }, description: "Klaim hanya file relatif yang seluruh perubahannya milik agen. Tanpa daftar tidak ada auto-commit." }
       },
       required: ["id", "verification"]
     },
@@ -537,7 +562,8 @@ const GLOBAL_TOOLS = [
       properties: {
         ...PROJECT_DIR_PROP,
         id: { type: "string", description: "ID task terkendala/gagal (mis. T-008)" },
-        verification: { type: "string", description: "Opsional: bukti/perintah verifikasi untuk langsung menjalankan ulang mark_done." }
+        verification: { type: "string", description: "Opsional: bukti/perintah verifikasi untuk langsung menjalankan ulang mark_done." },
+        files: { type: "array", items: { type: "string" }, description: "Klaim hanya file relatif yang seluruh perubahannya milik agen. Tanpa daftar tidak ada auto-commit." }
       },
       required: ["id"]
     },

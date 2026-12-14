@@ -1,6 +1,6 @@
 // Run after npm run build. Exercise the production routes with isolated SQLite and loopback HTTP.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import { createServer } from "node:http";
@@ -45,7 +45,7 @@ before(async () => {
     process.on("disconnect", () => process.exit());
   `], {
     stdio: ["ignore", "inherit", "inherit", "ipc"], windowsHide: true,
-    env: { ...process.env, NODE_ENV: "production", PLANFORGE_DB_URL: dbUrl, PLANFORGE_ENABLE_LOCAL_CONNECT: "true" }
+    env: { ...process.env, HOME: dir, USERPROFILE: dir, NODE_ENV: "production", PLANFORGE_DB_URL: dbUrl, PLANFORGE_ENABLE_LOCAL_CONNECT: "true" }
   });
   const [port] = await Promise.race([
     once(server, "message"), once(server, "exit").then(() => { throw Error("Next exited before startup"); })
@@ -261,4 +261,90 @@ test("repair accepts the exact sync issue emitted by health", async () => {
   assert.equal(repaired.summary.aiPatchesApplied, 1);
   assert.ok(!repaired.health.blockers.some(b => b.code === targetIssue.code && b.targetId === targetIssue.targetId));
   await json("plan/repair", { ...input, targetIssue: { ...targetIssue, stage: "typo" } }, "POST", 400);
+});
+
+test("Connect and Handoff reject foreign Workers before any installation writes", async () => {
+  const projectDir = path.join(dir, "foreign-worker");
+  fs.mkdirSync(projectDir);
+  const worker = path.join(projectDir, "worker.mjs");
+  const agents = path.join(projectDir, "AGENTS.md");
+  const original = "// PlanForge Worker Engine v2 Supervisor\n// human customization\n";
+  fs.writeFileSync(worker, original);
+  fs.writeFileSync(agents, "Existing instructions\n");
+  const local = { projectDir, agentKey: "codex", connectMode: "cli-only", docs: demo, includeStarter: true };
+  const handoff = { projectDir, targetAgentKey: "claude", targetConnectMode: "cli-only" };
+  for (const [route, payload] of [["connect/local", local], ["connect/handoff", handoff]]) {
+    const error = await json(route, payload, "POST", 409);
+    assert.equal(error.file, "worker.mjs");
+    assert.equal(error.code, "ownership_conflict");
+    assert.equal(fs.readFileSync(worker, "utf8"), original);
+    assert.equal(fs.readFileSync(agents, "utf8"), "Existing instructions\n");
+    assert.deepEqual(fs.readdirSync(projectDir).sort(), ["AGENTS.md", "worker.mjs"]);
+  }
+});
+
+test("production reconnect and handoff preserve human instructions, config, snapshots and Git index", async () => {
+  const projectDir = path.join(dir, "preservation");
+  const file = name => path.join(projectDir, name);
+  const read = name => fs.readFileSync(file(name), "utf8");
+  const put = (name, content) => fs.writeFileSync(file(name), content);
+  const git = (...args) => execFileSync("git", args, { cwd: projectDir, encoding: "utf8", windowsHide: true });
+  const cli = (...args) => execFileSync(process.execPath, ["worker.mjs", "cli", ...args], { cwd: projectDir, encoding: "utf8", windowsHide: true });
+  fs.mkdirSync(file(".codex"), { recursive: true });
+  const human = "# Local instructions\r\nKeep this line exactly. No trailing newline.";
+  const config = 'model = "example"\n[mcp_servers.other]\ncommand = "other"\n';
+  put("AGENTS.md", human);
+  put("CLAUDE.md", human);
+  put(".codex/config.toml", config);
+  put(".mcp.json", JSON.stringify({ mcpServers: { other: { command: "example" } } }));
+  put("check.cjs", 'console.log("pass")');
+  const docs = structuredClone(demo);
+  docs.tasks.tasks = docs.tasks.tasks.slice(0, 2).map((task, i) => ({
+    ...task, ui: false, behavior: undefined, layer: i ? "data" : "scaffold", verification: "node check.cjs",
+    files_or_areas: ["code.js"], depends_on: i ? ["T-001"] : []
+  }));
+  const local = { projectDir, agentKey: "codex", connectMode: "project-mcp", gates: { ...defaultGatesConfig("codex"), hardChecks: [] }, docs };
+  const handoff = { projectDir, fromAgentKey: "codex", targetAgentKey: "claude", targetConnectMode: "project-mcp" };
+  await json("connect/local", local);
+  assert.ok(read("AGENTS.md").startsWith(human));
+  assert.ok(read(".codex/config.toml").startsWith(config));
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
+  git("config", "commit.gpgsign", "false");
+  git("config", "core.autocrlf", "false");
+  put("notes.md", "human staged\n");
+  git("add", "notes.md");
+  put("notes.md", "human unstaged\n");
+  cli("next");
+  put("code.js", "agent\n");
+  const preserved = ["worker.mjs", ".planforge/worker-core.mjs", ".planforge/plan.json", ".planforge/task-snapshots.json",
+    ".planforge/state.json", "AGENTS.md", ".codex/config.toml", "code.js", "notes.md"];
+  const before = preserved.map(read);
+  const result = await json("connect/local", local);
+  assert.deepEqual(result.filesWritten, []);
+  assert.deepEqual(preserved.map(read), before);
+  const first = await json("connect/handoff", handoff);
+  assert.doesNotMatch(first.handoffPrompt, /ter-commit/);
+  assert.ok(read("CLAUDE.md").startsWith(human));
+  assert.deepEqual(JSON.parse(read(".mcp.json")).mcpServers.other, { command: "example" });
+  const target = ["CLAUDE.md", ".mcp.json", ".planforge/KICKOFF.txt", ".planforge/RESUME.txt"];
+  const firstBytes = target.map(read);
+  await json("connect/handoff", handoff);
+  assert.deepEqual(target.map(read), firstBytes);
+  assert.deepEqual(preserved.map(read), before);
+  assert.equal(git("show", ":notes.md"), "human staged\n");
+  const done = cli("done", "T-001", "--proof", "node check.cjs passed", "--file", "code.js");
+  assert.match(done, /Git: committed/);
+  assert.equal(git("show", "--format=", "--name-only", "HEAD"), "code.js\n");
+  assert.equal(git("show", ":notes.md"), "human staged\n");
+  assert.equal(read("notes.md"), "human unstaged\n");
+  const next = await json("connect/handoff", handoff);
+  assert.match(next.handoffPrompt, /committed=1/);
+  const edited = read("CLAUDE.md").replace("## Aturan Integritas", "Custom ## Aturan Integritas");
+  put("CLAUDE.md", edited);
+  assert.equal((await json("connect/handoff", handoff, "POST", 409)).file, "CLAUDE.md");
+  assert.equal(read("CLAUDE.md"), edited);
+  put("worker.mjs", read("worker.mjs") + "\n// customized\n");
+  assert.equal((await json("connect/local", local, "POST", 409)).file, "worker.mjs");
+  assert.ok(read("worker.mjs").endsWith("// customized\n"));
 });

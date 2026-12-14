@@ -1,3 +1,4 @@
+import { ProjectConflict, type ProjectInstall } from "./project-install.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -233,6 +234,7 @@ export function analyzeDiskExecutionStoppage(opts: {
 export async function prepareSafeResumeAndHandoffOnDisk(opts: {
   projectDir: string;
   optimizeAntiTimeout?: boolean;
+  install?: ProjectInstall;
 }): Promise<{
   ok: true;
   diskPlan: DiskPlanWithMeta;
@@ -333,10 +335,12 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
 
         if (gatesChanged) {
           gates.limits = limits;
-          fs.writeFileSync(gatesFile, JSON.stringify(gates, null, 2), "utf8");
+          const content = JSON.stringify(gates, null, 2);
+          if (opts.install) opts.install.document(".planforge/gates.json", content);
+          else fs.writeFileSync(gatesFile, content, "utf8");
         }
       } catch {
-        // ignore unreadable gates.json
+        if (opts.install) throw new ProjectConflict(".planforge/gates.json");
       }
     }
 
@@ -351,7 +355,9 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
         }
       });
       if (optTasks > 0) {
-        fs.writeFileSync(planFile, JSON.stringify(diskPlan, null, 2), "utf8");
+        const content = JSON.stringify(diskPlan, null, 2);
+        if (opts.install) opts.install.document(".planforge/plan.json", content);
+        else fs.writeFileSync(planFile, content, "utf8");
         actionsApplied.push(
           `Optimasi ${optTasks} task UI tersisa: ganti verifikasi dobel 'npm run build' -> 'npm test'`
         );
@@ -360,7 +366,7 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
   }
 
   let workerProcess = await detectLiveMcpWorkerProcess(opts.projectDir, { bypassCache: true });
-  if (workerProcess.state === "stale" && fs.existsSync(workerFile)) {
+  if (!opts.install && workerProcess.state === "stale" && fs.existsSync(workerFile)) {
     try {
       await execFileAsync(process.execPath, [workerFile, "refresh", "--dir", opts.projectDir], {
         cwd: opts.projectDir,

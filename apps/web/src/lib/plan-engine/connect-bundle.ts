@@ -781,7 +781,7 @@ export function buildLeanMcpRulesMarkdown(params: {
   agentKey: string;
   projectName?: string;
   connectMode?: "global-mcp" | "cli-only" | "project-mcp";
-}): string {
+}, legacy = false): string {
   const normDir = params.projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
   const mode = params.connectMode || "project-mcp";
   const serverName = mode === "global-mcp" ? "planforge" : mcpServerNameV2(normDir);
@@ -795,7 +795,8 @@ export function buildLeanMcpRulesMarkdown(params: {
           "## Alur Wajib (Mode Terminal — Tanpa Pengaturan MCP)",
           "1. **Cek Status & Audit**: Jalankan `node worker.mjs cli status` lalu `node worker.mjs cli audit` (harus 0 error).",
           "2. **Loop Kerja Otomatis**: Jalankan `node worker.mjs cli next` -> kerjakan HANYA 1 task aktif secara tuntas -> verifikasi -> jalankan `node worker.mjs cli done <TASK_ID> --proof \"<perintah & output asli>\"`.",
-          "3. **Ulangi Tanpa Henti**: Setiap kali `cli done` lulus (worker v2 otomatis memverifikasi + auto-commit Git), langsung panggil `node worker.mjs cli next` lagi sampai seluruh task selesai.",
+          legacy ? "3. **Ulangi Tanpa Henti**: Setiap kali `cli done` lulus (worker v2 otomatis memverifikasi + auto-commit Git), langsung panggil `node worker.mjs cli next` lagi sampai seluruh task selesai."
+            : "3. **Ulangi**: Setelah verifikasi, laporkan hasil Git terpisah lalu ambil task berikutnya.",
           "4. **Jika Gagal / Terkendala**: Bila `cli done` menolak, perbaiki akar masalah lalu panggil `cli done` lagi. Gunakan `node worker.mjs cli blocked <ID> --reason \"<alasan>\"` HANYA untuk kendala eksternal nyata; untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol."
         ]
       : mode === "global-mcp"
@@ -828,7 +829,8 @@ export function buildLeanMcpRulesMarkdown(params: {
     ...workflowLines,
     "",
     "## Aturan Integritas Mandor (Wajib Patuh)",
-    "- **Dilarang `git commit` manual**: seluruh auto-commit Git ditangani otomatis oleh `worker.mjs` saat verifikasi lulus.",
+    legacy ? "- **Dilarang `git commit` manual**: seluruh auto-commit Git ditangani otomatis oleh `worker.mjs` saat verifikasi lulus."
+      : "- **Dilarang `git commit` manual**. Di mark_done kirim `files` atau ulangi `--file path/relatif` di cli done hanya untuk perubahan task yang seluruhnya milikmu. Periksa diff. Jangan klaim file campuran, sensitif atau meragukan. Tanpa daftar, hanya verifikasi. Laporkan hasil Git terpisah, hanya committed dengan SHA berarti berhasil.",
     "- **Dilarang mengedit file kontrol PlanForge**: jangan menyentuh `.planforge/state.json`, `.planforge/plan.json`, `.planforge/gates.json`, atau `.planforge/RUN_LOG.md`.",
     "- **Ketat di kontrak & bukti, luwes di implementasi**: kontrak publik (skema data/API/storage_mode), Acceptance Criteria, dan verifikasi WAJIB hijau; untuk struktur kode internal & kualitas UI kamu bebas memilih pendekatan lebih bersih.",
     "- **Dilarang bypass type-check**: jangan pernah menyetel `typescript.ignoreBuildErrors: true` atau `eslint.ignoreDuringBuilds: true` di konfigurasi build.",
@@ -936,6 +938,8 @@ export function toWorkerGatesJson(
     }
   };
 }
+
+export const SETUP_GIT = "- Verifikasi dan Git terpisah. Untuk auto-commit, klaim hanya file task yang seluruh perubahannya milik agen melalui `--file path/relatif` per file atau `files` di mark_done. Periksa hasil Git dan SHA. Tanpa klaim, hanya verifikasi.";
 
 export function buildPlanforgeBundleFiles(params: {
   bundle: PlanBundle;
@@ -1056,7 +1060,7 @@ export function buildPlanforgeBundleFiles(params: {
       "## Cara Kerja Eksekusi Otomatis (Ketat di Hasil, Luwes di Cara)",
       "- Agen menerima 1 task per giliran lewat `next_task` agar fokus dan akurat.",
       "- Kontrak publik (skema data/API/storage_mode), Acceptance Criteria, dan perintah verifikasi WAJIB terpenuhi. Untuk implementasi internal atau kualitas UI/UX, agen bebas menerapkan cara Y yang lebih bersih/unggul selama kontrak dan seluruh tes tetap hijau.",
-      "- Setiap selesai 1 task, `worker.mjs` menjalankan verifikasi nyata (build/test/browser behavior) + auto-commit Git.",
+      SETUP_GIT,
       "- Setelah lulus, agen otomatis lanjut ke task berikutnya sampai seluruh task selesai (atau berhenti aman jika ada blocker/budget).",
       ""
     ].join("\n")

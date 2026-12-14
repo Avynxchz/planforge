@@ -344,6 +344,7 @@ test("paket D end-to-end: Global MCP router dynamically routes tools/call by pro
       arguments: {
         projectDir,
         id: "T-001",
+        files: ["src/core.js"],
         verification: "npm test -> TEST_OK (global mcp e2e)"
       }
     })) as { result: { content: Array<{ text: string }> } };
@@ -439,7 +440,7 @@ test("paket D end-to-end: Zero-MCP CLI mode drives full status -> audit -> next 
 
     const dn = spawnSync(
       process.execPath,
-      [workerPath, "cli", "done", "T-001", "--proof", "npm test -> TEST_OK (cli mode)"],
+      [workerPath, "cli", "done", "T-001", "--proof", "npm test -> TEST_OK (cli mode)", "--file", "src/core.js"],
       {
         cwd: projectDir,
         encoding: "utf8",
@@ -465,7 +466,7 @@ test("paket D end-to-end: Zero-MCP CLI mode drives full status -> audit -> next 
     assert.equal(next.status, 0, next.stderr);
     assert.match(next.stdout, /T-002/);
     fs.writeFileSync(path.join(projectDir, "src", "extra.js"), "export const extra = 2;\n");
-    const finish = cli("done", "T-002", "--proof", "npm test -> TEST_OK");
+    const finish = cli("done", "T-002", "--proof", "npm test -> TEST_OK", "--file", "src/extra.js");
     assert.equal(finish.status, 0, finish.stdout + finish.stderr);
     const card = cli("next");
     assert.equal(card.status, 0, card.stderr);

@@ -513,7 +513,7 @@ export async function runWorkerDiagnostics(
     refreshNote = refRes.output.split(/\r?\n/).slice(0, 2).join(" ").trim();
   }
 
-  const auditRes = await runWorkerCmd(workerPath, ["audit", "--dir", projectDir], projectDir);
+  const auditRes = await runWorkerCmd(workerPath, ["cli", "audit", "--dir", projectDir], projectDir);
   const audit = parseWorkerAuditOutput(auditRes.output, auditRes.exitCode);
 
   let doctorRes = await runWorkerCmd(workerPath, ["doctor", "--dir", projectDir, "--no-gates"], projectDir);

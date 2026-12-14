@@ -1,3 +1,5 @@
+import { WORKER_GIT } from "./worker-git.ts";
+export { selectCommitFilesWithGuard } from "./worker-git.ts";
 import type { TaskBehavior } from "./schema.ts";
 
 /**
@@ -59,7 +61,7 @@ export function shouldRunFullHardGates(params: {
  * behavior spec to an isolated free ephemeral port so browser verification never collides
  * with the user's running dev server or zombie processes.
  */
-export const WORKER_V2_VERSION = "2.4.1";
+export const WORKER_V2_VERSION = "2.5.0";
 
 // Shared verbatim with the standalone supervisor; validates the declared report, not reviewer identity or truth.
 export const ADVERSARIAL_REPORT_VALIDATOR_SOURCE = "function validateAdversarialReport(verification) {\n  const rows = String(verification || \"\").split(String.fromCharCode(10)).map(line => line.trim()).filter(line => line.toLowerCase().startsWith(\"adversarial:\"));\n  if (rows.length !== 1) return \"adversarial: wajib tepat satu baris laporan JSON\";\n  let report;\n  try { report = JSON.parse(rows[0].slice(\"adversarial:\".length).trim()); }\n  catch { return \"adversarial: JSON verdict tidak valid\"; }\n  if (!report || typeof report !== \"object\" || Array.isArray(report)) return \"adversarial: verdict harus objek\";\n  if (![\"PASS\", \"REJECT\", \"BLOCKED\"].includes(report.status)) return \"adversarial: status tidak valid\";\n  if (report.status !== \"PASS\") return \"adversarial: \" + report.status + \" - selesaikan temuan/bukti wajib sebelum delivery\";\n  if (![\"standard\", \"deep\"].includes(report.risk) || ![\"self\", \"independent\"].includes(report.reviewer)) return \"adversarial: risk/reviewer tidak valid\";\n  if (report.risk === \"deep\" && report.reviewer !== \"independent\") return \"adversarial: DEEP memerlukan reviewer independen\";\n  if (report.critical !== 0 || report.high !== 0) return \"adversarial: temuan critical/high belum selesai\";\n  if (!Array.isArray(report.missing) || report.missing.length !== 0) return \"adversarial: bukti wajib masih kurang\";\n  if (!Array.isArray(report.evidence) || report.evidence.length === 0 || report.evidence.some(x => typeof x !== \"string\" || !x.trim())) return \"adversarial: referensi bukti wajib diisi\";\n  if (!Array.isArray(report.findings) || !Array.isArray(report.residual_risks)) return \"adversarial: findings/residual_risks wajib berupa array\";\n  return \"\";\n}";
@@ -144,58 +146,6 @@ export function rewriteBehaviorPort(
   return cloned;
 }
 
-const PLANFORGE_META_RE = /^\.planforge\/(?:state\.json|RUN_LOG\.md|PLAN_AUDIT\.md)$/i;
-const TRANSIENT_PLANFORGE_RE = /^\.planforge\/(?:verify-job\.json|task-snapshots\.json)(?:\.tmp\..*)?$/i;
-const SENSITIVE_NON_WORK_RE =
-  /(^|\/)(\.env(\..+)?|\.DS_Store|Thumbs\.db|node_modules\/|\.next\/|dist\/|build\/)|\.log$/i;
-
-/**
- * Sticky `kotorAwal` + Anti-Hollow-Commit file selector:
- * - Commits task changes & PlanForge ledger files while skipping unrelated pre-existing dirt.
- * - If strict diffing would produce a hollow commit (ONLY `.planforge/*` files) while legitimate
- *   code files are dirty (e.g. recovery after an MCP disconnect/timeout), recovers non-sensitive
- *   dirty project files so work is never silently left behind.
- */
-export function selectCommitFilesWithGuard(
-  kini: Record<string, string>,
-  stickyAwal: Record<string, string> | null | undefined
-): { ikut: string[]; bawaan: string[]; ditinggal: string[]; recoveredHollow: boolean } {
-  const ikut: string[] = [];
-  const bawaan: string[] = [];
-  const ditinggal: string[] = [];
-
-  for (const f of Object.keys(kini)) {
-    const norm = f.replace(/\\/g, "/");
-    if (PLANFORGE_META_RE.test(norm)) {
-      ikut.push(f);
-      continue;
-    }
-    if (TRANSIENT_PLANFORGE_RE.test(norm) || SENSITIVE_NON_WORK_RE.test(norm) || (stickyAwal && stickyAwal[f] === kini[f])) {
-      ditinggal.push(f);
-      continue;
-    }
-    if (stickyAwal && f in stickyAwal) bawaan.push(f);
-    ikut.push(f);
-  }
-
-  const hasNonMeta = ikut.some((f) => !PLANFORGE_META_RE.test(f.replace(/\\/g, "/")));
-  if (!hasNonMeta && ditinggal.length > 0) {
-    const recoverable = ditinggal.filter(
-      (f) => !SENSITIVE_NON_WORK_RE.test(f.replace(/\\/g, "/")) && !f.replace(/\\/g, "/").startsWith(".planforge/")
-    );
-    if (recoverable.length > 0) {
-      for (const f of recoverable) {
-        ikut.push(f);
-        bawaan.push(f);
-      }
-      const remaining = ditinggal.filter((f) => !recoverable.includes(f));
-      return { ikut, bawaan, ditinggal: remaining, recoveredHollow: true };
-    }
-  }
-
-  return { ikut, bawaan, ditinggal, recoveredHollow: false };
-}
-
 /**
  * Generates the zero-dependency PlanForge Worker v2 Supervisor (`worker.mjs`) deployed into
  * connected projects. Delegates core audit/connect/CLI to `.planforge/worker-core.mjs`
@@ -203,14 +153,14 @@ export function selectCommitFilesWithGuard(
  *   1. Async MCP verification (`mark_done` 25s hybrid race -> `jobId` + `verify_status` tool)
  *   2. Per-cycle command deduplication cache (prevents 2-3x redundant `npm test`)
  *   3. Two-Tier Hard Gates (`tsc` + `test` per task; full `build` at scaffold/milestone/GILIRAN)
- *   4. Sticky `kotorAwal` snapshots + Anti-Hollow-Commit guard
+ *   4. Sticky `kotorAwal` snapshots + explicit ownership
  *   5. Dynamic free ephemeral port isolation for browser `runBehavior`
  */
 export function buildWorkerV2SupervisorScript(): string {
   return `#!/usr/bin/env node
 // PlanForge Worker Engine v2 Supervisor (zero-dependency)
 // Wraps .planforge/worker-core.mjs with Async MCP verification, command dedup,
-// 2-tier hard gates, sticky kotorAwal anti-hollow-commit, and dynamic behavior port isolation.
+// 2-tier hard gates, sticky ownership checks, and dynamic behavior port isolation.
 
 import fs from "node:fs";
 import net from "node:net";
@@ -235,9 +185,6 @@ const WORKER_V2_VERSION = "${WORKER_V2_VERSION}";
 const VERIFY_JOB_FILE = "verify-job.json";
 const SNAPSHOTS_FILE = "task-snapshots.json";
 const ASYNC_HANDOFF_MS = Math.max(2000, Number(process.env.PLANFORGE_MCP_ASYNC_MS || 25000));
-const PLANFORGE_META_RE = /^\\.planforge\\/(?:state\\.json|RUN_LOG\\.md|PLAN_AUDIT\\.md)$/i;
-const TRANSIENT_PLANFORGE_RE = /^\\.planforge\\/(?:verify-job\\.json|task-snapshots\\.json)(?:\\.tmp\\..*)?$/i;
-const SENSITIVE_NON_WORK_RE = /(^|\\/)(\\.env(\\..+)?|\\.DS_Store|Thumbs\\.db|node_modules\\/|\\.next\\/|dist\\/|build\\/)|\\.log$/i;
 
 const READ_ONLY_TOOL_ANNOTATIONS = {
   readOnlyHint: true,
@@ -349,19 +296,6 @@ function snapshotsFilePath(root) {
 function loadStickySnapshot(root, taskId) {
   const map = readJsonSafe(snapshotsFilePath(root), {});
   return map && typeof map === "object" ? map[taskId] || null : null;
-}
-
-function ensureStickySnapshot(root, taskId) {
-  if (!taskId) return null;
-  const file = snapshotsFilePath(root);
-  const map = readJsonSafe(file, {});
-  if (map[taskId]) return map[taskId];
-  const snap = core.potretKotor(root);
-  if (snap) {
-    map[taskId] = snap;
-    try { writeJsonAtomic(file, map); } catch {}
-  }
-  return snap;
 }
 
 function clearStickySnapshot(root, taskId) {
@@ -799,73 +733,7 @@ async function runBehaviorIsolatedV2(ctx, root, task) {
   }
 }
 
-function gitCommitV2(ctx, cwd, task, stickyAwal) {
-  const st = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd, encoding: "utf8", windowsHide: true });
-  if (st.status !== 0) {
-    core.log(ctx, "  commit " + task.id + " dilewati: folder kerja bukan repo Git.");
-    return null;
-  }
-  const kini = core.potretKotor(cwd);
-  if (!kini) return null;
-
-  const ikut = [];
-  const bawaan = [];
-  const ditinggal = [];
-  for (const f of Object.keys(kini)) {
-    const norm = f.replace(/\\\\/g, "/");
-    if (PLANFORGE_META_RE.test(norm)) {
-      ikut.push(f);
-      continue;
-    }
-    if (TRANSIENT_PLANFORGE_RE.test(norm) || SENSITIVE_NON_WORK_RE.test(norm) || (stickyAwal && stickyAwal[f] === kini[f])) {
-      ditinggal.push(f);
-      continue;
-    }
-    if (stickyAwal && f in stickyAwal) bawaan.push(f);
-    ikut.push(f);
-  }
-
-  // Anti-Hollow-Commit Guard: if only .planforge/* would commit while real code files are dirty, recover them
-  const hasWorkFiles = ikut.some((f) => !PLANFORGE_META_RE.test(f.replace(/\\\\/g, "/")));
-  let recoveredHollow = false;
-  if (!hasWorkFiles && ditinggal.length > 0) {
-    const recoverable = ditinggal.filter((f) => {
-      const n = f.replace(/\\\\/g, "/");
-      return !SENSITIVE_NON_WORK_RE.test(n) && !n.startsWith(".planforge/");
-    });
-    if (recoverable.length > 0) {
-      for (const f of recoverable) {
-        ikut.push(f);
-        bawaan.push(f);
-      }
-      for (let i = ditinggal.length - 1; i >= 0; i--) {
-        if (recoverable.includes(ditinggal[i])) ditinggal.splice(i, 1);
-      }
-      recoveredHollow = true;
-      core.log(ctx, "  anti-hollow-commit: memulihkan " + recoverable.length + " file kerja agar commit tidak kosong");
-    }
-  }
-
-  if (!ikut.length) {
-    core.log(ctx, "  commit " + task.id + ": tidak ada file untuk dikommit");
-    return { ikut, bawaan, ditinggal, ok: false, recoveredHollow };
-  }
-
-  const daftar = { cwd, encoding: "utf8", input: ikut.join("\\0") + "\\0", windowsHide: true };
-  const pilih = ["--pathspec-from-file=-", "--pathspec-file-nul"];
-  spawnSync("git", ["--literal-pathspecs", "add", "-A", ...pilih], daftar);
-  const c = spawnSync("git", ["--literal-pathspecs", "commit", "-m", task.id + ": " + shortText(task.title, 60), ...pilih], daftar);
-  const ok = c.status === 0;
-  if (ok) {
-    core.log(
-      ctx,
-      "  commit " + task.id + ": " + shortText(String(c.stdout || "").split("\\n")[0], 70) + " · " + ikut.length + " file"
-    );
-  } else {
-    core.log(ctx, "  commit gagal: " + shortText(String(c.stderr || c.stdout || ""), 140));
-  }
-  return { ikut, bawaan, ditinggal, ok, recoveredHollow };
-}
+${WORKER_GIT}
 
 ${ADVERSARIAL_REPORT_VALIDATOR_SOURCE}
 
@@ -886,6 +754,13 @@ async function executeVerifyJob(root, jobId) {
     const ctx = core.loadCtx(root);
     const cache = new Map();
     const { id, verification } = job;
+    const controls = controlState(root);
+    const delivery = prepareDelivery(ctx, job);
+    const ledgerConflict = (git, verified = true) => updateJob({
+      status: "failed", phase: "ledger", verified, git,
+      text: (verified ? "Verifikasi lulus." : "Verifikasi gagal.") + " Ledger berubah, hasil belum tersimpan. Git: " + git.status +
+        (git.sha ? " " + git.sha : "") + ". Periksa status dan ulangi verifikasi sebelum melanjutkan."
+    });
     const isGiliran = Boolean(ctx.state.giliran && (job.isGiliran || id === ctx.state.giliran.id));
 
     if (isGiliran) {
@@ -932,6 +807,7 @@ async function executeVerifyJob(root, jobId) {
       if (kurang.length) {
         gl.tries = (gl.tries || 0) + 1;
         gl.note = "ditolak worker: " + shortText(kurang.join(" · "), 600);
+        if (controlState(root).ledger !== controls.ledger) return ledgerConflict({ status: "ownership_conflict" }, false);
         core.saveCtx(ctx);
         core.log(ctx, gl.id + " mark_done lewat MCP v2: DITOLAK — " + kurang.join(" · "));
         updateJob({
@@ -947,23 +823,17 @@ async function executeVerifyJob(root, jobId) {
       ctx.state.sinceFull = 0;
       delete ctx.state.fullHalt;
       ctx.state.history.push({ at: new Date().toISOString(), gate: gl.id, from: gl.from, to: gl.to, cek, out: shortText(v, 3000) });
-      const awal = loadStickySnapshot(root, gl.id) || gl.kotorAwal || null;
+      const record = ctx.state.history.at(-1);
+      record.git = { status: "pending" };
       delete ctx.state.giliran;
       ctx.state.mcpCalls = (ctx.state.mcpCalls || 0) + 1;
-      core.saveCtx(ctx);
-
-      let kommit = "";
-      if (!ctx.gates.limits || ctx.gates.limits.autoCommit !== false) {
-        const g = gitCommitV2(ctx, root, { id: gl.id, title: "audit/fix/refactor/performa " + gl.from + ".." + gl.to }, awal);
-        const h = String(spawnSync("git", ["log", "-1", "--format=%h %s"], { cwd: root, encoding: "utf8", windowsHide: true }).stdout || "").trim();
-        if (h.includes(gl.id)) kommit = " · kommit " + h;
-        if (g && g.ditinggal.length) kommit += " · tidak ikut kommit: " + shortText(g.ditinggal.join(", "), 180);
-      }
-      clearStickySnapshot(root, gl.id);
+      const kommit = deliver(ctx, { id: gl.id, title: "audit/fix/refactor/performa " + gl.from + ".." + gl.to }, record, delivery, controls);
+      if (!kommit) return ledgerConflict(record.git);
       core.log(ctx, gl.id + " mark_done lewat MCP v2: DITERIMA · cek ulang " + cek.join(","));
       updateJob({
         status: "done",
         phase: "done",
+        git: record.git,
         text: "ok, " + gl.id + " diterima — gerbang keras hijau, verification + perilaku dicek ulang worker v2: " + (cek.join(", ") || "-") + kommit + "\\nLanjut: panggil next_task."
       });
       return;
@@ -1006,9 +876,9 @@ async function executeVerifyJob(root, jobId) {
     const beh = ctx.lewatiVerifikasi ? Object.assign({}, core.BEH_DILEWATI) : await runBehaviorIsolatedV2(ctx, root, task);
     if (!beh.ok) kurang.push((beh.kurang || []).join(" · "));
 
-    const head = String(spawnSync("git", ["log", "-1", "--format=%h %s"], { cwd: root, encoding: "utf8", windowsHide: true }).stdout || "").trim();
+    const head = String(spawnSync("git", ["rev-parse", "--verify", "HEAD"], { cwd: root, encoding: "utf8", windowsHide: true }).stdout || "").trim();
     const files = core.changedFiles(root);
-    if (files && !files.length && !head.includes(id)) {
+    if (files && !files.length && !(head && s.git?.sha === head)) {
       kurang.push("tidak ada file yang berubah (working tree bersih, HEAD pun bukan kommit " + id + ")");
     }
 
@@ -1028,6 +898,7 @@ async function executeVerifyJob(root, jobId) {
       s.note = "ditolak worker: " + kurang.join(" · ");
       s.gate = { hard: hard.map((h) => ({ id: h.id, pass: h.pass, blocking: h.blocking, metrics: h.metrics })), verify: gateVerify, behavior: gateBehavior, at: new Date().toISOString() };
       ctx.state.mcpCalls = (ctx.state.mcpCalls || 0) + 1;
+      if (controlState(root).ledger !== controls.ledger) return ledgerConflict({ status: "ownership_conflict" }, false);
       core.saveCtx(ctx);
       core.log(ctx, id + " mark_done lewat MCP v2: DITOLAK — " + kurang.join(" · "));
       updateJob({
@@ -1038,7 +909,7 @@ async function executeVerifyJob(root, jobId) {
       return;
     }
 
-    updateJob({ phase: "commit", progress: "Menyimpan ledger & auto-commit Git (anti-hollow)..." });
+    updateJob({ phase: "commit", progress: "Menyimpan ledger & auto-commit Git..." });
     s.status = "selesai";
     s.finishedAt = new Date().toISOString();
     s.note =
@@ -1046,34 +917,28 @@ async function executeVerifyJob(root, jobId) {
       " · gerbang " + hard.map((h) => h.id + (h.deferred ? "=2tier" : h.pass ? "=OK" : "=gagal")).join(",") +
       " · verifikasi worker: " + shortText(core.ringkasVerifikasi(ver), 200) +
       " · " + shortText(core.ringkasBehavior(beh), 200) +
-      (files && files.length ? " · " + files.length + " file berubah" : " · dari kommit " + shortText(head, 60));
+      (files?.length ? " · " + files.length + " file berubah" : "");
     s.gate = { hard: hard.map((h) => ({ id: h.id, pass: h.pass, blocking: h.blocking, metrics: h.metrics })), light: [], verify: gateVerify, behavior: gateBehavior, at: new Date().toISOString() };
     if (!sudah) {
       ctx.state.doneTasks = (ctx.state.doneTasks || 0) + 1;
       ctx.state.sinceFull = (ctx.state.sinceFull || 0) + 1;
     }
-    const awal = loadStickySnapshot(root, id) || s.kotorAwal || null;
-    delete s.kotorAwal;
+    if (!delivery.replayed) {
+      s.git = { status: "pending" };
+      delete s.commit;
+    }
     ctx.state.consecFails = 0;
     ctx.state.lastTask = id;
     ctx.state.mcpCalls = (ctx.state.mcpCalls || 0) + 1;
     const giliranBaru = sudah ? null : core.giliranJatuh(ctx, task);
-    core.saveCtx(ctx);
-
-    let kommit = "";
-    if (!ctx.gates.limits || ctx.gates.limits.autoCommit !== false) {
-      const g = gitCommitV2(ctx, root, task, awal);
-      const h = String(spawnSync("git", ["log", "-1", "--format=%h %s"], { cwd: root, encoding: "utf8", windowsHide: true }).stdout || "").trim();
-      if (h.includes(id)) kommit = " · kommit " + h;
-      if (g && g.recoveredHollow) kommit += " · (anti-hollow recovery aktif)";
-      if (g && g.ditinggal.length) kommit += " · tidak ikut kommit: " + shortText(g.ditinggal.join(", "), 180);
-    }
-    clearStickySnapshot(root, id);
+    const kommit = deliver(ctx, task, s, delivery, controls);
+    if (!kommit) return ledgerConflict(s.git);
     core.log(ctx, id + " mark_done lewat MCP v2: DITERIMA (" + shortText(v, 120) + ")");
 
     updateJob({
       status: "done",
       phase: "done",
+      git: s.git,
       text:
         "ok, " + id + " selesai — verifikasi worker v2 hijau (" + (fullTier ? "full tier" : "fast 2-tier") + "). " + s.note + kommit +
         (giliranBaru
@@ -1141,7 +1006,7 @@ function retryBlockedTaskOnDisk(root, taskId) {
   const id = String(taskId || "").trim();
   if (!id) return { ok: false, message: "Sebutkan ID task (mis. T-008)." };
   const ctx = core.loadCtx(root);
-  const task = (ctx.plan && Array.isArray(ctx.plan.tasks) ? ctx.plan.tasks : []).find((t) => t.id === id);
+  const task = ctx.plan.tasks.tasks.find((t) => t.id === id);
   if (!task) return { ok: false, message: "Task " + id + " tidak ditemukan di plan.json." };
   if (!ctx.state.tasks) ctx.state.tasks = {};
   const entry = ctx.state.tasks[id] || { status: "belum mulai", tries: 0, note: "" };
@@ -2386,6 +2251,11 @@ function runMcpV2(root) {
           ? { ...t, annotations: MCP_TOOL_ANNOTATIONS[t.name] }
           : t
       );
+      for (const tool of toolsWithAnnotations) {
+        if (["mark_done", "retry_blocked"].includes(tool.name)) {
+          tool.inputSchema.properties.files = { type: "array", items: { type: "string" }, description: "Hanya path relatif yang seluruh perubahannya milik agen untuk task ini. Tanpa daftar, verifikasi tetap berjalan tanpa commit." };
+        }
+      }
       return send({ jsonrpc: "2.0", id: msg.id, result: { tools: toolsWithAnnotations } });
     }
 
@@ -2438,13 +2308,7 @@ function runMcpV2(root) {
 
     if (method === "tools/call" && P.name === "next_task") {
       const res = core.mcpHandle(msg, ctx, {});
-      // Persist sticky kotorAwal snapshot so reconnects/retries never turn task work into dirt
-      const gl = ctx.state.giliran;
-      if (gl && !gl.gagal) ensureStickySnapshot(root, gl.id);
-      else {
-        const nxt = core.nextTask(ctx.plan, ctx.state);
-        if (nxt && !nxt.__blocked) ensureStickySnapshot(root, nxt.id);
-      }
+      rememberDispatch(ctx, res);
       enrichTaskRpcResponse(res, ctx, null);
       const blockedIds = listBlockedTaskIds(ctx);
       if (blockedIds.length > 0 && res && res.result && res.result.content && res.result.content[0]) {
@@ -2496,6 +2360,7 @@ function runMcpV2(root) {
         jobId,
         id: String(args.id || ""),
         verification: String(args.verification || ""),
+        files: args.files,
         isGiliran,
         status: "running",
         phase: "starting",
@@ -2575,37 +2440,6 @@ function getFlagValue(argv, name) {
   return i >= 0 && argv[i + 1] ? argv[i + 1] : "";
 }
 
-function rewriteConnectorSelfPath(projectDir) {
-  const candidates = [
-    ".agents/mcp_config.json",
-    ".cursor/mcp.json",
-    ".mcp.json",
-    ".vscode/mcp.json",
-    ".windsurf/mcp_config.json",
-    ".cline/cline_mcp_settings.json",
-    "opencode.json",
-    ".planforge/mcp-universal.json"
-  ];
-  const coreNorm = CORE_PATH.replace(/\\\\/g, "/");
-  const selfNorm = SELF_PATH.replace(/\\\\/g, "/");
-  for (const rel of candidates) {
-    const abs = path.join(projectDir, rel);
-    if (!fs.existsSync(abs)) continue;
-    try {
-      const raw = fs.readFileSync(abs, "utf8");
-      if (raw.includes(".planforge/worker-core.mjs") || raw.includes(".planforge\\\\\\\\worker-core.mjs")) {
-        const next = raw
-          .split(coreNorm).join(selfNorm)
-          .split(".planforge/worker-core.mjs").join("worker.mjs")
-          .split(".planforge\\\\\\\\worker-core.mjs").join("worker.mjs");
-        fs.writeFileSync(abs, next, "utf8");
-      }
-    } catch {
-      // ignore non-critical rewrite error
-    }
-  }
-}
-
 async function runCliMode(root, rawSubArgs) {
   const subArgs = [];
   for (let i = 0; i < rawSubArgs.length; i++) {
@@ -2668,12 +2502,7 @@ async function runCliMode(root, rawSubArgs) {
   }
   if (action === "next" || action === "next_task") {
     const res = core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "next_task", arguments: {} } }, ctx, {});
-    const gl = ctx.state.giliran;
-    if (gl && !gl.gagal) ensureStickySnapshot(root, gl.id);
-    else {
-      const nxt = core.nextTask(ctx.plan, ctx.state);
-      if (nxt && !nxt.__blocked) ensureStickySnapshot(root, nxt.id);
-    }
+    rememberDispatch(ctx, res);
     enrichTaskRpcResponse(res, ctx, null);
     printRpc(res);
     return 0;
@@ -2721,6 +2550,7 @@ async function runCliMode(root, rawSubArgs) {
       jobId,
       id: String(id),
       verification: String(proof || ""),
+      files: subArgs.flatMap((arg, i) => arg === "--file" ? [subArgs[i + 1]] : []),
       isGiliran,
       status: "running",
       phase: "starting",
@@ -2780,11 +2610,25 @@ if (cmd === "_verify-job") {
   }
   if (typeof exitCode === "number" && exitCode !== 0) process.exit(exitCode);
 } else {
-  const exitCode = await core.main(cliArgs);
-  if (cmd === "connect") {
-    const dir = path.resolve(getFlagValue(cliArgs, "--dir") || process.cwd());
-    rewriteConnectorSelfPath(dir);
+  // Do not let option ordering or the legacy runner bypass Supervisor ownership.
+  const parsed = core.parseArgs(cliArgs);
+  const [action, agent] = parsed._;
+  const root = core.resolveRoot(parsed);
+  if (action === "mcp" || (action === "run" && root && !parsed["dry-run"] && core.loadCtx(root).gates.limits.autoCommit !== false)) {
+    console.error("Gunakan worker.mjs mcp atau cli next/cli done. Runner lama memerlukan limits.autoCommit=false.");
+    process.exit(1);
   }
+  if (action === "connect" && root && agent && !parsed.list) {
+    const adapter = core.AGENT_ADAPTERS[agent];
+    for (const file of [adapter?.rules, adapter?.file].filter(Boolean)) {
+      const target = path.join(root, file);
+      if (fs.lstatSync(target, { throwIfNoEntry: false }) || fs.lstatSync(path.dirname(target), { throwIfNoEntry: false })?.isSymbolicLink()) {
+        console.error("Konflik " + file + ". Gunakan Connect di PlanForge untuk mempertahankan konfigurasi.");
+        process.exit(1);
+      }
+    }
+  }
+  const exitCode = await core.main(cliArgs);
   if (typeof exitCode === "number" && exitCode !== 0) process.exit(exitCode);
 }
 `;
