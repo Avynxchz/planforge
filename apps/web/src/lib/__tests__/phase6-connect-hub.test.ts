@@ -16,9 +16,51 @@ import {
   toWorkerGatesJson
 } from "../plan-engine/connect-bundle.ts";
 import { getDemoPlanV2 } from "../plan-engine/demo.ts";
+import { readGatesConfig } from "../plan-engine/gates-config.ts";
 import { evaluatePlanHealthV2 } from "../plan-engine/health.ts";
 import { parseWorkerAuditOutput, parseWorkerDoctorOutput } from "../plan-engine/worker-diagnostics.ts";
 import type { PlanBundle } from "../plan-engine/schema.ts";
+
+test("gates keep custom commands and policy across Worker, Studio and repeated exports", async () => {
+  const { defaultGates } = await import(new URL("../../../../../src/worker/agents/defaults.mjs", import.meta.url).href);
+  const legacy = defaultGates("codex");
+  const studio = readGatesConfig(legacy);
+  assert.ok(studio);
+  assert.equal(studio.agent, "codex");
+  assert.equal(studio.fullEvery, 6);
+  assert.deepEqual(toWorkerGatesJson(studio).hard, legacy.hard);
+  Object.assign(legacy.reviews.at(-1), { enabled: true, prompt: "Verify project-specific requirements" });
+  legacy.reviews.splice(1, 0, { id: "qa", label: "QA", enabled: true, tier: "light", prompt: "Check scope" });
+  const custom = readGatesConfig(legacy);
+  assert.ok(custom);
+  assert.deepEqual(toWorkerGatesJson(custom).reviews, legacy.reviews);
+  for (const ceiling of [0, 5, null]) {
+    Object.assign(legacy.limits, {
+      maxCostUsd: ceiling, maxCallsPerRun: ceiling, maxTokens: 10000, maxCalls: 20,
+      autoCommit: false, maxConsecutiveFails: 1, fixRounds: 1, twoTierHardGates: false, dedupeCommands: false
+    });
+    const imported = readGatesConfig(legacy);
+    assert.ok(imported);
+    assert.deepEqual(toWorkerGatesJson(imported, { taskCount: 40, twoTierHardGates: true }).limits, legacy.limits);
+  }
+  for (const enabled of [true, false]) for (const blocking of [true, false]) {
+    const gates = defaultGatesConfig("codex");
+    gates.hardChecks = [{ id: "custom", label: "Test policy", cmd: "npm run validate", enabled, blocking }];
+    gates.fullGates[0].enabled = false;
+    gates.limits.fullAtMilestoneEnd = false;
+    gates.lightReviewEnabled = false;
+    const disk = toWorkerGatesJson(gates);
+    const restored = readGatesConfig({ ...disk, fullEvery: 1 });
+    assert.ok(restored);
+    assert.deepEqual(restored.hardChecks, gates.hardChecks);
+    assert.deepEqual(restored.fullGates, gates.fullGates);
+    assert.deepEqual(toWorkerGatesJson(restored), disk);
+    assert.deepEqual(readGatesConfig(restored), restored);
+  }
+  assert.deepEqual(readGatesConfig({ hard: [] })?.hardChecks, []);
+  assert.equal(readGatesConfig({ hard: [{ enabled: "true" }] }), null);
+  assert.equal(readGatesConfig({ hard: [], hardChecks: [] }), null);
+});
 
 test("phase6 fingerprint: matches root src/shared/plan-identity.mjs byte-for-byte", async () => {
   const fnb = getDemoPlanV2("pos-fnb");

@@ -10,7 +10,7 @@ import {
   Copy,
   Layers,
   LayoutList
-} from "lucide-react";
+} from "./StudioIcons";
 import { buildErdMermaid, buildSequenceMermaid } from "@/lib/plan-engine/mermaid";
 import type { PrdDoc, TasksDoc } from "@/lib/plan-engine/schema";
 import { buildFolderTreeNodes, exportPrdToMarkdown } from "@/lib/plan-engine/studio-helpers";
@@ -160,7 +160,7 @@ export const PrdStudioView = memo(function PrdStudioView({
             <span
               className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
                 isDay
-                  ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
+                  ? "border-blue-200 bg-blue-50 text-slate-700"
                   : "border-white/12 bg-white/[0.05] text-slate-300"
               }`}
             >
@@ -236,8 +236,8 @@ export const PrdStudioView = memo(function PrdStudioView({
                       className={`font-mono text-[10px] font-semibold ${
                         active
                           ? isDay
-                            ? "text-[#2563eb]"
-                            : "text-emerald-400"
+                            ? "text-slate-700"
+                            : "text-slate-400"
                           : isDay
                             ? "text-[#94a3b8]"
                             : "text-slate-600"
@@ -261,8 +261,8 @@ export const PrdStudioView = memo(function PrdStudioView({
                       className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[9.5px] ${
                         active
                           ? isDay
-                            ? "bg-white text-[#1d4ed8]"
-                            : "bg-white/10 text-emerald-300"
+                            ? "bg-white text-slate-700"
+                            : "bg-white/10 text-slate-300"
                           : isDay
                             ? "bg-[#f1f5f9] text-[#64748b]"
                             : "bg-white/[0.04] text-slate-500"
@@ -287,8 +287,8 @@ export const PrdStudioView = memo(function PrdStudioView({
                 onClick={onJumpToBlueprint}
                 className={`flex h-9 w-full items-center justify-center gap-1.5 rounded-full border text-xs font-semibold transition ${
                   isDay
-                    ? "border-blue-200 bg-blue-50 text-[#1d4ed8] hover:bg-blue-100"
-                    : "border-sky-400/30 bg-sky-500/12 text-sky-200 hover:bg-sky-500/20"
+                    ? "border-blue-200 bg-blue-50 text-slate-700 hover:bg-blue-100"
+                    : "border-sky-400/30 bg-sky-500/12 text-slate-200 hover:bg-sky-500/20"
                 }`}
               >
                 <Layers className="h-3.5 w-3.5" />
@@ -305,7 +305,7 @@ export const PrdStudioView = memo(function PrdStudioView({
               }`}
             >
               {copiedMd ? (
-                <Check className="h-3.5 w-3.5 text-emerald-500" />
+                <Check className="h-3.5 w-3.5 text-slate-500" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}

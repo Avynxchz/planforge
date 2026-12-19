@@ -10,6 +10,7 @@ import {
   extractJson,
   mergeTaskChunksV2,
   normalizePlanV2,
+  parsePlanBundle,
   parsePrdDoc,
   parseRoadmapDoc,
   parseTasksDoc
@@ -160,6 +161,51 @@ test("auto-repair cherry-pick rescue: keeps valid patch and skips broken sibling
   assert.equal(res.afterBlockers, 0);
   assert.equal(res.health.ready, true);
   assert.equal(res.bundle.tasks?.tasks.length, 2);
+});
+
+test("repair rejects a new blocker even when the same patch removes two old ones", () => {
+  const plan = getDemoPlanV2("pos-fnb");
+  const task = plan.tasks!.tasks[0];
+  const requirement_refs = task.requirement_refs;
+  task.verification = "";
+  task.requirement_refs = ["R-999"];
+  const before = evaluatePlanHealthV2(normalizePlanV2(plan).bundle);
+  assert.ok(before.blockers.some(b => b.code === "unknown-task-req"));
+  assert.ok(before.blockers.some(b => b.code === "empty-verification"));
+  const result = applyRepairPatchesV2(plan, {
+    patches: [{
+      document: "tasks", collection: "tasks", action: "update", target_id: task.id,
+      object: { verification: "buka browser", requirement_refs }
+    }]
+  });
+  assert.equal(result.applied, 0);
+  assert.deepEqual(result.health.blockers, before.blockers);
+  assert.equal(result.bundle.tasks!.tasks[0].verification, "");
+});
+
+test("partial chat updates preserve missing documents and distinguish empty tasks from absent tasks", () => {
+  const saved = getDemoPlanV2("pos-fnb");
+  const update = { brief: false, prd: null, tasks: [] };
+  const revised = parsePlanBundle(update, saved);
+  assert.equal(revised.brief, saved.brief);
+  assert.equal(revised.prd, saved.prd);
+  assert.equal(revised.roadmap, saved.roadmap);
+  assert.deepEqual(revised.tasks, { tasks: [] });
+  assert.equal(parsePlanBundle({ tasks: null }, saved).tasks, saved.tasks);
+  assert.equal(parsePlanBundle(update).prd, undefined);
+  assert.deepEqual(parsePlanBundle({ tasks: saved.tasks!.tasks }), parsePlanBundle({ tasks: saved.tasks }));
+});
+
+test("chunk merge retains external references until normalization and never edits the source", () => {
+  const first = parseTasksDoc([{ id: "t1" }]).tasks;
+  const chunk = parseTasksDoc({ tasks: [{ id: "t8", depends_on: ["t1", "t99", "t8", "t1"] }] });
+  const tasks = mergeTaskChunksV2(first, chunk.tasks);
+  assert.deepEqual(tasks[1].depends_on, ["T-001", "T-099"]);
+  const { bundle } = normalizePlanV2({ brief: null, tasks: { tasks } });
+  assert.equal(bundle.brief, null);
+  assert.deepEqual(bundle.tasks!.tasks[1].depends_on, ["T-001"]);
+  assert.deepEqual(tasks[1].depends_on, ["T-001", "T-099"]);
+  assert.equal(chunk.tasks[0].id, "T-008");
 });
 
 test("normalize: extractJson strips fences/trailing commas, merges task chunks, applies discovery answers", () => {

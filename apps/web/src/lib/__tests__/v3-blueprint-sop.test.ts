@@ -34,6 +34,21 @@ import {
 } from "../plan-engine/webchat-bridge.ts";
 import { buildWorkerV2SupervisorScript } from "../plan-engine/worker-v2.ts";
 
+test("blueprint replacement retains every palette token before and after a design heading", () => {
+  const prd = getDemoPlanV2("pos-fnb").prd!;
+  for (const heading of ["Design Direction", "Arah desain", "Mood visual"]) {
+    const base = { ...prd, architecture_summary: `Old backend. #AA00CC / #Fed012. ${heading}: Warm #00BBff.` };
+    for (const architecture_summary of ["New backend.", "New backend. #aa00cc", "New backend. Design Direction: #aa00ccff #00bbff"]) {
+      const merged = mergeBlueprintIntoPrd(base, { architecture_summary });
+      assert.ok(merged.architecture_summary.startsWith(architecture_summary));
+      assert.doesNotMatch(merged.architecture_summary, /Old backend/);
+      const colors = new Set(merged.architecture_summary.toLowerCase().match(/#[a-f0-9]{6}\b/g));
+      for (const color of ["#aa00cc", "#fed012", "#00bbff"]) assert.ok(colors.has(color));
+      assert.equal(mergeBlueprintIntoPrd(merged, { architecture_summary }).architecture_summary, merged.architecture_summary);
+    }
+  }
+});
+
 test("V3 domain & scope: camera rental app detects as web-fullstack (deep), never mobile-app; master prompt stays < 3600 chars for all domain+starter combos", () => {
   const rentalIdea =
     "aplikasi rental kamera dengan sistem booking tanggal, denda keterlambatan, dan admin stok";

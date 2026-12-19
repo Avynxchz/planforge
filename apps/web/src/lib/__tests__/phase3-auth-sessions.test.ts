@@ -69,8 +69,13 @@ test("phase3 auth: creates session token, resolves user, and revokes cleanly", a
 
     assert.equal(await getUserBySessionToken("invalid-token-000"), null);
 
+    const other = await createUserSession(userId);
+    await revokeSessionByToken(token);
     await revokeSessionByToken(token);
     assert.equal(await getUserBySessionToken(token), null);
+    assert.equal((await getUserBySessionToken(other.token))?.id, userId);
+    await db.update(schema.authSessions).set({ expiresAt: new Date(0) }).where(eq(schema.authSessions.userId, userId));
+    assert.equal(await getUserBySessionToken(other.token), null);
   });
 });
 
@@ -157,6 +162,7 @@ test("phase3 multi-session isolation: separates User A, User B, and Guest plans 
     const planA2 = generateId("pln");
     const planB1 = generateId("pln");
     const planGuest = generateId("pln");
+    const guestId = generateId("guest");
 
     await db.insert(schema.plans).values([
       {
@@ -191,6 +197,7 @@ test("phase3 multi-session isolation: separates User A, User B, and Guest plans 
       {
         id: planGuest,
         userId: null,
+        guestId,
         title: "Guest Draft",
         idea: "Ide Guest",
         domainPack: "auto",
@@ -218,5 +225,20 @@ test("phase3 multi-session isolation: separates User A, User B, and Guest plans 
       .from(schema.plans)
       .where(and(eq(schema.plans.id, planA1), eq(schema.plans.userId, userB)));
     assert.equal(crossRead.length, 0);
+
+    const { verifyOwnedPlan } = await import("../plan-history.ts");
+    const identities: { user: string | null; guest: string | null; visible: string[] }[] = [
+      { user: userA, guest: null, visible: [planA1, planA2] },
+      { user: userB, guest: null, visible: [planB1] },
+      { user: null, guest: guestId, visible: [planGuest] },
+      { user: userA, guest: guestId, visible: [planA1, planA2] },
+      { user: null, guest: null, visible: [] }
+    ];
+    for (const { user, guest, visible } of identities) {
+      for (const id of [planA1, planA2, planB1, planGuest]) {
+        const row = await verifyOwnedPlan(id, user, guest);
+        assert.equal(row?.id ?? null, visible.includes(id) ? id : null);
+      }
+    }
   });
 });

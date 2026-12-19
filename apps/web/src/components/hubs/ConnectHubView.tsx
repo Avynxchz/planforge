@@ -37,7 +37,7 @@ import {
   type ConnectMode,
   type GlobalMcpStatusReport
 } from "@/lib/plan-engine/connect-bundle";
-import { exportPrdToMarkdown } from "@/lib/plan-engine/studio-helpers";
+import { exportFullPlanMarkdown, exportPrdToMarkdown, slugifyProjectName } from "@/lib/plan-engine/studio-helpers";
 import type { HealthReport, TasksDoc } from "@/lib/plan-engine/schema";
 import type { WorkerDiagnosticsReport } from "@/lib/plan-engine/worker-diagnostics";
 import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
@@ -120,7 +120,7 @@ export const ConnectHubView = memo(function ConnectHubView({
   const cardCls = isDay ? "pf-kiln-card-day" : "pf-kiln-card-night";
 
   const [connectMode, setConnectMode] = useState<ConnectMode>(
-    plan.connectMeta?.connectMode || "global-mcp"
+    plan.connectMeta?.connectMode || "cli-only"
   );
   const [globalStatus, setGlobalStatus] = useState<GlobalMcpStatusReport | null>(null);
   const [loadingGlobalStatus, setLoadingGlobalStatus] = useState(false);
@@ -150,7 +150,7 @@ export const ConnectHubView = memo(function ConnectHubView({
 
   // Sync local form & receipts whenever the active session changes so a prior project's path never leaks
   useEffect(() => {
-    setConnectMode(plan.connectMeta?.connectMode || "global-mcp");
+    setConnectMode(plan.connectMeta?.connectMode || "cli-only");
     setAgentKey(plan.connectMeta?.agentKey || "agy");
     setProjectDir(plan.connectMeta?.projectDir || "");
     setIncludeStarter(plan.starterId === "nextjs-fullstack");
@@ -334,7 +334,11 @@ export const ConnectHubView = memo(function ConnectHubView({
       const res = await fetch("/api/connect/doctor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectDir: projectDir.trim(), refresh: forceRefresh })
+        body: JSON.stringify({
+          projectDir: projectDir.trim(),
+          refresh: forceRefresh,
+          agentKey
+        })
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -492,6 +496,24 @@ export const ConnectHubView = memo(function ConnectHubView({
     }
   }
 
+  function handleDownloadMarkdown() {
+    const slug = slugifyProjectName(plan.prd?.project_name || plan.brief?.project_name || plan.title);
+    const md = exportFullPlanMarkdown(
+      { brief: plan.brief, prd: plan.prd, roadmap: plan.roadmap, tasks: plan.tasks },
+      { title: plan.title, idea: plan.idea, domainPack: plan.domainPack, starterId: plan.starterId }
+    );
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `planforge-${slug}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onToast(`Planning lengkap planforge-${slug}.md diunduh`);
+  }
+
   async function handleDownloadZip() {
     setExportingZip(true);
     try {
@@ -499,6 +521,8 @@ export const ConnectHubView = memo(function ConnectHubView({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          title: plan.title,
+          idea: plan.idea,
           starterId: plan.starterId,
           domainPack: plan.domainPack,
           agentKey,
@@ -533,6 +557,8 @@ export const ConnectHubView = memo(function ConnectHubView({
     }
   }
 
+  const hasAnyPlanDoc = Boolean(plan.brief || plan.prd || plan.roadmap || hasTasks);
+
   if (!hasTasks) {
     return (
       <div className={`${cardCls} rounded-[24px] p-10 text-center`}>
@@ -550,29 +576,62 @@ export const ConnectHubView = memo(function ConnectHubView({
             isDay ? "text-[#0f172a]" : "text-white"
           }`}
         >
-          Rencana belum siap dihubungkan ke IDE
+          {hasAnyPlanDoc
+            ? "Dokumen planning sudah bisa diunduh — Tasks belum dibuat untuk Connect IDE"
+            : "Rencana belum siap dihubungkan ke IDE"}
         </h2>
         <p
           className={`mx-auto mt-1.5 max-w-md text-xs leading-relaxed ${
             isDay ? "text-[#475569]" : "text-slate-400"
           }`}
         >
-          Bangun rencana proyek hingga tahap Tasks terlebih dahulu agar{" "}
-          <code>.planforge/plan.json</code> dan connector MCP <code>worker.mjs</code> dapat
-          dipasang ke folder lokal.
+          {hasAnyPlanDoc
+            ? "Kamu sudah bisa langsung mengunduh Brief/PRD/SOP dalam format .md atau .zip sekarang juga. Untuk 1-Klik Connect dengan worker.mjs, lanjutkan rencana sampai tahap Tasks."
+            : "Bangun rencana proyek hingga tahap Tasks terlebih dahulu agar .planforge/plan.json dan worker.mjs dapat dipasang ke folder lokal."}
         </p>
-        <button
-          type="button"
-          onClick={onJumpToStudio}
-          className={`mt-5 inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition ${
-            isDay
-              ? "bg-[#0f172a] text-white shadow-[0_8px_20px_rgba(15,23,42,0.16)] hover:bg-[#1e293b]"
-              : "bg-white text-[#090b10] shadow-[0_6px_20px_rgba(255,255,255,0.15)] hover:bg-slate-100"
-          }`}
-        >
-          <span>Kembali ke Plan Studio</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          {hasAnyPlanDoc && (
+            <>
+              <button
+                type="button"
+                onClick={handleDownloadMarkdown}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-4 text-xs font-semibold transition ${
+                  isDay
+                    ? "border-[#0f172a]/15 bg-white text-[#0f172a] hover:bg-[#f8fafc]"
+                    : "border-white/15 bg-white/[0.08] text-white hover:bg-white/15"
+                }`}
+              >
+                <FileCode2 className="h-3.5 w-3.5" />
+                <span>Unduh Planning (.md)</span>
+              </button>
+              <button
+                type="button"
+                disabled={exportingZip}
+                onClick={() => void handleDownloadZip()}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-4 text-xs font-semibold transition disabled:opacity-50 ${
+                  isDay
+                    ? "border-[#0f172a]/15 bg-white text-[#0f172a] hover:bg-[#f8fafc]"
+                    : "border-white/15 bg-white/[0.08] text-white hover:bg-white/15"
+                }`}
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{exportingZip ? "Mengemas ZIP..." : "Unduh Bundel (.zip)"}</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={onJumpToStudio}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition ${
+              isDay
+                ? "bg-[#0f172a] text-white shadow-[0_8px_20px_rgba(15,23,42,0.16)] hover:bg-[#1e293b]"
+                : "bg-white text-[#090b10] shadow-[0_6px_20px_rgba(255,255,255,0.15)] hover:bg-slate-100"
+            }`}
+          >
+            <span>Kembali ke Plan Studio</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
     );
   }
@@ -714,6 +773,58 @@ export const ConnectHubView = memo(function ConnectHubView({
         </div>
       </div>
 
+      {/* Quick Direct Download Bar (Zero MCP / Cloud-Ready) */}
+      <section className={`${cardCls} rounded-[22px] px-5 py-4`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <span
+              className={`font-mono text-[10px] font-semibold uppercase tracking-[0.14em] ${
+                isDay ? "text-[#2563eb]" : "text-sky-300"
+              }`}
+            >
+              Unduh Langsung · Portabel &amp; Siap Cloud
+            </span>
+            <h2
+              className={`font-display mt-0.5 text-[15px] font-bold tracking-[-0.015em] ${
+                isDay ? "text-[#0f172a]" : "text-white"
+              }`}
+            >
+              Unduh Planning (.md) atau Bundel Proyek Portabel (.zip)
+            </h2>
+            <p className={`mt-0.5 text-xs ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
+              Berisi <code>PLANNING-LENGKAP.md</code>, <code>.planforge/</code>, <code>worker.mjs</code>, dan config MCP proyek (<code>.codex/config.toml</code> / <code>.mcp.json</code> / <code>.cursor/mcp.json</code>) tanpa path komputer siapa pun.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadMarkdown}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-4 text-xs font-semibold transition ${
+                isDay
+                  ? "border-[#0f172a]/15 bg-white text-[#0f172a] hover:bg-[#f8fafc]"
+                  : "border-white/15 bg-white/[0.06] text-white hover:bg-white/12"
+              }`}
+            >
+              <FileCode2 className="h-3.5 w-3.5" />
+              <span>Unduh .md</span>
+            </button>
+            <button
+              type="button"
+              disabled={exportingZip}
+              onClick={() => void handleDownloadZip()}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition disabled:opacity-45 ${
+                isDay
+                  ? "bg-[#0f172a] text-white shadow-[0_6px_16px_rgba(15,23,42,0.16)] hover:bg-[#1e293b]"
+                  : "bg-white text-[#090b10] shadow-[0_6px_18px_rgba(255,255,255,0.14)] hover:bg-slate-100"
+              }`}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{exportingZip ? "Mengemas ZIP..." : "Unduh .zip Portabel"}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
       {/* Primary Card: 1-Click Local Folder MCP Bridge */}
       <section className={`${cardCls} rounded-[22px] p-5 sm:p-6`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -792,25 +903,25 @@ export const ConnectHubView = memo(function ConnectHubView({
             {(
               [
                 {
-                  id: "global-mcp" as const,
-                  title: "Global MCP (1x Pasang)",
-                  badge: "Rekomendasi",
-                  desc: "Pasang 1 connector universal di IDE sekali seumur hidup. Proyek baru tinggal klik Siapkan Folder.",
-                  icon: Globe
-                },
-                {
                   id: "cli-only" as const,
                   title: "Tanpa MCP (CLI)",
-                  badge: "0% Config",
-                  desc: "Jalan langsung lewat terminal di IDE atau agen coding mana pun tanpa pengaturan MCP.",
+                  badge: "Paling Mudah",
+                  desc: "0% setting MCP. Jalan langsung di Codex CLI, Claude, Cursor, VS Code, atau terminal lewat `node worker.mjs cli next`.",
                   icon: Terminal
                 },
                 {
                   id: "project-mcp" as const,
-                  title: "MCP Per-Proyek",
-                  badge: "Klasik",
-                  desc: "Daftarkan server MCP terpisah khusus proyek ini di pengaturan IDE (mode lama).",
+                  title: "MCP di Folder Proyek",
+                  badge: "Auto di Folder",
+                  desc: "Otomatis menaruh config MCP (.codex/config.toml, .mcp.json, .cursor/mcp.json, .vscode/mcp.json) langsung di folder proyek & ZIP.",
                   icon: Plug
+                },
+                {
+                  id: "global-mcp" as const,
+                  title: "Global MCP (1x Lokal)",
+                  badge: "Lokal 1x",
+                  desc: "Khusus localhost: pakai 1 router global di Home (~/.planforge) tanpa menulis config MCP proyek lokal yang saling menimpa.",
+                  icon: Globe
                 }
               ] as const
             ).map((opt) => {
@@ -842,7 +953,7 @@ export const ConnectHubView = memo(function ConnectHubView({
                       </div>
                       <span
                         className={`rounded-full px-2 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-[0.06em] ${
-                          opt.id === "global-mcp"
+                          opt.id === "cli-only"
                             ? "bg-[#16a34a] text-white"
                             : active
                               ? isDay
@@ -1574,6 +1685,256 @@ export const ConnectHubView = memo(function ConnectHubView({
                 </div>
               </div>
 
+              {diagnostics.mcpCheck && (
+                <div
+                  className={`mt-3 rounded-xl border p-3.5 ${
+                    isDay
+                      ? "border-[#0f172a]/[0.09] bg-white/95"
+                      : "border-white/10 bg-black/40"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p
+                        className={`font-mono text-[10px] font-semibold uppercase tracking-[0.08em] ${
+                          isDay ? "text-[#334155]" : "text-slate-300"
+                        }`}
+                      >
+                        Diagnostik MCP 3 Lapis (Mandiri via Node — Tanpa CLI Host)
+                      </p>
+                      <p
+                        className={`mt-0.5 truncate font-mono text-[10.5px] ${
+                          isDay ? "text-[#64748b]" : "text-slate-400"
+                        }`}
+                        title={diagnostics.mcpCheck.nodePath}
+                      >
+                        Node: {diagnostics.mcpCheck.nodePath} ({diagnostics.mcpCheck.nodeVersion})
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyText(
+                          "mcp-check-cmd",
+                          "node worker.mjs cli mcp-check",
+                          "Perintah diagnostik MCP mandiri"
+                        )
+                      }
+                      className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 font-mono text-[10.5px] transition ${
+                        isDay
+                          ? "border-[#0f172a]/12 bg-[#f8fafc] text-[#0f172a] hover:bg-white"
+                          : "border-white/12 bg-white/[0.06] text-slate-200 hover:bg-white/12"
+                      }`}
+                    >
+                      <Copy className="h-3 w-3" />
+                      <span>Salin cli mcp-check</span>
+                    </button>
+                  </div>
+
+                  <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div
+                      className={`rounded-lg border p-2.5 ${
+                        isDay
+                          ? "border-[#0f172a]/[0.07] bg-[#f8fafc]"
+                          : "border-white/8 bg-white/[0.025]"
+                      }`}
+                    >
+                      <span
+                        className={`font-mono text-[9.5px] uppercase ${
+                          isDay ? "text-[#64748b]" : "text-slate-400"
+                        }`}
+                      >
+                        Lapis 1 · Config Tersimpan
+                      </span>
+                      <p
+                        className={`mt-0.5 text-[11.5px] font-semibold ${
+                          diagnostics.mcpCheck.layers.configSaved.status === "ok"
+                            ? isDay
+                              ? "text-emerald-700"
+                              : "text-emerald-300"
+                            : diagnostics.mcpCheck.layers.configSaved.status === "conflict"
+                              ? isDay
+                                ? "text-rose-700"
+                                : "text-rose-300"
+                              : isDay
+                                ? "text-amber-700"
+                                : "text-amber-300"
+                        }`}
+                      >
+                        {diagnostics.mcpCheck.layers.configSaved.status === "ok"
+                          ? `OK · ${diagnostics.mcpCheck.layers.configSaved.localCount} lokal, ${diagnostics.mcpCheck.layers.configSaved.globalCount} global`
+                          : diagnostics.mcpCheck.layers.configSaved.status === "conflict"
+                            ? `Konflik (${diagnostics.mcpCheck.conflicts.length || 1} temuan)`
+                            : "Belum ada config MCP"}
+                      </p>
+                      <p
+                        className={`mt-0.5 text-[10.5px] leading-snug ${
+                          isDay ? "text-[#475569]" : "text-slate-400"
+                        }`}
+                      >
+                        {diagnostics.mcpCheck.layers.configSaved.summary}
+                      </p>
+                    </div>
+
+                    <div
+                      className={`rounded-lg border p-2.5 ${
+                        isDay
+                          ? "border-[#0f172a]/[0.07] bg-[#f8fafc]"
+                          : "border-white/8 bg-white/[0.025]"
+                      }`}
+                    >
+                      <span
+                        className={`font-mono text-[9.5px] uppercase ${
+                          isDay ? "text-[#64748b]" : "text-slate-400"
+                        }`}
+                      >
+                        Lapis 2 · Server &amp; Handshake MCP
+                      </span>
+                      <p
+                        className={`mt-0.5 text-[11.5px] font-semibold ${
+                          diagnostics.mcpCheck.layers.serverHandshake.ok
+                            ? isDay
+                              ? "text-emerald-700"
+                              : "text-emerald-300"
+                            : isDay
+                              ? "text-rose-700"
+                              : "text-rose-300"
+                        }`}
+                      >
+                        {diagnostics.mcpCheck.layers.serverHandshake.ok
+                          ? `Lulus · ${diagnostics.mcpCheck.layers.serverHandshake.toolCount} tool · ${diagnostics.mcpCheck.layers.serverHandshake.latencyMs ?? 0} ms`
+                          : "Gagal startup / handshake"}
+                      </p>
+                      <p
+                        className={`mt-0.5 text-[10.5px] leading-snug ${
+                          isDay ? "text-[#475569]" : "text-slate-400"
+                        }`}
+                      >
+                        {diagnostics.mcpCheck.layers.serverHandshake.summary}
+                      </p>
+                    </div>
+
+                    <div
+                      className={`rounded-lg border p-2.5 ${
+                        isDay
+                          ? "border-[#0f172a]/[0.07] bg-[#f8fafc]"
+                          : "border-white/8 bg-white/[0.025]"
+                      }`}
+                    >
+                      <span
+                        className={`font-mono text-[9.5px] uppercase ${
+                          isDay ? "text-[#64748b]" : "text-slate-400"
+                        }`}
+                      >
+                        Lapis 3 · Tool di Sesi Agent
+                      </span>
+                      <p
+                        className={`mt-0.5 text-[11.5px] font-semibold ${
+                          isDay ? "text-[#1d4ed8]" : "text-sky-300"
+                        }`}
+                      >
+                        Perlu Konfirmasi Host
+                      </p>
+                      <p
+                        className={`mt-0.5 text-[10.5px] leading-snug ${
+                          isDay ? "text-[#475569]" : "text-slate-400"
+                        }`}
+                      >
+                        Server hidup belum menjamin host memuat tool. Jika{" "}
+                        <code className="font-mono">plan_status</code> belum muncul di chat,
+                        langsung pakai jalur CLI.
+                      </p>
+                    </div>
+                  </div>
+
+                  {diagnostics.mcpCheck.conflicts.length > 0 && (
+                    <div
+                      className={`mt-2.5 rounded-lg border p-2.5 text-[11px] ${
+                        isDay
+                          ? "border-rose-200 bg-rose-50 text-rose-800"
+                          : "border-rose-400/30 bg-rose-500/12 text-rose-200"
+                      }`}
+                    >
+                      <p className="font-semibold">Konflik Konfigurasi Lokal vs Global Terdeteksi:</p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                        {diagnostics.mcpCheck.conflicts.map((cf, i) => (
+                          <li key={`${cf.serverName}-${i}`}>{cf.message}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {(agentKey === "codex" ||
+                    diagnostics.mcpCheck.configs.some((c) => c.agentKey === "codex")) &&
+                    diagnostics.mcpCheck.codexTrust.trusted === false && (
+                      <p
+                        className={`mt-2 rounded-lg border px-2.5 py-2 text-[11px] ${
+                          isDay
+                            ? "border-amber-200 bg-amber-50 text-amber-900"
+                            : "border-amber-400/25 bg-amber-500/10 text-amber-200"
+                        }`}
+                      >
+                        <strong>Info Codex Trust (read-only):</strong>{" "}
+                        {diagnostics.mcpCheck.codexTrust.note}
+                      </p>
+                    )}
+
+                  {(agentKey === "codex" ||
+                    diagnostics.mcpCheck.configs.some((c) => c.agentKey === "codex")) &&
+                    diagnostics.mcpCheck.codexToolApprovals?.partial && (
+                      <p
+                        className={`mt-2 rounded-lg border px-2.5 py-2 text-[11px] ${
+                          isDay
+                            ? "border-amber-200 bg-amber-50 text-amber-900"
+                            : "border-amber-400/25 bg-amber-500/10 text-amber-200"
+                        }`}
+                      >
+                        <strong>Info Persetujuan Tool Codex (read-only):</strong>{" "}
+                        {diagnostics.mcpCheck.codexToolApprovals.note}
+                      </p>
+                    )}
+
+                  <details className="mt-2.5 text-[11px]">
+                    <summary
+                      className={`cursor-pointer font-mono text-[10.5px] font-medium ${
+                        isDay ? "text-[#334155]" : "text-slate-300"
+                      }`}
+                    >
+                      Detail file config, daftar tool terekspos &amp; catatan Windows/CLI fallback
+                    </summary>
+                    <div
+                      className={`mt-2 space-y-1.5 rounded-lg border p-2.5 font-mono text-[10.5px] ${
+                        isDay
+                          ? "border-[#0f172a]/[0.08] bg-[#f8fafc] text-[#334155]"
+                          : "border-white/10 bg-black/45 text-slate-300"
+                      }`}
+                    >
+                      {diagnostics.mcpCheck.probes.map((p, idx) => (
+                        <div key={`${p.scriptPath}-${idx}`}>
+                          <span className={p.handshakeOk ? "text-emerald-500" : "text-rose-400"}>
+                            [{p.handshakeOk ? "OK" : "GAGAL"}]
+                          </span>{" "}
+                          {p.label} ({p.latencyMs} ms) —{" "}
+                          {p.handshakeOk
+                            ? `${p.toolCount} tool: ${p.tools.join(", ")}`
+                            : p.error || "handshake gagal"}
+                        </div>
+                      ))}
+                      {diagnostics.mcpCheck.configs.map((c, idx) => (
+                        <div key={`${c.path}-${c.serverName}-${idx}`} className="truncate">
+                          [{c.scope}/{c.agentKey}] {c.serverName} → {c.targetScript || c.parseError || "-"}
+                        </div>
+                      ))}
+                      {diagnostics.mcpCheck.windowsNotes.map((note, idx) => (
+                        <div key={`win-${idx}`} className="font-sans leading-relaxed opacity-90">
+                          • {note}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                </div>
+              )}
+
               {diagnostics.refreshed && (
                 <p
                   className={`mt-2.5 rounded-lg border px-3 py-1.5 text-[11px] ${
@@ -1859,8 +2220,8 @@ export const ConnectHubView = memo(function ConnectHubView({
               title: "3. Lanjut Otomatis & Auto-Commit",
               body: (
                 <>
-                  Begitu 1 task hijau, worker otomatis membuat commit Git sebagai titik aman lalu
-                  agen langsung menarik task berikutnya sampai seluruh daftar tuntas.
+                  Worker melaporkan verifikasi dan hasil Git secara terpisah. Auto-commit hanya
+                  berlaku untuk perubahan agen yang jelas kepemilikannya.
                 </>
               )
             },
@@ -1940,6 +2301,19 @@ export const ConnectHubView = memo(function ConnectHubView({
           >
             <Download className="h-3.5 w-3.5" />
             <span>{exportingZip ? "Mengemas ZIP..." : "Unduh Bundel .planforge/ (.zip)"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadMarkdown}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition ${
+              isDay
+                ? "border-[#0f172a]/[0.12] bg-white text-[#0f172a] hover:bg-[#f8fafc]"
+                : "border-white/15 bg-white/[0.06] text-white hover:bg-white/12"
+            }`}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Unduh Planning Lengkap (.md)</span>
           </button>
 
           {plan.prd && (

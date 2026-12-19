@@ -8,6 +8,7 @@ import {
   type DiskVerifyJob
 } from "@/lib/plan-engine/agent-handoff-server";
 import { planFingerprintV2 } from "@/lib/plan-engine/connect-bundle";
+import { projectEvidence } from "@/lib/plan-engine/worker-evidence";
 import {
   buildMonitorActivityLog,
   extractGateSummary,
@@ -54,6 +55,7 @@ export async function POST(req: Request) {
         const diskPlan = safeReadJsonFile<PlanBundle | null>(planFile, null);
         if (diskPlan) {
         const diskState = safeReadJsonFile<DiskStateWithGiliran>(stateFile, {});
+        projectEvidence(safePath.normalized, diskPlan, diskState);
         const verifyJob = safeReadJsonFile<DiskVerifyJob | null>(path.join(pfDir, "verify-job.json"), null);
         const runLogText = fs.existsSync(runLogFile) ? fs.readFileSync(runLogFile, "utf8") : "";
 
@@ -66,7 +68,7 @@ export async function POST(req: Request) {
 
         const merged = tasks.map((t) => {
           const entry = ledgerTasks[t.id] || {};
-          const status = normalizeLedgerStatus(entry.status || t.status, "belum mulai");
+          const status = normalizeLedgerStatus(entry.status);
           const gateSummary = extractGateSummary(entry);
           return {
             id: t.id,
@@ -75,6 +77,8 @@ export async function POST(req: Request) {
             milestone_ref: t.milestone_ref,
             layer: t.layer,
             priority: t.priority,
+            planningStatus: t.status,
+            evidence: entry.evidence?.status || "missing",
             status,
             tries: resolveTaskAttempts(status, entry.tries),
             rawTries: Math.max(0, Number(entry.tries) || 0),

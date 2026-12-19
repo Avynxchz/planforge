@@ -56,6 +56,36 @@ test("phase4 roadmap graph: builds root -> milestone -> feature DAG with live ta
   assert.ok(graph.edges.length >= milestones.length + features.length);
 });
 
+test("roadmap counts a task once per milestone while retaining all matching features", () => {
+  const { prd, roadmap, tasks } = getDemoPlanV2("pos-fnb");
+  assert.ok(prd && roadmap && tasks);
+  prd.features = ["Cart", "Cart History", "Billing"].map((name, i) => ({
+    ...prd.features[i], name
+  }));
+  roadmap.milestones = [
+    { ...roadmap.milestones[1], order: 2, feature_refs: ["billing"] },
+    { ...roadmap.milestones[0], order: 1, feature_refs: [" CART "] }
+  ];
+  tasks.tasks = [
+    { ...tasks.tasks[0], feature: "Cart  History", milestone_ref: " m-001 ", status: "selesai" },
+    { ...tasks.tasks[1], feature: "cart history", milestone_ref: "M-002", status: "belum mulai" },
+    { ...tasks.tasks[2], feature: " f-003 ", milestone_ref: "M-001", status: "selesai" },
+    { ...tasks.tasks[3], feature: " ", milestone_ref: "m-002", status: "selesai" }
+  ];
+  const graph = buildRoadmapGraphData(prd, roadmap, tasks);
+  assert.deepEqual(graph.nodes.map(({ data: d }) => [d.id, d.doneTasks, d.totalTasks]), [
+    ["root-project", 3, 4], ["M-001", 2, 3], ["F-001", 1, 2],
+    ["F-002", 1, 2], ["M-002", 2, 3], ["F-003", 1, 1]
+  ]);
+  assert.deepEqual(graph.edges.map(e => e.animated), [true, true, true, true, false]);
+
+  tasks.tasks[1].status = "selesai";
+  const flat = buildRoadmapGraphData(prd, null, tasks);
+  assert.deepEqual(flat.nodes.map(({ data: d }) => [d.id, d.doneTasks, d.totalTasks]), [
+    ["root-project", 4, 4], ["F-001", 2, 2], ["F-002", 2, 2], ["F-003", 1, 1]
+  ]);
+});
+
 test("phase4 copyable task prompt & markdown PRD export: complete for both FnB and Game 3D", () => {
   const fnb = getDemoPlanV2("pos-fnb");
   const game = getDemoPlanV2("game-3d");

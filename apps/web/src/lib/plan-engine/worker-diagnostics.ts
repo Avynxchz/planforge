@@ -7,6 +7,7 @@ import type { WorkerProcessStatus } from "./monitor-helpers";
 const execFileAsync = promisify(execFile);
 
 const MCP_CONFIG_CANDIDATES = [
+  ".codex/config.toml",
   ".agents/mcp_config.json",
   ".mcp.json",
   ".cursor/mcp.json",
@@ -198,6 +199,101 @@ export interface WorkerDoctorSummary {
   } | null;
 }
 
+export interface McpConfigEntry {
+  scope: "local" | "global";
+  agentKey: string;
+  path: string;
+  serverName: string;
+  command: string;
+  args: string[];
+  targetScript: string | null;
+  scriptExists: boolean;
+  parseError?: string | null;
+}
+
+export interface McpConfigConflict {
+  agentKey: string;
+  serverName: string;
+  localPath: string;
+  globalPath: string;
+  localTarget: string;
+  globalTarget: string;
+  message: string;
+}
+
+export interface McpServerProbeResult {
+  label: string;
+  scope: "local" | "global";
+  scriptPath: string;
+  args: string[];
+  scriptExists: boolean;
+  started: boolean;
+  handshakeOk: boolean;
+  latencyMs: number;
+  serverName: string | null;
+  serverVersion: string | null;
+  toolCount: number;
+  tools: string[];
+  missingRequiredTools: string[];
+  exitCode: number | null;
+  error: string | null;
+}
+
+export interface CodexTrustStatus {
+  globalConfigPath: string;
+  globalConfigExists: boolean;
+  trusted: boolean | null;
+  matchedKey: string | null;
+  note: string;
+}
+
+export interface CodexToolApprovalsStatus {
+  checked: boolean;
+  approvedTools: string[];
+  missingTools: string[];
+  partial: boolean;
+  note: string;
+}
+
+export interface McpCheckReport {
+  checkedAt: string;
+  projectDir: string;
+  platform: string;
+  nodePath: string;
+  nodeVersion: string;
+  homeDir: string;
+  homeResolved: boolean;
+  codexHome: string | null;
+  layers: {
+    configSaved: {
+      ok: boolean;
+      status: "ok" | "conflict" | "missing";
+      summary: string;
+      localCount: number;
+      globalCount: number;
+    };
+    serverHandshake: {
+      ok: boolean;
+      status: "ok" | "failed" | "missing";
+      summary: string;
+      toolCount: number;
+      latencyMs: number | null;
+    };
+    agentHostVisibility: {
+      status: "unverifiable_outside_host";
+      summary: string;
+      guidance: string[];
+    };
+  };
+  configs: McpConfigEntry[];
+  conflicts: McpConfigConflict[];
+  codexTrust: CodexTrustStatus;
+  codexToolApprovals?: CodexToolApprovalsStatus;
+  probes: McpServerProbeResult[];
+  windowsNotes: string[];
+  cliFallbackCommand: string;
+}
+
 export interface WorkerDiagnosticsReport {
   workerInstalled: boolean;
   planExists: boolean;
@@ -205,6 +301,24 @@ export interface WorkerDiagnosticsReport {
   refreshNote: string;
   audit: WorkerAuditSummary;
   doctor: WorkerDoctorSummary;
+  mcpCheck?: McpCheckReport | null;
+}
+
+export function parseMcpCheckOutput(raw: string): McpCheckReport | null {
+  const text = String(raw || "").trim();
+  if (!text) return null;
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(text.slice(start, end + 1)) as McpCheckReport;
+    if (!parsed || typeof parsed !== "object" || !parsed.layers?.configSaved || !parsed.layers?.serverHandshake) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 export function parseWorkerAuditOutput(raw: string, exitCode: number): WorkerAuditSummary {
@@ -349,7 +463,7 @@ async function runWorkerCmd(
 
 export async function runWorkerDiagnostics(
   projectDir: string,
-  opts?: { forceRefresh?: boolean; autoRefreshStale?: boolean }
+  opts?: { forceRefresh?: boolean; autoRefreshStale?: boolean; agentKey?: string }
 ): Promise<WorkerDiagnosticsReport> {
   const workerPath = path.join(projectDir, "worker.mjs");
   const planPath = path.join(projectDir, ".planforge", "plan.json");
@@ -385,7 +499,8 @@ export async function runWorkerDiagnostics(
         missingUiBehavior: 0,
         summary: "Klik 1-Klik Connect & Pasang MCP terlebih dahulu untuk memasang PlanForge ke folder ini.",
         raw: ""
-      }
+      },
+      mcpCheck: null
     };
   }
 
@@ -398,7 +513,7 @@ export async function runWorkerDiagnostics(
     refreshNote = refRes.output.split(/\r?\n/).slice(0, 2).join(" ").trim();
   }
 
-  const auditRes = await runWorkerCmd(workerPath, ["audit", "--dir", projectDir], projectDir);
+  const auditRes = await runWorkerCmd(workerPath, ["cli", "audit", "--dir", projectDir], projectDir);
   const audit = parseWorkerAuditOutput(auditRes.output, auditRes.exitCode);
 
   let doctorRes = await runWorkerCmd(workerPath, ["doctor", "--dir", projectDir, "--no-gates"], projectDir);
@@ -412,12 +527,21 @@ export async function runWorkerDiagnostics(
     doctor = parseWorkerDoctorOutput(doctorRes.output);
   }
 
+  const mcpCheckArgs = ["cli", "mcp-check", "--json", "--dir", projectDir];
+  const agentKey = String(opts?.agentKey || "").trim().toLowerCase();
+  if (agentKey && agentKey !== "generic") {
+    mcpCheckArgs.push("--agent", agentKey);
+  }
+  const mcpCheckRes = await runWorkerCmd(workerPath, mcpCheckArgs, projectDir);
+  const mcpCheck = parseMcpCheckOutput(mcpCheckRes.output);
+
   return {
     workerInstalled,
     planExists,
     refreshed,
     refreshNote,
     audit,
-    doctor
+    doctor,
+    mcpCheck
   };
 }

@@ -1,6 +1,6 @@
 {
   "label": "refactor-check",
-  "startedAt": "2026-12-02T04:38:11.960Z",
+  "startedAt": "2026-12-10T16:01:53.144Z",
   "project": "D:\\PROJECTS\\tes-snap\\planforge-copy\\",
   "node": "v24.18.0",
   "executionOrder": [
@@ -14,9 +14,9 @@
     "core": {
       "script": "D:\\PROJECTS\\tes-snap\\planforge-copy\\test\\core.test.mjs",
       "log": "D:\\PROJECTS\\tes-snap\\planforge-copy\\refactor-check-core.suite-run.log",
-      "sha256": "242b5ddf46d55b2deb4b98da70b60f00cbc76964426ef1c8e793ef5c81eab9fd",
-      "startedAt": "2026-12-02T04:38:12.249Z",
-      "durationMs": 21725,
+      "sha256": "250564cb1c07d2b9a75a66cdfe3cb41b27d7ead367f8babf55d90b65d359b9c3",
+      "startedAt": "2026-12-10T16:01:53.329Z",
+      "durationMs": 19669,
       "exit": 0,
       "signal": null,
       "passed": 325,
@@ -34,9 +34,9 @@
     "worker": {
       "script": "D:\\PROJECTS\\tes-snap\\planforge-copy\\test\\worker.test.mjs",
       "log": "D:\\PROJECTS\\tes-snap\\planforge-copy\\refactor-check-worker.suite-run.log",
-      "sha256": "7b16caee04af1d5348569aec5f8782a9f9caf18d21912febfc859859b8df88c2",
-      "startedAt": "2026-12-02T04:38:33.990Z",
-      "durationMs": 250379,
+      "sha256": "b2911b787eca874e2a85912e83b16340da6e02ec8fd06a7b8ad95d62adbf7134",
+      "startedAt": "2026-12-10T16:02:13.002Z",
+      "durationMs": 268629,
       "exit": 0,
       "signal": null,
       "passed": 160,
@@ -55,8 +55,8 @@
       "script": "D:\\PROJECTS\\tes-snap\\planforge-copy\\test\\connect.test.mjs",
       "log": "D:\\PROJECTS\\tes-snap\\planforge-copy\\refactor-check-connect.suite-run.log",
       "sha256": "90506e63995c2adea9ad1f9e16e091e8a4ddc9166dcd8bbd4b3bba0e78fb84b2",
-      "startedAt": "2026-12-02T04:42:44.384Z",
-      "durationMs": 10266,
+      "startedAt": "2026-12-10T16:06:41.636Z",
+      "durationMs": 9198,
       "exit": 0,
       "signal": null,
       "passed": 19,
@@ -74,9 +74,9 @@
     "browser": {
       "script": "D:\\PROJECTS\\tes-snap\\planforge-copy\\test\\browser.test.mjs",
       "log": "D:\\PROJECTS\\tes-snap\\planforge-copy\\refactor-check-browser.suite-run.log",
-      "sha256": "973d2cb5b5d38723242ceb7f50c97883b4b07032fd8bad2395e40e389bfbfd6c",
-      "startedAt": "2026-12-02T04:42:54.666Z",
-      "durationMs": 163228,
+      "sha256": "13ae6dbff85c6d18011e7fb275a18316e947c48ebac857cca0978a4928bc92b6",
+      "startedAt": "2026-12-10T16:06:50.837Z",
+      "durationMs": 127470,
       "exit": 0,
       "signal": null,
       "passed": 35,
@@ -94,9 +94,9 @@
     "ui-probe": {
       "script": "D:\\PROJECTS\\tes-snap\\planforge-copy\\test\\ui-probe.mjs",
       "log": "D:\\PROJECTS\\tes-snap\\planforge-copy\\refactor-check-ui-probe.suite-run.log",
-      "sha256": "41fbd9e85902be5dc9afda959d1d3e37ff71b9455e58010e13a81cad07bedbb2",
-      "startedAt": "2026-12-02T04:45:37.912Z",
-      "durationMs": 10340,
+      "sha256": "e1cb642e256174f0ab62b91f8d17cb8efce1a313fd4d708d03c95ee1ef12d58c",
+      "startedAt": "2026-12-10T16:08:58.314Z",
+      "durationMs": 8521,
       "exit": 0,
       "signal": null,
       "passed": 81,
@@ -406,11 +406,11 @@
       "worker.mjs": "fb4af50ecfa4972dd0d697958618029f6044b11cee4aaa3faa0bf57ff525b7c2"
     },
     "logs": {
-      "refactor-check-core.suite-run.log": "242b5ddf46d55b2deb4b98da70b60f00cbc76964426ef1c8e793ef5c81eab9fd",
-      "refactor-check-worker.suite-run.log": "7b16caee04af1d5348569aec5f8782a9f9caf18d21912febfc859859b8df88c2",
+      "refactor-check-core.suite-run.log": "250564cb1c07d2b9a75a66cdfe3cb41b27d7ead367f8babf55d90b65d359b9c3",
+      "refactor-check-worker.suite-run.log": "b2911b787eca874e2a85912e83b16340da6e02ec8fd06a7b8ad95d62adbf7134",
       "refactor-check-connect.suite-run.log": "90506e63995c2adea9ad1f9e16e091e8a4ddc9166dcd8bbd4b3bba0e78fb84b2",
-      "refactor-check-browser.suite-run.log": "973d2cb5b5d38723242ceb7f50c97883b4b07032fd8bad2395e40e389bfbfd6c",
-      "refactor-check-ui-probe.suite-run.log": "41fbd9e85902be5dc9afda959d1d3e37ff71b9455e58010e13a81cad07bedbb2"
+      "refactor-check-browser.suite-run.log": "13ae6dbff85c6d18011e7fb275a18316e947c48ebac857cca0978a4928bc92b6",
+      "refactor-check-ui-probe.suite-run.log": "e1cb642e256174f0ab62b91f8d17cb8efce1a313fd4d708d03c95ee1ef12d58c"
     }
   },
   "limits": {
@@ -627,14 +627,14 @@
   ],
   "uiReceipt": {
     "path": "D:\\PROJECTS\\tes-snap\\planforge-copy\\ui-receipt.json",
-    "sha256": "01eccd2a8d0a7ec0dcd0f04ed5bc679be9446de266cd701fc599fa318de64e83",
+    "sha256": "b49e5ab8a7cc771a8efe6fe47aa0eec03a3503e01531c3925c3371de64c599f6",
     "passed": 81,
     "failed": 0,
-    "writtenAt": "2026-12-02T04:45:48.205Z"
+    "writtenAt": "2026-12-10T16:09:06.793Z"
   },
   "totalPassed": 620,
   "totalFailed": 0,
   "totalSkipped": 0,
   "allGreen": true,
-  "finishedAt": "2026-12-02T04:45:48.982Z"
+  "finishedAt": "2026-12-10T16:09:07.238Z"
 }

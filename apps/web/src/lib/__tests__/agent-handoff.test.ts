@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { prepareSafeResumeAndHandoffOnDisk } from "../plan-engine/agent-handoff-server.ts";
 import {
   buildAgentHandoffPrompt,
   buildBeginnerHandoffTutorial,
@@ -9,6 +13,60 @@ import {
   type ExecutionStoppageSignal
 } from "../plan-engine/agent-handoff.ts";
 import type { WorkerProcessStatus } from "../plan-engine/monitor-helpers.ts";
+
+test("Worker v2 resume and retry preserve review cadence, milestone policy and pending work", async (t) => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "pf-resume-"));
+  t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+  const dir = path.join(projectDir, ".planforge");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "worker-core.mjs"), "");
+  const tasks = Array.from({ length: 40 }, (_, i) => ({ id: "T-" + String(i + 1).padStart(3, "0") }));
+  fs.writeFileSync(path.join(dir, "plan.json"), JSON.stringify({ tasks: { tasks } }));
+  const state = JSON.stringify({ giliran: { id: "GILIRAN-1" }, sinceFull: 1 });
+  const stateFile = path.join(dir, "state.json");
+  fs.writeFileSync(stateFile, state);
+  const gatesFile = path.join(dir, "gates.json");
+  // At 40 tasks the budget exceeds the minimum and distinguishes all three intervals.
+  const policies = [
+    { fullEvery: 1, fullAtMilestoneEnd: true, perRun: 260 },
+    { fullEvery: 2, fullAtMilestoneEnd: false, perRun: 200 },
+    { fullEvery: 10, fullAtMilestoneEnd: true, perRun: 160 }
+  ];
+  for (const { fullEvery, fullAtMilestoneEnd, perRun } of policies) {
+    const limits = { fullEvery, fullAtMilestoneEnd, maxCalls: 1 };
+    fs.writeFileSync(gatesFile, JSON.stringify({ fullEvery, limits }));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await prepareSafeResumeAndHandoffOnDisk({ projectDir, optimizeAntiTimeout: true });
+      assert.ok(result.ok);
+      assert.equal(result.progress.pendingGiliranId, "GILIRAN-1");
+      assert.equal(fs.readFileSync(stateFile, "utf8"), state);
+      const saved = JSON.parse(fs.readFileSync(gatesFile, "utf8"));
+      assert.equal(saved.limits.maxCallsPerRun, perRun);
+      assert.equal(saved.limits.maxCalls, perRun * 2);
+      assert.equal(saved.limits.fullAtMilestoneEnd, fullAtMilestoneEnd);
+      assert.equal(saved.limits.fullEvery, fullEvery);
+      assert.equal(saved.fullEvery, fullEvery);
+    }
+  }
+  // Verify the actual scheduler, which reads limits.fullEvery, including old top-level-only files.
+  const worker = new URL("../../../../../src/worker/", import.meta.url);
+  const { loadCtx } = await import(new URL("ledger/state.mjs", worker).href);
+  const { shouldRunFull } = await import(new URL("workflow/full-review.mjs", worker).href);
+  for (const input of [
+    { fullEvery: 1 },
+    { fullEvery: 1, limits: { maxCallsPerRun: 500, maxCalls: 1000 } },
+    { fullEvery: 10, limits: { fullEvery: 1, fullAtMilestoneEnd: false } }
+  ]) {
+    fs.writeFileSync(gatesFile, JSON.stringify(input));
+    assert.ok((await prepareSafeResumeAndHandoffOnDisk({ projectDir })).ok);
+    const ctx = loadCtx(projectDir);
+    assert.equal(ctx.gates.fullEvery, 1);
+    assert.equal(ctx.gates.limits.fullEvery, 1);
+    assert.equal(ctx.gates.limits.maxCallsPerRun, input.limits?.maxCallsPerRun ?? 260);
+    assert.equal(shouldRunFull(ctx, tasks[0]), true);
+    assert.equal(fs.readFileSync(stateFile, "utf8"), state);
+  }
+});
 
 /* ------------------------------------------------------------------ */
 /* recommendTargetAgents                                               */

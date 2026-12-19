@@ -1,5 +1,5 @@
 {
-  "waktu": "2026-12-02T04:45:48.205Z",
+  "waktu": "2026-12-10T16:09:06.793Z",
   "index": "D:\\PROJECTS\\tes-snap\\planforge-copy\\index.html",
   "lulus": 81,
   "gagal": 0,
@@ -320,7 +320,7 @@
     {
       "nama": "diagram responsif: viewBox + width:100%, lebar terukur > 0 (bukan SVG mati)",
       "lulus": true,
-      "detail": "{\"vb\":\"0 0 824 162\",\"lebar\":\"100%\",\"erBox\":658,\"seqBox\":564}"
+      "detail": "{\"vb\":\"0 0 824 162\",\"lebar\":\"100%\",\"erBox\":666,\"seqBox\":564}"
     },
     {
       "nama": "string model jahat di-escape: tidak ada img/script hidup, __pwn tetap 0",

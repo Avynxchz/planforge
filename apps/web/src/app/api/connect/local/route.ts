@@ -5,40 +5,33 @@ import { promisify } from "node:util";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { PlanDocsSchema } from "@/app/api/plan-request";
 import { getCurrentUser, getGuestId } from "@/lib/auth";
 import { getDb, schema } from "@/lib/db";
 import { buildPlanOwnerFilter, verifyOwnedPlan } from "@/lib/plan-history";
 import { formatSafeServerError, isLocalFsBridgeAllowed, validateSafeProjectPath } from "@/lib/security";
 import {
   buildKickoffPromptV2,
-  buildLeanMcpRulesMarkdown,
   buildMcpSnippetV2,
   buildPlanforgeBundleFiles,
   CONNECT_AGENTS,
-  defaultGatesConfig,
   ensureWorkerReadyPlan,
   mcpServerNameV2,
-  planFingerprintV2,
-  type GatesConfigV2
+  planFingerprintV2
 } from "@/lib/plan-engine/connect-bundle";
+import { readGatesConfig } from "@/lib/plan-engine/gates-config";
 import { evaluatePlanHealthV2 } from "@/lib/plan-engine/health";
 import {
   buildGlobalKickoffPrompt,
   buildGlobalMcpSnippet,
   buildZeroMcpCliKickoffPrompt,
   getGlobalMcpScriptPath,
-  updateActiveProjectPointer,
+  prepareActiveProjectPointer,
   type ConnectMode
 } from "@/lib/plan-engine/global-mcp";
 import { runWorkerDiagnostics } from "@/lib/plan-engine/worker-diagnostics";
-import { buildWorkerV2SupervisorScript } from "@/lib/plan-engine/worker-v2";
-import {
-  parseBriefDoc,
-  parsePrdDoc,
-  parseRoadmapDoc,
-  parseTasksDoc
-} from "@/lib/plan-engine/normalize";
-import type { PlanBundle } from "@/lib/plan-engine/schema";
+import { ProjectConflict, ProjectInstall } from "@/lib/plan-engine/project-install";
+import { parsePlanBundle } from "@/lib/plan-engine/normalize";
 
 export const runtime = "nodejs";
 
@@ -53,22 +46,8 @@ const ConnectLocalSchema = z.object({
   starterId: z.string().optional().default(""),
   domainPack: z.string().optional().default("auto"),
   gates: z.unknown().optional(),
-  docs: z.object({
-    brief: z.unknown().optional(),
-    prd: z.unknown().optional(),
-    roadmap: z.unknown().optional(),
-    tasks: z.unknown().optional()
-  })
+  docs: PlanDocsSchema
 });
-
-function findRootWorkerFile(): string | null {
-  const candidates = [
-    path.resolve(process.cwd(), "../../worker.mjs"),
-    path.resolve(process.cwd(), "../worker.mjs"),
-    path.resolve(process.cwd(), "worker.mjs")
-  ];
-  return candidates.find((p) => fs.existsSync(p)) || null;
-}
 
 function findRootStarterDir(): string | null {
   const candidates = [
@@ -82,6 +61,7 @@ function copyStarterSafe(srcDir: string, dstDir: string): number {
   let count = 0;
   const skipNames = new Set(["node_modules", ".next", ".git", ".planforge"]);
   const walk = (src: string, dst: string) => {
+    if (fs.lstatSync(dst, { throwIfNoEntry: false })?.isSymbolicLink()) return;
     fs.mkdirSync(dst, { recursive: true });
     for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
       if (skipNames.has(entry.name)) continue;
@@ -89,8 +69,8 @@ function copyStarterSafe(srcDir: string, dstDir: string): number {
       const to = path.join(dst, entry.name);
       if (entry.isDirectory()) {
         walk(from, to);
-      } else if (!fs.existsSync(to)) {
-        fs.copyFileSync(from, to);
+      } else if (!fs.lstatSync(to, { throwIfNoEntry: false })) {
+        fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
         count++;
       }
     }
@@ -129,12 +109,7 @@ export async function POST(req: Request) {
     const projectDir = pathCheck.normalized;
 
     const agentKey = CONNECT_AGENTS[input.agentKey] ? input.agentKey : "generic";
-    const bundle: PlanBundle = {
-      brief: input.docs.brief ? parseBriefDoc(input.docs.brief) : undefined,
-      prd: input.docs.prd ? parsePrdDoc(input.docs.prd) : undefined,
-      roadmap: input.docs.roadmap ? parseRoadmapDoc(input.docs.roadmap) : undefined,
-      tasks: input.docs.tasks ? parseTasksDoc(input.docs.tasks) : undefined
-    };
+    const bundle = parsePlanBundle(input.docs);
 
     if (!bundle.tasks?.tasks.length) {
       return NextResponse.json(
@@ -143,24 +118,14 @@ export async function POST(req: Request) {
       );
     }
 
-    const gates: GatesConfigV2 =
-      input.gates && typeof input.gates === "object"
-        ? { ...defaultGatesConfig(agentKey), ...(input.gates as Partial<GatesConfigV2>) }
-        : defaultGatesConfig(agentKey);
+    const gates = readGatesConfig(input.gates, agentKey);
+    if (!gates) return NextResponse.json({ ok: false, error: "Konfigurasi gates tidak valid." }, { status: 400 });
 
     fs.mkdirSync(projectDir, { recursive: true });
 
-    const filesWritten: string[] = [];
-
-    // Optional: copy official starter/ into target folder without overwriting existing user files
-    let starterCopied = 0;
-    if (input.includeStarter) {
-      const starterSrc = findRootStarterDir();
-      if (starterSrc) {
-        starterCopied = copyStarterSafe(starterSrc, projectDir);
-        if (starterCopied > 0) filesWritten.push(`starter/* (${starterCopied} file fondasi)`);
-      }
-    }
+    const install = new ProjectInstall(projectDir);
+    install.worker();
+    const starterSrc = input.includeStarter ? findRootStarterDir() : null;
 
     const baseProjectFiles = [
       "index.html",
@@ -172,9 +137,9 @@ export async function POST(req: Request) {
       "Cargo.toml",
       "go.mod"
     ];
-    const hasExistingProject = baseProjectFiles.some((f) => fs.existsSync(path.join(projectDir, f)));
+    const hasExistingProject = !!starterSrc || baseProjectFiles.some((f) => fs.existsSync(path.join(projectDir, f)));
     let packageScripts: Record<string, string> | null = null;
-    const pkgJsonPath = path.join(projectDir, "package.json");
+    const pkgJsonPath = path.join(starterSrc && !fs.existsSync(path.join(projectDir, "package.json")) ? starterSrc : projectDir, "package.json");
     if (fs.existsSync(pkgJsonPath)) {
       try {
         const parsedPkg = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8")) as {
@@ -209,12 +174,41 @@ export async function POST(req: Request) {
       packageScripts
     });
 
+    const connectMode: ConnectMode = input.connectMode;
+    const agent = CONNECT_AGENTS[agentKey];
+    const rulesFileName = agent?.rules || "AGENTS.md";
+
+    const serverName =
+      connectMode === "global-mcp"
+        ? "planforge"
+        : connectMode === "cli-only"
+          ? "cli-terminal"
+          : mcpServerNameV2(projectDir);
+
+    const fingerprint = planFingerprintV2(readyBundle);
+    const mcpSnippet =
+      connectMode === "global-mcp"
+        ? buildGlobalMcpSnippet(getGlobalMcpScriptPath(), agentKey)
+        : connectMode === "cli-only"
+          ? `node worker.mjs cli status\nnode worker.mjs cli audit\nnode worker.mjs cli next`
+          : buildMcpSnippetV2(projectDir, agentKey);
+    const kickoffPrompt =
+      connectMode === "global-mcp"
+        ? buildGlobalKickoffPrompt(projectDir, rulesFileName)
+        : connectMode === "cli-only"
+          ? buildZeroMcpCliKickoffPrompt(projectDir, rulesFileName)
+          : buildKickoffPromptV2(projectDir, agentKey);
+
+    install.agent(agentKey, connectMode, readyBundle.prd?.project_name || readyBundle.brief?.project_name, kickoffPrompt);
     for (const file of bundleFiles) {
-      const absTarget = path.join(projectDir, file.path);
-      fs.mkdirSync(path.dirname(absTarget), { recursive: true });
-      fs.writeFileSync(absTarget, file.content, "utf8");
-      filesWritten.push(file.path);
+      if (file.path === ".planforge/KICKOFF.txt") continue;
+      if (file.path === ".planforge/gates.json" && input.gates == null && fs.existsSync(path.join(projectDir, file.path))) continue;
+      install.document(file.path, file.content);
     }
+    const updatePointer = connectMode === "global-mcp" ? prepareActiveProjectPointer(projectDir) : null;
+    const filesWritten = install.apply();
+    const starterCopied = starterSrc ? copyStarterSafe(starterSrc, projectDir) : 0;
+    if (starterCopied) filesWritten.push(`starter/* (${starterCopied} file fondasi)`);
 
     // Auto-isolate Git per project folder so parent repos (with sibling projects) never pollute potretKotor
     const localGitDir = path.join(projectDir, ".git");
@@ -230,87 +224,15 @@ export async function POST(req: Request) {
       }
     }
 
-    // Deploy PlanForge Worker v2 Supervisor:
-    // - .planforge/worker-core.mjs = exact untouched root worker.mjs core
-    // - worker.mjs = v2 Supervisor (Async MCP verify_status, command dedup, 2-tier hard gates, sticky git, dynamic port)
-    const rootWorker = findRootWorkerFile();
-    let cliOutput = "";
-    if (rootWorker) {
-      const targetCoreWorker = path.join(projectDir, ".planforge", "worker-core.mjs");
-      fs.mkdirSync(path.dirname(targetCoreWorker), { recursive: true });
-      fs.copyFileSync(rootWorker, targetCoreWorker);
-      filesWritten.push(".planforge/worker-core.mjs");
+    updatePointer?.();
+    const cliOutput = connectMode === "project-mcp"
+      ? "Konfigurasi MCP proyek siap. Periksa hasil diagnostik untuk status koneksi."
+      : connectMode === "global-mcp" ? "Pointer proyek Global MCP diperbarui." : "Mode Tanpa-MCP (CLI) aktif.";
 
-      const targetWorker = path.join(projectDir, "worker.mjs");
-      fs.writeFileSync(targetWorker, buildWorkerV2SupervisorScript(), "utf8");
-      filesWritten.push("worker.mjs (Engine v2)");
-
-      const connectMode: ConnectMode = input.connectMode || "global-mcp";
-      if (connectMode === "global-mcp") {
-        updateActiveProjectPointer(projectDir);
-        cliOutput =
-          "Mode Global MCP aktif: pointer proyek aktif diperbarui tanpa menambah entri MCP baru di pengaturan IDE.";
-      } else if (connectMode === "cli-only") {
-        cliOutput =
-          "Mode Tanpa-MCP (Universal CLI) aktif: siap dijalankan lewat `node worker.mjs cli next` & `cli done` tanpa konfigurasi IDE.";
-      } else {
-        try {
-          const { stdout, stderr } = await execFileAsync(
-            process.execPath,
-            [targetWorker, "connect", agentKey, "--dir", projectDir],
-            { cwd: projectDir, timeout: 15000, windowsHide: true }
-          );
-          cliOutput = [stdout, stderr].filter(Boolean).join("\n").trim();
-        } catch (err) {
-          cliOutput = err instanceof Error ? err.message : String(err);
-        }
-      }
-    }
-
-    const connectMode: ConnectMode = input.connectMode || "global-mcp";
-    const agent = CONNECT_AGENTS[agentKey];
-    const rulesFileName = agent?.rules || "AGENTS.md";
-
-    // Write concise, mode-matched rules file (Global MCP / Zero-MCP CLI / Legacy per-project MCP)
-    if (agent?.rules) {
-      const rulesTarget = path.join(projectDir, agent.rules);
-      fs.mkdirSync(path.dirname(rulesTarget), { recursive: true });
-      const leanRules = buildLeanMcpRulesMarkdown({
-        projectDir,
-        agentKey,
-        connectMode,
-        projectName: readyBundle.prd?.project_name || readyBundle.brief?.project_name
-      });
-      fs.writeFileSync(rulesTarget, leanRules, "utf8");
-      if (!filesWritten.includes(agent.rules)) filesWritten.push(agent.rules);
-    }
-
-    const fingerprint = planFingerprintV2(readyBundle);
-    const serverName =
-      connectMode === "global-mcp"
-        ? "planforge"
-        : connectMode === "cli-only"
-          ? "cli-terminal"
-          : mcpServerNameV2(projectDir);
-    const mcpSnippet =
-      connectMode === "global-mcp"
-        ? buildGlobalMcpSnippet(getGlobalMcpScriptPath(), agentKey)
-        : connectMode === "cli-only"
-          ? `node worker.mjs cli status\nnode worker.mjs cli audit\nnode worker.mjs cli next`
-          : buildMcpSnippetV2(projectDir, agentKey);
-    const kickoffPrompt =
-      connectMode === "global-mcp"
-        ? buildGlobalKickoffPrompt(projectDir, rulesFileName)
-        : connectMode === "cli-only"
-          ? buildZeroMcpCliKickoffPrompt(projectDir, rulesFileName)
-          : buildKickoffPromptV2(projectDir, agentKey);
-
-    // Keep .planforge/KICKOFF.txt synced with the chosen connection mode
-    fs.writeFileSync(path.join(projectDir, ".planforge", "KICKOFF.txt"), kickoffPrompt + "\n", "utf8");
-
-    // Run real pre-flight `worker.mjs audit` + `doctor`
+    // Run real pre-flight `worker.mjs audit` + `doctor` + 3-layer `mcp-check`
     const diagnostics = await runWorkerDiagnostics(projectDir, {
-      autoRefreshStale: connectMode === "project-mcp"
+      autoRefreshStale: connectMode === "project-mcp",
+      agentKey
     });
 
     const connectMeta = {
@@ -370,6 +292,9 @@ export async function POST(req: Request) {
       cliOutput
     });
   } catch (err) {
+    if (err instanceof ProjectConflict) {
+      return NextResponse.json({ ok: false, code: "ownership_conflict", file: err.file, error: err.message }, { status: 409 });
+    }
     return NextResponse.json(
       { ok: false, error: formatSafeServerError(err, "Gagal menghubungkan folder proyek lokal.") },
       { status: 500 }

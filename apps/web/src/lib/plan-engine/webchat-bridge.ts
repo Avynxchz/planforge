@@ -1,14 +1,7 @@
-import { ensureWorkerReadyPlan } from "./connect-bundle.ts";
+import { ensureWorkerReadyPlan } from "./worker-contract.ts";
 import { detectDomainPack, getDomainPack } from "./domains.ts";
 import { evaluatePlanHealthV2 } from "./health.ts";
-import {
-  extractJson,
-  normalizePlanV2,
-  parseBriefDoc,
-  parsePrdDoc,
-  parseRoadmapDoc,
-  parseTasksDoc
-} from "./normalize.ts";
+import { extractJson, normalizePlanV2, parsePlanBundle } from "./normalize.ts";
 import { buildMasterSystemPrompt, estimateScopeProfile } from "./prompts.ts";
 import type {
   DomainPackId,
@@ -266,6 +259,9 @@ export function buildWebChatMegaPrompt(
     ...flowInstructions,
     "",
     `=== STANDAR KUALITAS & SKALA (${scope.label}) ===`,
+    "Challenge the user's underlying job rather than merely the requested feature. Use applicable domain methods (e.g. operations research, human factors) to compare simpler workflows and a no-new-feature alternative when useful; treat five-second first value as a stretch hypothesis, not a universal target. Preserve user agency and accessibility; separate observations, assumptions and measurable success.",
+    "Prefer mechanisms that prevent entire defect classes, not recurring symptom patches; compare a simpler alternative, define ownership, transitions, enforcement, detection and recovery. Preserve authorized contracts. Extract material implicit invariants and authoritative enforcement points. Map each critical failure scenario to reproducible regression/property or stateful tests; specify bounded/formal verification only where suitable, and record missing evidence rather than claiming proof. For existing systems, use available historical bug evidence; for greenfield, never invent history.",
+    "For risky edits, include pre-change characterization or a failing regression, then the smallest durable mechanism and risk-relevant proof. For routine tasks stay concise; do not invent test tooling, results or dependencies.",
     `- Requirements: ${scope.requirementsRange} butir (R-001 dst) | Non-functional: ${scope.nonFunctionalRange} butir (N-001 dst) | Fitur: ${scope.featuresRange} butir (F-001 dst) | Milestone: ${scope.milestonesRange} butir (M-001 dst) | Folder tree: ${scope.folderTreeRange} entri.`,
     `- Target jumlah task: ${scope.targetTasksHint}.`,
     `- DESIGN DIRECTION WAJIB di akhir prd.architecture_summary: mood visual, palet warna hex (dominan + aksen), arah tipografi, kepadatan layout mobile/desktop, dan standar UI anti-generik.`,
@@ -369,6 +365,8 @@ export function buildWebChatStep1SpecPrompt(
     ...flowInstructions,
     "",
     `=== STANDAR KEDALAMAN BAGIAN 1 (${scope.label}) ===`,
+    "Challenge the user's underlying job rather than merely the requested feature. Use applicable domain methods (e.g. operations research, human factors) to compare simpler workflows and a no-new-feature alternative when useful; treat five-second first value as a stretch hypothesis, not a universal target. Preserve user agency and accessibility; separate observations, assumptions and measurable success.",
+    "Prefer mechanisms that prevent entire defect classes, not recurring symptom patches; compare a simpler alternative, define ownership, transitions, enforcement, detection and recovery. Preserve authorized contracts. Extract material implicit invariants and authoritative enforcement points. Map each critical failure scenario to reproducible regression/property or stateful tests; specify bounded/formal verification only where suitable, and record missing evidence rather than claiming proof. For existing systems, use available historical bug evidence; for greenfield, never invent history.",
     `- Evaluasi 5 Poros Universal di brief.axes_profile (runtime_target, state_persistence, concurrency_risk, ux_surface, scale_tier).`,
     `- Requirements: ${scope.requirementsRange} butir (R-001 dst) dengan 2-4 acceptance_criteria Given/When/Then | Non-functional: ${scope.nonFunctionalRange} butir (N-001 dst) dengan angka terukur | Fitur: ${scope.featuresRange} butir (F-001 dst) | Milestone: ${scope.milestonesRange} butir (M-001 dst) urut Contract-First Vertical Slice | Folder tree: ${scope.folderTreeRange} entri.`,
     "- DESIGN DIRECTION WAJIB di `prd.architecture_summary`: mood visual, kode warna hex utama + aksen, tipografi, maks 2 CTA Hero, zero orphan wrap desktop, dan kontras >= 4.5:1 Terang & Gelap.",
@@ -435,6 +433,7 @@ export function buildWebChatStep2TasksPrompt(
     ...lockedContextLines,
     "",
     "=== STANDAR RESEP BEDAH EKSEKUSI V3 (ANTI-DANGKAL) ===",
+    "For risky edits, include pre-change characterization or a failing regression, then the smallest durable mechanism and risk-relevant proof. For routine tasks stay concise; do not invent test tooling, results or dependencies.",
     scaffoldRule,
     "- Urutkan Contract-First Vertical Slice: pondasi/skema/constraint dulu -> irisan fitur end-to-end (API/domain + state machine + 5 kondisi UI) -> integrasi konflik & pengujian penuh.",
     "- `description`: 2-4 kalimat konkret (tujuan fungsional, batas scope, koneksi ke alur sistem).",
@@ -476,8 +475,10 @@ export function buildWebChatRevisionPrompt(params: {
     `PERMINTAAN REVISI PENGGUNA:\n${params.instruction.trim()}`,
     "",
     "WAJIB KELUARKAN SATU OBJEK JSON VALID DI DALAM ```json ... ``` DENGAN FORMAT PATCH:",
-    `{"reply":"ringkasan singkat perubahan dalam Bahasa Indonesia","summary":"1 kalimat ringkas","patches":[{"op":"add_feature|update_feature|remove_feature|switch_storage|set_tech_stack|regenerate_tasks","payload":{}}]}`,
-    "ATAU jika perubahan besar, boleh keluarkan objek lengkap `{ prd, roadmap, tasks }` yang sudah diperbarui.",
+    `{"reply":"Ringkasan perubahan","patches":[{"document":"prd","collection":"features","action":"add","object":{"name":"Ekspor laporan","summary":"Unduh laporan dalam format CSV"}}]}`,
+    "Sesuaikan contoh dengan permintaan. Gunakan document prd, roadmap atau tasks, nama collection, dan action add/update/remove. Untuk update/remove sertakan target_id yang ada. Untuk add/update sertakan object berisi perubahan.",
+    'Untuk metadata gunakan "prd_meta_updates" seperti {"storage_mode":"local_storage"} di samping "patches".',
+    "ATAU kirim dokumen lengkap yang diperbarui dalam objek `{ prd, roadmap, tasks }` tanpa patches atau prd_meta_updates. Abaikan dokumen yang tidak berubah.",
     `Bungkus JSON final dengan ${WEBCHAT_START_MARKER} ... ${WEBCHAT_END_MARKER}.`
   ]
     .filter(Boolean)
@@ -495,7 +496,7 @@ export function buildWebChatContinuePrompt(partialRaw: string): string {
   ].join("\n");
 }
 
-function stripThinkingAndMarkers(raw: string): string {
+export function stripThinkingAndMarkers(raw: string): string {
   let s = String(raw || "")
     .replace(/^\uFEFF/, "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
@@ -721,14 +722,7 @@ export function parseWebChatBundleText(rawText: string, cfg: PlanConfig): WebCha
     };
   }
 
-  const rawBundle: PlanBundle = {
-    brief: rec.brief ? parseBriefDoc(rec.brief) : undefined,
-    prd: rec.prd ? parsePrdDoc(rec.prd) : undefined,
-    roadmap: rec.roadmap ? parseRoadmapDoc(rec.roadmap) : undefined,
-    tasks: rec.tasks
-      ? parseTasksDoc(Array.isArray(rec.tasks) ? { tasks: rec.tasks } : rec.tasks)
-      : undefined
-  };
+  const rawBundle = parsePlanBundle(rec);
 
   if (!rawBundle.prd && !rawBundle.tasks?.tasks.length) {
     return {

@@ -1006,7 +1006,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                     }`}
                   >
                     {stoppage?.reasonText ||
-                      "Seluruh task yang sudah selesai aman tersimpan di Git & ledger. Kalau token/kuota di agen sekarang habis, pilih agen lain di bawah dan klik 1 tombol untuk lanjut tanpa mengulang dari awal."}
+                      "Task selesai tercatat di ledger. Periksa hasil Git secara terpisah. Kalau token/kuota di agen sekarang habis, pilih agen lain di bawah dan klik 1 tombol untuk lanjut tanpa mengulang dari awal."}
                   </p>
 
                   {stoppage?.rateLimitEvidence && (
@@ -1506,7 +1506,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                     },
                     {
                       step: "3. Checkpoint GILIRAN & Commit",
-                      meta: "git commit SHA tercatat otomatis di ledger"
+                      meta: "SHA ditampilkan jika commit terkonfirmasi"
                     }
                   ].map((item) => (
                     <div key={item.step} className="relative flex items-start gap-2.5">

@@ -15,7 +15,7 @@ import {
   ShieldAlert,
   Target,
   Terminal
-} from "lucide-react";
+} from "../StudioIcons";
 import type { PrdDoc } from "@/lib/plan-engine/schema";
 import {
   formatFolderTreeText,
@@ -26,16 +26,16 @@ import { buildCurlCommand, prettyJson } from "./prd-helpers";
 
 function methodBadgeClass(method: string, isDay: boolean): string {
   if (isDay) {
-    if (method === "GET") return "border-emerald-200 bg-emerald-50 text-emerald-700";
-    if (method === "POST") return "border-blue-200 bg-blue-50 text-[#1d4ed8]";
-    if (method === "PUT" || method === "PATCH") return "border-amber-200 bg-amber-50 text-amber-700";
-    if (method === "DELETE") return "border-rose-200 bg-rose-50 text-rose-700";
+    if (method === "GET") return "border-emerald-200 bg-emerald-50 text-slate-700";
+    if (method === "POST") return "border-blue-200 bg-blue-50 text-slate-700";
+    if (method === "PUT" || method === "PATCH") return "border-amber-200 bg-amber-50 text-slate-700";
+    if (method === "DELETE") return "border-rose-200 bg-rose-50 text-slate-700";
     return "border-[#0f172a]/10 bg-[#f1f5f9] text-[#334155]";
   }
-  if (method === "GET") return "border-emerald-400/30 bg-emerald-500/14 text-emerald-300";
-  if (method === "POST") return "border-sky-400/30 bg-sky-500/14 text-sky-300";
-  if (method === "PUT" || method === "PATCH") return "border-amber-400/30 bg-amber-500/14 text-amber-300";
-  if (method === "DELETE") return "border-rose-400/30 bg-rose-500/14 text-rose-300";
+  if (method === "GET") return "border-emerald-400/30 bg-emerald-500/14 text-slate-300";
+  if (method === "POST") return "border-sky-400/30 bg-sky-500/14 text-slate-300";
+  if (method === "PUT" || method === "PATCH") return "border-amber-400/30 bg-amber-500/14 text-slate-300";
+  if (method === "DELETE") return "border-rose-400/30 bg-rose-500/14 text-slate-300";
   return "border-white/15 bg-white/10 text-white";
 }
 
@@ -104,9 +104,9 @@ export const PrdApiAndFolderSection = memo(function PrdApiAndFolderSection({
         </div>
 
         {prd.api_contracts.length > 0 ? (
-          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="mt-4 grid grid-cols-1 gap-4">
             {/* Endpoint List (Left 5/12) */}
-            <div className="space-y-1.5 lg:col-span-5">
+            <div className="space-y-1.5">
               <div
                 className={`mb-2 flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] ${
                   isDay ? "text-[#64748b]" : "text-slate-400"
@@ -154,7 +154,7 @@ export const PrdApiAndFolderSection = memo(function PrdApiAndFolderSection({
             </div>
 
             {/* Right Contract Inspector (7/12) */}
-            <div className="lg:col-span-7">
+            <div>
               {activeApi && (
                 <div
                   className={`rounded-2xl border p-4 sm:p-5 ${
@@ -195,7 +195,7 @@ export const PrdApiAndFolderSection = memo(function PrdApiAndFolderSection({
                         }`}
                       >
                         {copiedKey === "curl" ? (
-                          <Check className="h-3 w-3 text-emerald-500" />
+                          <Check className="h-3 w-3 text-slate-500" />
                         ) : (
                           <Terminal className="h-3 w-3" />
                         )}
@@ -218,7 +218,7 @@ export const PrdApiAndFolderSection = memo(function PrdApiAndFolderSection({
                         }`}
                       >
                         {copiedKey === "contract" ? (
-                          <Check className="h-3 w-3 text-emerald-500" />
+                          <Check className="h-3 w-3 text-slate-500" />
                         ) : (
                           <Copy className="h-3 w-3" />
                         )}
@@ -241,8 +241,8 @@ export const PrdApiAndFolderSection = memo(function PrdApiAndFolderSection({
                       <span
                         className={`rounded-full border px-2.5 py-0.5 ${
                           isDay
-                            ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
-                            : "border-sky-400/25 bg-sky-500/10 text-sky-300"
+                            ? "border-blue-200 bg-blue-50 text-slate-700"
+                            : "border-sky-400/25 bg-sky-500/10 text-slate-300"
                         }`}
                       >
                         fitur: {activeApi.feature_ref}
@@ -260,7 +260,7 @@ export const PrdApiAndFolderSection = memo(function PrdApiAndFolderSection({
                     </p>
                   )}
 
-                  <div className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div className="mt-3.5 grid grid-cols-1 gap-3">
                     {activeApi.request_body && (
                       <div>
                         <span
@@ -282,10 +282,10 @@ export const PrdApiAndFolderSection = memo(function PrdApiAndFolderSection({
                       </div>
                     )}
                     {activeApi.response_sample && (
-                      <div className={activeApi.request_body ? "" : "md:col-span-2"}>
+                      <div>
                         <span
                           className={`mb-1 block font-mono text-[10px] font-semibold uppercase ${
-                            isDay ? "text-emerald-700" : "text-emerald-300"
+                            isDay ? "text-slate-700" : "text-slate-300"
                           }`}
                         >
                           Response Sample
@@ -293,8 +293,8 @@ export const PrdApiAndFolderSection = memo(function PrdApiAndFolderSection({
                         <pre
                           className={`max-h-48 overflow-auto rounded-xl border p-3 font-mono text-[11px] ${
                             isDay
-                              ? "border-emerald-200 bg-white text-emerald-900"
-                              : "border-emerald-400/15 bg-[#05060a] text-emerald-200"
+                              ? "border-emerald-200 bg-white text-slate-900"
+                              : "border-emerald-400/15 bg-[#05060a] text-slate-200"
                           }`}
                         >
                           {prettyJson(activeApi.response_sample)}
@@ -328,7 +328,7 @@ export const PrdApiAndFolderSection = memo(function PrdApiAndFolderSection({
                 isDay ? "text-[#0f172a]" : "text-white"
               }`}
             >
-              <FolderOpen className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-emerald-400"}`} />
+              <FolderOpen className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-400"}`} />
               <span>Project Structure &amp; Tanggung Jawab File ({prd.folder_tree.length} entri)</span>
             </div>
             <button
@@ -341,7 +341,7 @@ export const PrdApiAndFolderSection = memo(function PrdApiAndFolderSection({
               }`}
             >
               {copiedTree ? (
-                <Check className="h-3.5 w-3.5 text-emerald-500" />
+                <Check className="h-3.5 w-3.5 text-slate-500" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
@@ -409,12 +409,12 @@ function InteractiveFolderTree({
                 )}
                 {node.isDir ? (
                   <Folder
-                    className={`h-3.5 w-3.5 shrink-0 ${isDay ? "text-[#2563eb]" : "text-sky-300"}`}
+                    className={`h-3.5 w-3.5 shrink-0 ${isDay ? "text-slate-700" : "text-slate-300"}`}
                   />
                 ) : (
                   <FileCode2
                     className={`h-3.5 w-3.5 shrink-0 ${
-                      isDay ? "text-emerald-600" : "text-emerald-400"
+                      isDay ? "text-slate-600" : "text-slate-400"
                     }`}
                   />
                 )}
@@ -625,13 +625,13 @@ export const PrdRisksAndMetricsSection = memo(function PrdRisksAndMetricsSection
           <div className="mt-5">
             <div
               className={`mb-2.5 flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] ${
-                isDay ? "text-[#1d4ed8]" : "text-emerald-300"
+                isDay ? "text-slate-700" : "text-slate-300"
               }`}
             >
               <Target className="h-3.5 w-3.5" />
               <span>Target Success Metrics ({prd.metrics.length})</span>
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3">
               {prd.metrics.map((m, idx) => (
                 <div
                   key={idx}
@@ -663,10 +663,10 @@ export const PrdRisksAndMetricsSection = memo(function PrdRisksAndMetricsSection
 
         {/* Risk Matrix 3x3 + Risk Register Split */}
         {prd.risks.length > 0 && (
-          <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="mt-5 grid grid-cols-1 gap-4">
             {/* Risk Matrix 3x3 (Left 5/12) */}
             <div
-              className={`rounded-2xl border p-4 lg:col-span-5 ${
+              className={`rounded-2xl border p-4 ${
                 isDay
                   ? "border-[#0f172a]/[0.08] bg-[#f8fafc]"
                   : "border-white/[0.08] bg-[#080a0f]"
@@ -674,7 +674,7 @@ export const PrdRisksAndMetricsSection = memo(function PrdRisksAndMetricsSection
             >
               <div className="mb-3 flex items-center gap-1.5">
                 <ShieldAlert
-                  className={`h-3.5 w-3.5 ${isDay ? "text-amber-600" : "text-amber-400"}`}
+                  className={`h-3.5 w-3.5 ${isDay ? "text-slate-600" : "text-slate-400"}`}
                 />
                 <h4 className={`text-xs font-semibold ${isDay ? "text-[#0f172a]" : "text-white"}`}>
                   Risk Matrix (3x3)
@@ -748,7 +748,7 @@ export const PrdRisksAndMetricsSection = memo(function PrdRisksAndMetricsSection
             </div>
 
             {/* Risk Register List (Right 7/12) */}
-            <div className="space-y-2.5 lg:col-span-7">
+            <div className="space-y-2.5">
               {prd.risks.map((r, idx) => {
                 const focused = focusRiskIdx === idx;
                 return (
@@ -769,7 +769,7 @@ export const PrdRisksAndMetricsSection = memo(function PrdRisksAndMetricsSection
                       <div className="flex items-center gap-2 font-medium">
                         <span
                           className={`font-mono text-[10.5px] font-semibold ${
-                            isDay ? "text-[#1d4ed8]" : "text-sky-300"
+                            isDay ? "text-slate-700" : "text-slate-300"
                           }`}
                         >
                           R-{String(idx + 1).padStart(2, "0")}
@@ -777,10 +777,10 @@ export const PrdRisksAndMetricsSection = memo(function PrdRisksAndMetricsSection
                         <AlertTriangle
                           className={`h-3.5 w-3.5 shrink-0 ${
                             r.impact === "high"
-                              ? "text-rose-500"
+                              ? "text-slate-500"
                               : r.impact === "medium"
-                                ? "text-amber-500"
-                                : "text-emerald-500"
+                                ? "text-slate-500"
+                                : "text-slate-500"
                           }`}
                         />
                         <span className={isDay ? "text-[#0f172a]" : "text-white"}>{r.risk}</span>
@@ -789,15 +789,15 @@ export const PrdRisksAndMetricsSection = memo(function PrdRisksAndMetricsSection
                         className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] uppercase ${
                           r.impact === "high"
                             ? isDay
-                              ? "border-rose-200 bg-rose-50 text-rose-700"
-                              : "border-rose-400/30 bg-rose-500/14 text-rose-300"
+                              ? "border-rose-200 bg-rose-50 text-slate-700"
+                              : "border-rose-400/30 bg-rose-500/14 text-slate-300"
                             : r.impact === "medium"
                               ? isDay
-                                ? "border-amber-200 bg-amber-50 text-amber-700"
-                                : "border-amber-400/30 bg-amber-500/14 text-amber-300"
+                                ? "border-amber-200 bg-amber-50 text-slate-700"
+                                : "border-amber-400/30 bg-amber-500/14 text-slate-300"
                               : isDay
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                : "border-emerald-400/30 bg-emerald-500/14 text-emerald-300"
+                                ? "border-emerald-200 bg-emerald-50 text-slate-700"
+                                : "border-emerald-400/30 bg-emerald-500/14 text-slate-300"
                         }`}
                       >
                         impact: {r.impact}
