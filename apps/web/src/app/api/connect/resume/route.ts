@@ -68,29 +68,8 @@ export async function POST(req: Request) {
     const agentKey = CONNECT_AGENTS[parsed.data.agentKey] ? parsed.data.agentKey : "agy";
     const connectMode = inferConnectModeOnDisk(pfDir, parsed.data.connectMode);
 
-    let retriedTaskId = "";
-    if (parsed.data.retryTaskId) {
-      const stateFile = path.join(pfDir, "state.json");
-      if (fs.existsSync(stateFile)) {
-        try {
-          const previous = fs.readFileSync(stateFile, "utf8");
-          const stateObj = JSON.parse(previous) as {
-            tasks?: Record<string, { status?: string; note?: string; tries?: number }>;
-            consecFails?: number;
-          };
-          const entry = stateObj.tasks?.[parsed.data.retryTaskId];
-          if (entry) {
-            entry.status = "dikerjakan";
-            entry.note = `${entry.note ? entry.note + " | " : ""}Dibuka ulang untuk retry (${new Date().toISOString()})`;
-            stateObj.consecFails = 0;
-            install.retryState(previous, JSON.stringify(stateObj, null, 2) + "\n");
-            retriedTaskId = parsed.data.retryTaskId;
-          }
-        } catch {
-          // ignore if state.json cannot be parsed
-        }
-      }
-    }
+    const retriedTaskId = parsed.data.retryTaskId;
+    if (retriedTaskId) install.retry(retriedTaskId);
 
     const prepared = await prepareSafeResumeAndHandoffOnDisk({
       projectDir,

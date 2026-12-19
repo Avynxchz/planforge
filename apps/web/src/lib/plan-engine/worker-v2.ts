@@ -1,3 +1,5 @@
+import { reconcileEvidence, shouldRunFullHardGates, withProjectWriter } from "./worker-evidence.ts";
+import { WORKER_JOBS } from "./worker-jobs.ts";
 import { WORKER_GIT } from "./worker-git.ts";
 export { selectCommitFilesWithGuard } from "./worker-git.ts";
 import type { TaskBehavior } from "./schema.ts";
@@ -16,52 +18,14 @@ export function normalizeCommandKey(cmd: string): string {
     .toLowerCase();
 }
 
-export interface TaskGateTierInput {
-  id: string;
-  layer?: string;
-  milestone_ref?: string;
-}
-
-/**
- * Two-Tier Hard Gates policy:
- * - Full hard checks (including heavy `npm run build` / `output: "standalone"`):
- *   run on T-001 / scaffold, deploy layer, milestone-end tasks, the final task, or GILIRAN.
- * - Fast hard checks (`tsc --noEmit` + `npm test`, skipping redundant `npm run build`):
- *   run on intermediate tasks to avoid 90-150s build bottlenecks on every single step.
- */
-export function shouldRunFullHardGates(params: {
-  taskId: string;
-  isGiliran?: boolean;
-  tasks: TaskGateTierInput[];
-  twoTierEnabled?: boolean;
-}): boolean {
-  if (params.twoTierEnabled === false) return true;
-  if (params.isGiliran || /^GILIRAN-/i.test(params.taskId)) return true;
-
-  const list = params.tasks || [];
-  const idx = list.findIndex((t) => String(t.id || "").toUpperCase() === params.taskId.toUpperCase());
-  if (idx <= 0) return true; // T-001 / scaffold or unknown task -> full
-  if (idx === list.length - 1) return true; // final task -> full
-
-  const current = list[idx];
-  const layer = String(current.layer || "").toLowerCase();
-  if (layer === "scaffold" || layer === "deploy" || layer === "build") return true;
-
-  // Milestone boundary -> full build check
-  const next = list[idx + 1];
-  if (current.milestone_ref && next?.milestone_ref && current.milestone_ref !== next.milestone_ref) {
-    return true;
-  }
-
-  return false;
-}
+export { shouldRunFullHardGates, type TaskGateTierInput } from "./worker-evidence.ts";
 
 /**
  * Rewrites hardcoded localhost dev ports (e.g. :3000, -p 3000, --port 5173) in a task's
  * behavior spec to an isolated free ephemeral port so browser verification never collides
  * with the user's running dev server or zombie processes.
  */
-export const WORKER_V2_VERSION = "2.5.0";
+export const WORKER_V2_VERSION = "2.6.0";
 
 // Shared verbatim with the standalone supervisor; validates the declared report, not reviewer identity or truth.
 export const ADVERSARIAL_REPORT_VALIDATOR_SOURCE = "function validateAdversarialReport(verification) {\n  const rows = String(verification || \"\").split(String.fromCharCode(10)).map(line => line.trim()).filter(line => line.toLowerCase().startsWith(\"adversarial:\"));\n  if (rows.length !== 1) return \"adversarial: wajib tepat satu baris laporan JSON\";\n  let report;\n  try { report = JSON.parse(rows[0].slice(\"adversarial:\".length).trim()); }\n  catch { return \"adversarial: JSON verdict tidak valid\"; }\n  if (!report || typeof report !== \"object\" || Array.isArray(report)) return \"adversarial: verdict harus objek\";\n  if (![\"PASS\", \"REJECT\", \"BLOCKED\"].includes(report.status)) return \"adversarial: status tidak valid\";\n  if (report.status !== \"PASS\") return \"adversarial: \" + report.status + \" - selesaikan temuan/bukti wajib sebelum delivery\";\n  if (![\"standard\", \"deep\"].includes(report.risk) || ![\"self\", \"independent\"].includes(report.reviewer)) return \"adversarial: risk/reviewer tidak valid\";\n  if (report.risk === \"deep\" && report.reviewer !== \"independent\") return \"adversarial: DEEP memerlukan reviewer independen\";\n  if (report.critical !== 0 || report.high !== 0) return \"adversarial: temuan critical/high belum selesai\";\n  if (!Array.isArray(report.missing) || report.missing.length !== 0) return \"adversarial: bukti wajib masih kurang\";\n  if (!Array.isArray(report.evidence) || report.evidence.length === 0 || report.evidence.some(x => typeof x !== \"string\" || !x.trim())) return \"adversarial: referensi bukti wajib diisi\";\n  if (!Array.isArray(report.findings) || !Array.isArray(report.residual_risks)) return \"adversarial: findings/residual_risks wajib berupa array\";\n  return \"\";\n}";
@@ -258,8 +222,9 @@ function shortText(s, n = 220) {
   return t.length <= n ? t : t.slice(0, n - 1) + "...";
 }
 
+// Shell arguments can be case- and whitespace-sensitive.
 function normCmdKey(cmd) {
-  return String(cmd || "").trim().replace(/\\s+/g, " ").toLowerCase();
+  return String(cmd || "").trim();
 }
 
 function readJsonSafe(filePath, fallback) {
@@ -275,14 +240,19 @@ function readJsonSafe(filePath, fallback) {
 function writeJsonAtomic(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const payload = JSON.stringify(data, null, 2) + "\\n";
-  const tmp = filePath + ".tmp." + process.pid + "." + Date.now();
+  const tmp = filePath + ".tmp." + crypto.randomUUID();
   try {
-    fs.writeFileSync(tmp, payload, "utf8");
-    fs.renameSync(tmp, filePath);
-  } catch {
-    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
-    fs.writeFileSync(filePath, payload, "utf8");
-  }
+    fs.writeFileSync(tmp, payload, { flag: "wx" });
+    // Windows can transiently deny replacement while a reader closes its
+    // handle. Never fall back to overwriting a live record in place.
+    for (let retry = 0; ; retry++) {
+      try { fs.renameSync(tmp, filePath); break; }
+      catch (err) {
+        if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(err.code) || retry >= 5) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** retry);
+      }
+    }
+  } finally { fs.rmSync(tmp, { force: true }); }
 }
 
 function jobFilePath(root) {
@@ -306,21 +276,6 @@ function clearStickySnapshot(root, taskId) {
     delete map[taskId];
     try { writeJsonAtomic(file, map); } catch {}
   }
-}
-
-function shouldRunFullHardGates(ctx, taskId, isGiliran) {
-  const lim = (ctx.gates && ctx.gates.limits) || {};
-  if (lim.twoTierHardGates === false) return true;
-  if (isGiliran || /^GILIRAN-/i.test(String(taskId || ""))) return true;
-  const list = (ctx.plan && ctx.plan.tasks && ctx.plan.tasks.tasks) || [];
-  const idx = list.findIndex((t) => String(t.id || "").toUpperCase() === String(taskId || "").toUpperCase());
-  if (idx <= 0 || idx === list.length - 1) return true;
-  const cur = list[idx];
-  const layer = String(cur.layer || "").toLowerCase();
-  if (layer === "scaffold" || layer === "deploy" || layer === "build") return true;
-  const next = list[idx + 1];
-  if (cur.milestone_ref && next && next.milestone_ref && cur.milestone_ref !== next.milestone_ref) return true;
-  return false;
 }
 
 function findFreePort() {
@@ -734,33 +689,37 @@ async function runBehaviorIsolatedV2(ctx, root, task) {
 }
 
 ${WORKER_GIT}
+const withProjectWriter = ${withProjectWriter.toString()};
+const reconcileEvidence = ${reconcileEvidence.toString()};
+const shouldRunFullHardGates = ${shouldRunFullHardGates.toString()};
+${WORKER_JOBS}
 
 ${ADVERSARIAL_REPORT_VALIDATOR_SOURCE}
 
-async function executeVerifyJob(root, jobId) {
-  const jFile = jobFilePath(root);
-  const job = readJsonSafe(jFile, null);
-  if (!job || job.jobId !== jobId) {
-    process.exit(1);
-  }
-
-  const updateJob = (patch) => {
-    Object.assign(job, patch, { pid: process.pid, updatedAt: new Date().toISOString() });
-    writeJsonAtomic(jFile, job);
+function verificationGate(hard, ver, beh, task) {
+  return {
+    hard: hard.map(({ id, pass, blocking, metrics, deferred }) => ({ id, pass, blocking, metrics, deferred })),
+    verify: { pass: ver.ok, dilewati: !!ver.dilewati, hasil: ver.hasil, kurang: ver.kurang },
+    behavior: { pass: beh.ok, dilewati: !!beh.dilewati, wajib: !!task.behavior || (!!beh.wajib && task.ui !== false),
+      hasil: beh.hasil || [], kurang: beh.kurang || [], console: beh.console || [], requests: beh.requests || 0, ms: beh.ms || 0 },
+    at: new Date().toISOString()
   };
-  updateJob({ phase: "starting" });
+}
 
+function rejectTask(ctx, id, job, gate, reason) {
+  ctx.evidence.retire(id, "failed");
+  const s = ctx.state.tasks[id];
+  s.note = "ditolak worker: " + reason;
+  s.gate = gate;
+  s.evidence = { status: "failed", jobId: job.jobId, contract: ctx.evidence.contracts.get(id) };
+}
+
+async function executeVerifyJob(root, jobId) {
+  const updateJob = patch => locked(root, () => saveJob(root, ownedJob(root, jobId), patch));
   try {
-    const ctx = core.loadCtx(root);
+    const { ctx, job, delivery } = beginVerification(root, jobId);
     const cache = new Map();
     const { id, verification } = job;
-    const controls = controlState(root);
-    const delivery = prepareDelivery(ctx, job);
-    const ledgerConflict = (git, verified = true) => updateJob({
-      status: "failed", phase: "ledger", verified, git,
-      text: (verified ? "Verifikasi lulus." : "Verifikasi gagal.") + " Ledger berubah, hasil belum tersimpan. Git: " + git.status +
-        (git.sha ? " " + git.sha : "") + ". Periksa status dan ulangi verifikasi sebelum melanjutkan."
-    });
     const isGiliran = Boolean(ctx.state.giliran && (job.isGiliran || id === ctx.state.giliran.id));
 
     if (isGiliran) {
@@ -785,12 +744,13 @@ async function executeVerifyJob(root, jobId) {
       if (blok.length) kurang.push("gerbang keras merah: " + blok.map((b) => b.id + " -> " + shortText(b.out.replace(/\\s+/g, " "), 300)).join(" | "));
 
       const cek = [];
+      const failed = [];
       const tasks = (ctx.plan.tasks && ctx.plan.tasks.tasks) || [];
       const i = tasks.findIndex((x) => x.id === gl.from);
       const j = tasks.findIndex((x) => x.id === gl.to);
       const scoped = tasks.slice(Math.max(0, i), j + 1).filter((x) => {
         const st = ctx.state.tasks[x.id];
-        return st && st.status === "selesai";
+        return st && (st.status === "selesai" || gl.recheck?.includes(x.id));
       });
 
       if (!ctx.lewatiVerifikasi) {
@@ -800,43 +760,43 @@ async function executeVerifyJob(root, jobId) {
           const beh = await runBehaviorIsolatedV2(ctx, root, t);
           if (!ver.ok) kurang.push("verification " + t.id + " merah: " + shortText((ver.kurang || []).join(" · "), 300));
           if (!beh.ok) kurang.push("perilaku " + t.id + " merah: " + shortText((beh.kurang || []).join(" · "), 300));
+          if (!ver.ok || !beh.ok || blok.length) failed.push({ id: t.id, gate: verificationGate(hard, ver, beh, t) });
           cek.push(t.id + (ver.ok && beh.ok ? "=OK" : "=merah"));
         }
       }
 
       if (kurang.length) {
-        gl.tries = (gl.tries || 0) + 1;
-        gl.note = "ditolak worker: " + shortText(kurang.join(" · "), 600);
-        if (controlState(root).ledger !== controls.ledger) return ledgerConflict({ status: "ownership_conflict" }, false);
-        core.saveCtx(ctx);
-        core.log(ctx, gl.id + " mark_done lewat MCP v2: DITOLAK — " + kurang.join(" · "));
-        updateJob({
-          status: "rejected",
-          phase: "done",
-          text: "TOLAK " + gl.id + ": " + kurang.join(" · ") + "\\nBetulkan dulu, baru panggil mark_done lagi."
+        return publishResult(root, job, false, fresh => {
+          const turn = fresh.state.giliran;
+          turn.tries = (turn.tries || 0) + 1;
+          // A peer's contract change must neither mask a mandatory failure nor
+          // let an old result veto a different task certificate.
+          const matching = failed.filter(({ id }) =>
+            fresh.evidence.contracts.get(id) === ctx.evidence.contracts.get(id) &&
+            fresh.state.tasks[id]?.evidence?.jobId === ctx.state.tasks[id]?.evidence?.jobId);
+          turn.recheck = [...new Set([...(turn.recheck || []), ...matching.map(r => r.id)])];
+          turn.note = "ditolak worker: " + shortText(kurang.join(" · "), 600);
+          for (const result of matching) rejectTask(fresh, result.id, job, result.gate, turn.note);
+          core.log(fresh, id + " mark_done lewat MCP v2: DITOLAK - " + kurang.join(" · "));
+          return { status: "rejected", text: "TOLAK " + id + ": " + kurang.join(" · ") + "\\nBetulkan dulu, baru panggil mark_done lagi." };
         });
-        return;
       }
 
       updateJob({ phase: "commit", progress: "Menyimpan ledger & auto-commit Git..." });
-      ctx.state.lastFullMark = gl.to;
-      ctx.state.sinceFull = 0;
-      delete ctx.state.fullHalt;
-      ctx.state.history.push({ at: new Date().toISOString(), gate: gl.id, from: gl.from, to: gl.to, cek, out: shortText(v, 3000) });
-      const record = ctx.state.history.at(-1);
-      record.git = { status: "pending" };
-      delete ctx.state.giliran;
-      ctx.state.mcpCalls = (ctx.state.mcpCalls || 0) + 1;
-      const kommit = deliver(ctx, { id: gl.id, title: "audit/fix/refactor/performa " + gl.from + ".." + gl.to }, record, delivery, controls);
-      if (!kommit) return ledgerConflict(record.git);
-      core.log(ctx, gl.id + " mark_done lewat MCP v2: DITERIMA · cek ulang " + cek.join(","));
-      updateJob({
-        status: "done",
-        phase: "done",
-        git: record.git,
-        text: "ok, " + gl.id + " diterima — gerbang keras hijau, verification + perilaku dicek ulang worker v2: " + (cek.join(", ") || "-") + kommit + "\\nLanjut: panggil next_task."
+      const turn = { id, title: "audit/fix/refactor/performa " + gl.from + ".." + gl.to };
+      return publishSuccess(root, job, turn, delivery, (fresh, git) => {
+        const state = fresh.state;
+        state.lastFullMark = gl.to;
+        state.sinceFull = 0;
+        for (const entry of Object.values(state.tasks)) delete entry.pendingReview;
+        const record = { jobId, at: new Date().toISOString(), gate: id, from: gl.from, to: gl.to, cek, out: shortText(v, 3000) };
+        state.history.push(record);
+        delete state.giliran;
+        state.mcpCalls = (state.mcpCalls || 0) + 1;
+        const kommit = recordDelivery(fresh, turn, record, delivery, git);
+        core.log(fresh, id + " mark_done lewat MCP v2: DITERIMA · cek ulang " + cek.join(","));
+        return { status: "done", git, text: "ok, " + id + " diterima - gerbang keras hijau, verification + perilaku dicek ulang worker v2: " + (cek.join(", ") || "-") + kommit + "\\nLanjut: panggil next_task." };
       });
-      return;
     }
 
     // Standard task verification
@@ -859,7 +819,7 @@ async function executeVerifyJob(root, jobId) {
       if (!ds || ds.status !== "selesai") kurang.push("dependensi belum selesai: " + dep);
     }
 
-    const fullTier = shouldRunFullHardGates(ctx, id, false);
+    const fullTier = ctx.evidence.fullTiers.has(id);
     updateJob({
       phase: "hard_gates",
       progress: fullTier ? "Menjalankan gerbang keras penuh (build + tsc + test)..." : "Menjalankan gerbang cepat 2-tier (tsc + test)..."
@@ -878,78 +838,60 @@ async function executeVerifyJob(root, jobId) {
 
     const head = String(spawnSync("git", ["rev-parse", "--verify", "HEAD"], { cwd: root, encoding: "utf8", windowsHide: true }).stdout || "").trim();
     const files = core.changedFiles(root);
-    if (files && !files.length && !(head && s.git?.sha === head)) {
+    const priorHead = head && (s.git?.sha === head || ctx.state.history.some(h =>
+      h.task === id && h.previous?.evidence?.status === "verified" &&
+      h.previous?.git?.status === "committed" && h.previous.git.sha === head));
+    if (files && !files.length && !priorHead) {
       kurang.push("tidak ada file yang berubah (working tree bersih, HEAD pun bukan kommit " + id + ")");
     }
 
-    const gateVerify = { pass: ver.ok, dilewati: !!ver.dilewati, hasil: ver.hasil, kurang: ver.kurang };
-    const gateBehavior = {
-      pass: beh.ok,
-      dilewati: !!beh.dilewati,
-      wajib: !!beh.wajib,
-      hasil: beh.hasil || [],
-      kurang: beh.kurang || [],
-      console: beh.console || [],
-      requests: beh.requests || 0,
-      ms: beh.ms || 0
-    };
-
+    const gate = verificationGate(hard, ver, beh, task);
     if (kurang.length) {
-      s.note = "ditolak worker: " + kurang.join(" · ");
-      s.gate = { hard: hard.map((h) => ({ id: h.id, pass: h.pass, blocking: h.blocking, metrics: h.metrics })), verify: gateVerify, behavior: gateBehavior, at: new Date().toISOString() };
-      ctx.state.mcpCalls = (ctx.state.mcpCalls || 0) + 1;
-      if (controlState(root).ledger !== controls.ledger) return ledgerConflict({ status: "ownership_conflict" }, false);
-      core.saveCtx(ctx);
-      core.log(ctx, id + " mark_done lewat MCP v2: DITOLAK — " + kurang.join(" · "));
-      updateJob({
-        status: "rejected",
-        phase: "done",
-        text: "TOLAK " + id + ": " + kurang.join(" · ") + "\\nKerjakan dulu beneran, baru panggil mark_done lagi."
+      return publishResult(root, job, false, fresh => {
+        rejectTask(fresh, id, job, gate, kurang.join(" · "));
+        fresh.state.mcpCalls = (fresh.state.mcpCalls || 0) + 1;
+        core.log(fresh, id + " mark_done lewat MCP v2: DITOLAK - " + kurang.join(" · "));
+        return { status: "rejected", text: "TOLAK " + id + ": " + kurang.join(" · ") + "\\nKerjakan dulu beneran, baru panggil mark_done lagi." };
       });
-      return;
     }
 
     updateJob({ phase: "commit", progress: "Menyimpan ledger & auto-commit Git..." });
-    s.status = "selesai";
-    s.finishedAt = new Date().toISOString();
-    s.note =
-      "bukti: " + shortText(v, 200) +
-      " · gerbang " + hard.map((h) => h.id + (h.deferred ? "=2tier" : h.pass ? "=OK" : "=gagal")).join(",") +
-      " · verifikasi worker: " + shortText(core.ringkasVerifikasi(ver), 200) +
-      " · " + shortText(core.ringkasBehavior(beh), 200) +
-      (files?.length ? " · " + files.length + " file berubah" : "");
-    s.gate = { hard: hard.map((h) => ({ id: h.id, pass: h.pass, blocking: h.blocking, metrics: h.metrics })), light: [], verify: gateVerify, behavior: gateBehavior, at: new Date().toISOString() };
-    if (!sudah) {
-      ctx.state.doneTasks = (ctx.state.doneTasks || 0) + 1;
-      ctx.state.sinceFull = (ctx.state.sinceFull || 0) + 1;
-    }
-    if (!delivery.replayed) {
-      s.git = { status: "pending" };
-      delete s.commit;
-    }
-    ctx.state.consecFails = 0;
-    ctx.state.lastTask = id;
-    ctx.state.mcpCalls = (ctx.state.mcpCalls || 0) + 1;
-    const giliranBaru = sudah ? null : core.giliranJatuh(ctx, task);
-    const kommit = deliver(ctx, task, s, delivery, controls);
-    if (!kommit) return ledgerConflict(s.git);
-    core.log(ctx, id + " mark_done lewat MCP v2: DITERIMA (" + shortText(v, 120) + ")");
-
-    updateJob({
-      status: "done",
-      phase: "done",
-      git: s.git,
-      text:
-        "ok, " + id + " selesai — verifikasi worker v2 hijau (" + (fullTier ? "full tier" : "fast 2-tier") + "). " + s.note + kommit +
+    return publishSuccess(root, job, task, delivery, (fresh, git) => {
+      const state = fresh.state;
+      const s = state.tasks[id];
+      if (s.gate) fresh.evidence.retire(id, "superseded");
+      s.status = "selesai";
+      s.finishedAt = gate.at;
+      s.note =
+        "bukti: " + shortText(v, 200) +
+        " · gerbang " + hard.map(h => h.id + (h.deferred ? "=2tier" : h.pass ? "=OK" : "=gagal")).join(",") +
+        " · verifikasi worker: " + shortText(core.ringkasVerifikasi(ver), 200) +
+        " · " + shortText(core.ringkasBehavior(beh), 200) +
+        (files?.length ? " · " + files.length + " file berubah" : "");
+      s.gate = gate;
+      s.evidence = { status: "verified", jobId, contract: job.contract, seal: fresh.evidence.seal(id, s, jobId) };
+      if (!sudah) state.doneTasks++;
+      if (!sudah || ctx.state.tasks[id].pendingReview) {
+        state.sinceFull++;
+        s.pendingReview = true;
+      }
+      state.consecFails = 0;
+      state.lastTask = id;
+      state.mcpCalls = (state.mcpCalls || 0) + 1;
+      const giliranBaru = sudah ? null : core.giliranJatuh(fresh, task);
+      const kommit = recordDelivery(fresh, task, s, delivery, git);
+      core.log(fresh, id + " mark_done lewat MCP v2: DITERIMA (" + shortText(v, 120) + ")");
+      return { status: "done", git, text:
+        "ok, " + id + " selesai - verifikasi worker v2 hijau (" + (fullTier ? "full tier" : "fast 2-tier") + "). " + s.note + kommit +
         (giliranBaru
-          ? "\\nBERIKUTNYA: " + giliranBaru.id + " — gerbang penuh atas " + giliranBaru.from + ".." + giliranBaru.to + ". Panggil next_task untuk kartunya."
-          : "\\nLANJUT OTOMATIS: panggil next_task lagi sekarang sampai semua task selesai.")
+          ? "\\nBERIKUTNYA: " + giliranBaru.id + " - gerbang penuh atas " + giliranBaru.from + ".." + giliranBaru.to + ". Panggil next_task untuk kartunya."
+          : "\\nLANJUT OTOMATIS: panggil next_task lagi sekarang sampai semua task selesai.") };
     });
   } catch (err) {
-    updateJob({
-      status: "failed",
-      phase: "error",
-      text: "Worker v2 verify job error: " + (err instanceof Error ? err.message : String(err))
+    locked(root, () => {
+      const job = readControl(root, VERIFY_JOB_FILE, null);
+      if (job?.jobId === jobId && job.pid === process.pid && job.status === "running")
+        stopJob(root, job, String(err.message || err));
     });
   }
 }
@@ -959,8 +901,8 @@ function isPidAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    return err.code !== "ESRCH";
   }
 }
 
@@ -987,13 +929,17 @@ function listBlockedTaskIds(ctx) {
 function appendStatusDiagnostics(root, ctx, baseText) {
   const diskVer = readDiskWorkerVersion(root);
   const stale = Boolean(diskVer && diskVer !== WORKER_V2_VERSION);
-  const blockedIds = listBlockedTaskIds(ctx);
+  const blockedIds = halted(ctx) ? [] : listBlockedTaskIds(ctx);
   const lines = [
     baseText,
     "",
     "[Worker Diagnostics] aktif=v" + WORKER_V2_VERSION + " (PID " + process.pid + ") · disk=" + (diskVer ? "v" + diskVer : "tidak ditemukan") +
       (stale ? " · PERINGATAN: worker di RAM lebih lama dari file di disk! Reload Window saja belum tentu mengganti proses MCP — matikan proses PID " + process.pid + " atau toggle off/on MCP connector di IDE." : " · cocok")
   ];
+  for (const [id, entry] of Object.entries(ctx.state.tasks)) {
+    if (entry.evidence && entry.evidence.status !== "verified") lines.push(id + " - bukti: " + entry.evidence.status);
+  }
+  if (halted(ctx)) lines.push("BERHENTI: perlu keputusan manusia melalui giliran --ulang atau --lewati.");
   if (blockedIds.length > 0) {
     lines.push(
       "[Blocked Tasks] " + blockedIds.join(", ") + " berstatus terkendala/gagal. next_task berhenti sesuai kontrak, tetapi kamu bisa langsung panggil retry_blocked({ id: \\"" + blockedIds[0] + "\\" }) atau mark_done({ id: \\"" + blockedIds[0] + "\\", verification: \\"...\\" }) tanpa mengulang task yang sudah selesai."
@@ -1003,9 +949,16 @@ function appendStatusDiagnostics(root, ctx, baseText) {
 }
 
 function retryBlockedTaskOnDisk(root, taskId) {
+  return withLedger(root, (ctx, job) => {
+    if (halted(ctx) || job?.status === "running" || !listBlockedTaskIds(ctx).includes(taskId))
+      return { ok: false, message: "TOLAK: retry memerlukan task gagal/terkendala tanpa verifikasi aktif atau penghentian manusia." };
+    return retryBlocked(ctx, taskId);
+  });
+}
+
+function retryBlocked(ctx, taskId) {
   const id = String(taskId || "").trim();
   if (!id) return { ok: false, message: "Sebutkan ID task (mis. T-008)." };
-  const ctx = core.loadCtx(root);
   const task = ctx.plan.tasks.tasks.find((t) => t.id === id);
   if (!task) return { ok: false, message: "Task " + id + " tidak ditemukan di plan.json." };
   if (!ctx.state.tasks) ctx.state.tasks = {};
@@ -1064,7 +1017,7 @@ async function runDoctorV2(root, opts) {
       (verMatch ? " -> OK" : " -> STALE (Reload Window saja belum tentu mengganti proses lama — matikan PID " + process.pid + " lalu toggle off/on MCP connector di IDE)")
   );
 
-  const ctx = hasPlan ? core.loadCtx(root) : null;
+  const ctx = hasPlan ? withLedger(root, ctx => ctx) : null;
   const freePort = await findFreePort();
   if (!freePort) {
     checks.push("3. Server Dev & Port Dinamis: GAGAL (tidak bisa bind port ephemeral di 127.0.0.1)");
@@ -2217,8 +2170,36 @@ function enrichTaskRpcResponse(res, ctx, explicitTaskId) {
   return res;
 }
 
+function handleLedgerRpc(root, msg) {
+  return withLedger(root, (ctx, job) => {
+    const name = msg.params?.name;
+    const id = msg.params?.arguments?.id;
+    const stop = text => ({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }] } });
+    const failure = name === "mark_failed" || name === "mark_blocked";
+    if (name === "mark_done") return stop("TOLAK: gunakan verifikasi Supervisor.");
+    if (failure || name === "next_task") {
+      if (halted(ctx)) return stop("BERHENTI: perlu keputusan manusia melalui giliran --ulang atau --lewati.");
+      if (failure) {
+        if (!ctx.evidence.contracts.has(id) && !(name === "mark_failed" && ctx.state.giliran?.id === id && id))
+          return stop("TOLAK: task tidak ditemukan.");
+        if (ctx.state.giliran && id !== ctx.state.giliran.id) return stop("TOLAK: giliran masih terbuka.");
+        if (ctx.state.tasks[id]?.status === "selesai") ctx.evidence.retire(id, "reopened");
+      } else if (job?.status === "running") return stop(busyMessage(job));
+    }
+    const res = core.mcpHandle(msg, ctx, {});
+    if (failure) {
+      if (job?.status === "running") stopJob(root, job, name);
+      latestJob(loadLedger(root));
+    }
+    if (name === "next_task") rememberDispatch(ctx, res);
+    if (name === "next_task" || name === "get_task") enrichTaskRpcResponse(res, ctx, id || null);
+    if (name === "plan_status") return stop(appendStatusDiagnostics(root, ctx, res.result?.content?.[0]?.text || ""));
+    return res;
+  });
+}
+
 function runMcpV2(root) {
-  let ctx = core.loadCtx(root);
+  console.log = console.error;
   const send = (obj) => {
     if (!obj) return;
     process.stdout.write(JSON.stringify(obj) + "\\n");
@@ -2259,35 +2240,21 @@ function runMcpV2(root) {
       return send({ jsonrpc: "2.0", id: msg.id, result: { tools: toolsWithAnnotations } });
     }
 
-    // Refresh ledger from disk before tool execution (syncs with background verify jobs)
-    ctx = core.loadCtx(root);
-
     if (method === "tools/call" && P.name === "doctor") {
       const report = await runDoctorV2(root);
       return replyText(msg.id, report);
     }
 
-    if (method === "tools/call" && P.name === "plan_status") {
-      const res = core.mcpHandle(msg, ctx, {});
-      const baseText = (res && res.result && res.result.content && res.result.content[0] && res.result.content[0].text) || "";
-      return replyText(msg.id, appendStatusDiagnostics(root, ctx, baseText));
-    }
-
     if (method === "tools/call" && P.name === "retry_blocked") {
       const args = P.arguments || {};
       const retried = retryBlockedTaskOnDisk(root, args.id);
-      if (!retried.ok) return replyText(msg.id, retried.message);
-      if (!String(args.verification || "").trim()) {
-        return replyText(msg.id, retried.message);
-      }
-      // Fall through to mark_done execution when verification proof is provided
+      if (!retried.ok || !String(args.verification || "").trim()) return replyText(msg.id, retried.message);
       P.name = "mark_done";
-      ctx = core.loadCtx(root);
     }
 
     if (method === "tools/call" && P.name === "verify_status") {
       const args = P.arguments || {};
-      const job = readJsonSafe(jobFilePath(root), null);
+      const job = withLedger(root, (_, job) => job);
       if (!job || (args.jobId && job.jobId !== args.jobId)) {
         return replyText(msg.id, "Tidak ada job verifikasi dengan ID tersebut. Panggil plan_status untuk melihat posisi terbaru.");
       }
@@ -2306,106 +2273,21 @@ function runMcpV2(root) {
       return replyText(msg.id, job.text || ("Job " + job.jobId + " selesai dengan status: " + job.status));
     }
 
-    if (method === "tools/call" && P.name === "next_task") {
-      const res = core.mcpHandle(msg, ctx, {});
-      rememberDispatch(ctx, res);
-      enrichTaskRpcResponse(res, ctx, null);
-      const blockedIds = listBlockedTaskIds(ctx);
-      if (blockedIds.length > 0 && res && res.result && res.result.content && res.result.content[0]) {
-        const txt = String(res.result.content[0].text || "");
-        if (/terkendala|berhenti|blocked/i.test(txt)) {
-          res.result.content[0].text =
-            txt +
-            "\\n\\n[Jalur Retry/Resume] next_task berhenti sesuai kontrak agar task terkendala tidak dilewati. Setelah masalah dibereskan, panggil retry_blocked({ id: \\"" +
-            blockedIds[0] +
-            "\\" }) atau langsung mark_done({ id: \\"" +
-            blockedIds[0] +
-            "\\", verification: \\"<bukti>\\" }) tanpa mengulang task sebelumnya.";
-        }
-      }
-      return send(res);
-    }
-
-    if (method === "tools/call" && P.name === "get_task") {
-      const args = P.arguments || {};
-      const res = core.mcpHandle(msg, ctx, {});
-      enrichTaskRpcResponse(res, ctx, args.id || null);
-      return send(res);
-    }
-
     if (method === "tools/call" && P.name === "mark_done") {
-      const args = P.arguments || {};
-      if (args.id && ctx.state.tasks && ctx.state.tasks[args.id]) {
-        const curStatus = String(ctx.state.tasks[args.id].status || "").toLowerCase();
-        if (curStatus === "terkendala" || curStatus === "blocked" || curStatus === "gagal" || curStatus === "failed") {
-          retryBlockedTaskOnDisk(root, args.id);
-          ctx = core.loadCtx(root);
-        }
-      }
-      const existingJob = readJsonSafe(jobFilePath(root), null);
-      if (existingJob && existingJob.status === "running" && isPidAlive(existingJob.pid)) {
-        return replyText(
-          msg.id,
-          "Verifikasi masih berjalan untuk " + existingJob.id + " (jobId: " + existingJob.jobId + "). Panggil verify_status({ jobId: \\"" + existingJob.jobId + "\\" }) untuk menunggu hasil."
-        );
-      }
+      const { job: jobRecord, child, error } = admit(root, P.arguments || {}, true);
+      if (error) return replyText(msg.id, error);
+      const { jobId } = jobRecord;
 
-      const jobId = "vj_" + crypto.randomBytes(4).toString("hex");
-      const isGiliran = Boolean(ctx.state.giliran && args.id === ctx.state.giliran.id);
-      if (ctx.state.giliran && args.id !== ctx.state.giliran.id) {
-        return replyText(msg.id, "TOLAK " + args.id + ": " + ctx.state.giliran.id + " belum ditutup. Ambil lewat next_task dan kerjakan dulu.");
-      }
-
-      const jobRecord = {
-        jobId,
-        id: String(args.id || ""),
-        verification: String(args.verification || ""),
-        files: args.files,
-        isGiliran,
-        status: "running",
-        phase: "starting",
-        progress: "Memulai verifikasi worker v2...",
-        startedAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        pid: 0,
-        text: ""
-      };
-      writeJsonAtomic(jobFilePath(root), jobRecord);
-
-      const child = spawn(process.execPath, [SELF_PATH, "_verify-job", "--dir", root, "--job", jobId], {
-        cwd: root,
-        stdio: "ignore",
-        detached: true,
-        windowsHide: true
-      });
-      child.unref();
-
-      // Hybrid 25s race: fast tasks return synchronously in 1 call; heavy tasks return jobId cleanly!
-      const finishedInTime = await new Promise((resolve) => {
-        let settled = false;
-        const done = (val) => {
-          if (settled) return;
-          settled = true;
-          clearInterval(poll);
-          clearTimeout(timer);
-          resolve(val);
-        };
-        const poll = setInterval(() => {
-          const cur = readJsonSafe(jobFilePath(root), null);
-          if (cur && cur.jobId === jobId && cur.status !== "running") done(cur);
-        }, 250);
-        const timer = setTimeout(() => done(null), ASYNC_HANDOFF_MS);
-        child.once("exit", () => {
-          const cur = readJsonSafe(jobFilePath(root), null);
-          done(cur && cur.jobId === jobId ? cur : null);
-        });
+      // The detached child exits after writing the terminal record. Waiting
+      // for exit avoids polling the file while the child replaces it.
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, ASYNC_HANDOFF_MS);
+        child.once("exit", () => { clearTimeout(timer); resolve(); });
       });
 
-      if (finishedInTime && finishedInTime.status !== "running") {
-        return replyText(msg.id, finishedInTime.text);
-      }
-
-      const live = readJsonSafe(jobFilePath(root), jobRecord);
+      const live = withLedger(root, (_, job) => job);
+      if (live?.jobId !== jobId) return replyText(msg.id, "Verifikasi digantikan. Periksa plan_status.");
+      if (live.status !== "running") return replyText(msg.id, live.text);
       return replyText(
         msg.id,
         "STATUS: running · jobId: " + jobId + " · task: " + jobRecord.id + " · fase: " + (live.progress || live.phase) +
@@ -2413,7 +2295,7 @@ function runMcpV2(root) {
       );
     }
 
-    return send(core.mcpHandle(msg, ctx, {}));
+    return send(handleLedgerRpc(root, msg));
   }
 
   let buf = "";
@@ -2427,7 +2309,7 @@ function runMcpV2(root) {
       if (!line) continue;
       try {
         const msg = JSON.parse(line);
-        void handleMessage(msg);
+        void handleMessage(msg).catch(err => send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: String(err.message || err) } }));
       } catch (err) {
         send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "JSON tidak valid: " + String(err) } });
       }
@@ -2464,8 +2346,6 @@ async function runCliMode(root, rawSubArgs) {
     return report.layers.serverHandshake.ok ? 0 : 1;
   }
 
-  const ctx = core.loadCtx(root);
-
   const printRpc = (res) => {
     const text =
       (res && res.result && res.result.content && res.result.content[0] && res.result.content[0].text) ||
@@ -2476,9 +2356,7 @@ async function runCliMode(root, rawSubArgs) {
   };
 
   if (action === "status" || action === "plan_status") {
-    const res = core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "plan_status", arguments: {} } }, ctx, {});
-    const baseText = (res && res.result && res.result.content && res.result.content[0] && res.result.content[0].text) || "";
-    console.log(appendStatusDiagnostics(root, ctx, baseText));
+    printRpc(handleLedgerRpc(root, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "plan_status", arguments: {} } }));
     return 0;
   }
   if (action === "doctor") {
@@ -2493,30 +2371,27 @@ async function runCliMode(root, rawSubArgs) {
     return retried.ok ? 0 : 1;
   }
   if (action === "audit" || action === "audit_plan") {
-    const out = printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "audit_plan", arguments: {} } }, ctx, {}));
+    const out = printRpc(handleLedgerRpc(root, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "audit_plan", arguments: {} } }));
     return /\\b0 error\\b/i.test(out) ? 0 : 1;
   }
   if (action === "gates" || action === "gate_list") {
-    printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "gate_list", arguments: {} } }, ctx, {}));
+    printRpc(handleLedgerRpc(root, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "gate_list", arguments: {} } }));
     return 0;
   }
   if (action === "next" || action === "next_task") {
-    const res = core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "next_task", arguments: {} } }, ctx, {});
-    rememberDispatch(ctx, res);
-    enrichTaskRpcResponse(res, ctx, null);
+    const res = handleLedgerRpc(root, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "next_task", arguments: {} } });
     printRpc(res);
     return 0;
   }
   if (action === "get" || action === "get_task") {
     const id = subArgs[1] || getFlagValue(subArgs, "--id");
-    const res = core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_task", arguments: { id } } }, ctx, {});
-    enrichTaskRpcResponse(res, ctx, id || null);
+    const res = handleLedgerRpc(root, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_task", arguments: { id } } });
     printRpc(res);
     return 0;
   }
   if (action === "verify-status" || action === "verify_status") {
-    const jobId = subArgs[1] || getFlagValue(subArgs, "--job");
-    const job = readJsonSafe(jobFilePath(root), null);
+    const jobId = getFlagValue(subArgs, "--job") || subArgs[1];
+    const job = withLedger(root, (_, job) => job);
     if (!job || (jobId && job.jobId !== jobId)) {
       console.log("Tidak ada job verifikasi dengan ID tersebut.");
       return 0;
@@ -2534,47 +2409,25 @@ async function runCliMode(root, rawSubArgs) {
       console.error("Format: node worker.mjs cli done <TASK_ID|GILIRAN-n> --proof \\"<bukti verifikasi>\\"");
       return 1;
     }
-    if (ctx.state.giliran && id !== ctx.state.giliran.id) {
-      console.log("TOLAK " + id + ": " + ctx.state.giliran.id + " belum ditutup. Jalankan: node worker.mjs cli next");
-      return 1;
-    }
-    if (ctx.state.tasks && ctx.state.tasks[id]) {
-      const curSt = String(ctx.state.tasks[id].status || "").toLowerCase();
-      if (curSt === "terkendala" || curSt === "blocked" || curSt === "gagal" || curSt === "failed") {
-        retryBlockedTaskOnDisk(root, id);
-      }
-    }
-    const jobId = "vj_" + crypto.randomBytes(4).toString("hex");
-    const isGiliran = Boolean(ctx.state.giliran && id === ctx.state.giliran.id);
-    writeJsonAtomic(jobFilePath(root), {
-      jobId,
-      id: String(id),
-      verification: String(proof || ""),
-      files: subArgs.flatMap((arg, i) => arg === "--file" ? [subArgs[i + 1]] : []),
-      isGiliran,
-      status: "running",
-      phase: "starting",
-      progress: "Menjalankan verifikasi CLI worker v2...",
-      startedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      pid: process.pid,
-      text: ""
-    });
-    await executeVerifyJob(root, jobId);
-    const doneJob = readJsonSafe(jobFilePath(root), null);
-    console.log((doneJob && doneJob.text) || "Verifikasi selesai.");
-    return doneJob && doneJob.status === "done" ? 0 : 1;
+    const { job, error } = admit(root, { id, verification: proof,
+      files: subArgs.flatMap((arg, i) => arg === "--file" ? [subArgs[i + 1]] : []) }, false);
+    if (error) { console.log(error); return 1; }
+    await executeVerifyJob(root, job.jobId);
+    const result = withLedger(root, (_, job) => job);
+    if (result?.jobId !== job.jobId) { console.log("Verifikasi digantikan. Periksa status."); return 1; }
+    console.log(result.text);
+    return result.status === "done" ? 0 : 1;
   }
   if (action === "blocked" || action === "mark_blocked") {
     const id = subArgs[1] && !subArgs[1].startsWith("--") ? subArgs[1] : getFlagValue(subArgs, "--id");
     const reason = getFlagValue(subArgs, "--reason") || (subArgs[2] && !subArgs[2].startsWith("--") ? subArgs.slice(2).join(" ") : "");
-    printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "mark_blocked", arguments: { id, reason } } }, ctx, {}));
+    printRpc(handleLedgerRpc(root, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "mark_blocked", arguments: { id, reason } } }));
     return 0;
   }
   if (action === "failed" || action === "mark_failed") {
     const id = subArgs[1] && !subArgs[1].startsWith("--") ? subArgs[1] : getFlagValue(subArgs, "--id");
     const reason = getFlagValue(subArgs, "--reason") || (subArgs[2] && !subArgs[2].startsWith("--") ? subArgs.slice(2).join(" ") : "");
-    printRpc(core.mcpHandle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "mark_failed", arguments: { id, reason } } }, ctx, {}));
+    printRpc(handleLedgerRpc(root, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "mark_failed", arguments: { id, reason } } }));
     return 0;
   }
 
@@ -2602,21 +2455,27 @@ if (cmd === "_verify-job") {
   const dir = path.resolve(getFlagValue(cliArgs, "--dir") || core.findRoot(process.cwd()) || process.cwd());
   runMcpV2(dir);
 } else if (cmd === "doctor") {
-  const exitCode = await core.main(cliArgs);
-  const dir = path.resolve(getFlagValue(cliArgs, "--dir") || core.findRoot(process.cwd()) || process.cwd());
-  if (fs.existsSync(path.join(dir, ".planforge", "plan.json"))) {
+  const dir = core.resolveRoot(core.parseArgs(cliArgs));
+  const exitCode = dir ? withLedger(dir, () => core.main(cliArgs)) : core.main(cliArgs);
+  if (dir && fs.existsSync(path.join(dir, ".planforge", "plan.json"))) {
     const v2Report = await runDoctorV2(dir, { skipServerProbe: cliArgs.includes("--no-gates") });
     console.log("\\n[Worker v2 Doctor]\\n" + v2Report);
   }
   if (typeof exitCode === "number" && exitCode !== 0) process.exit(exitCode);
 } else {
-  // Do not let option ordering or the legacy runner bypass Supervisor ownership.
   const parsed = core.parseArgs(cliArgs);
   const [action, agent] = parsed._;
   const root = core.resolveRoot(parsed);
-  if (action === "mcp" || (action === "run" && root && !parsed["dry-run"] && core.loadCtx(root).gates.limits.autoCommit !== false)) {
-    console.error("Gunakan worker.mjs mcp atau cli next/cli done. Runner lama memerlukan limits.autoCommit=false.");
+  if (action === "mcp" || (action === "run" && !parsed["dry-run"])) {
+    console.error("Runner lama tidak mendukung bukti terikat. Gunakan worker.mjs mcp atau cli next/cli done.");
     process.exit(1);
+  }
+  if (action === "verify" || action === "verifikasi") {
+    if (!root || parsed["no-gates"] || parsed.cwd) {
+      console.error("Gunakan cli done di proyek dengan semua verifikasi aktif.");
+      process.exit(1);
+    }
+    process.exit(await runCliMode(root, ["done", agent || parsed.only || "", "--proof", "Verifikasi ulang oleh Supervisor"]));
   }
   if (action === "connect" && root && agent && !parsed.list) {
     const adapter = core.AGENT_ADAPTERS[agent];
@@ -2628,7 +2487,46 @@ if (cmd === "_verify-job") {
       }
     }
   }
-  const exitCode = await core.main(cliArgs);
+  const exitCode = !root || !action || ["init", "__browser", "embed", "setup-env"].includes(action)
+    ? core.main(cliArgs)
+    : withLedger(root, (ctx, job) => {
+      if (action === "giliran" && (parsed.ulang || parsed.lewati)) {
+        let g = ctx.state.giliran;
+        // A legacy runner may have stored only fullHalt. Restore its outstanding
+        // range for an explicit human decision, never for automatic completion.
+        const upto = ctx.state.fullHalt?.upto;
+        if (!g && upto && ctx.evidence.contracts.has(upto)) {
+          const steps = ctx.gates.reviews.filter(r => r.enabled && r.tier === "full").map(r => r.id);
+          g = { id: "GILIRAN-" + ((ctx.state.giliranKe || 0) + 1), langkah: steps,
+            from: ctx.state.lastFullMark || ctx.plan.tasks.tasks[0].id, to: upto, gagal: ctx.state.fullHalt.kenapa };
+        }
+        if (!g || (parsed.ulang && parsed.lewati) || (parsed.ulang || parsed.lewati) !== true ||
+            !/^GILIRAN-\\d+$/.test(g.id) || (parsed.ulang && !g.langkah?.length) ||
+            parsed._.length !== 1 || cliArgs.filter(a => a === "--ulang" || a === "--lewati").length !== 1 ||
+            Object.keys(parsed).some(k => !["_", "dir", "ulang", "lewati"].includes(k)) || job?.status === "running" ||
+            (ctx.state.fullHalt?.upto && ctx.state.fullHalt.upto !== g.to) ||
+            !ctx.evidence.contracts.has(g.from) || !ctx.evidence.contracts.has(g.to)) {
+          console.error("Keputusan giliran tidak valid.");
+          return 1;
+        }
+        if (!ctx.state.giliran) {
+          ctx.state.giliran = g;
+          ctx.state.giliranKe = (ctx.state.giliranKe || 0) + 1;
+          core.saveCtx(ctx);
+        }
+      }
+      if (["giliran", "reset", "pin"].includes(action)) {
+        if (job?.status === "running" || (halted(ctx) && action !== "giliran")) return 1;
+        if (action === "reset" && ctx.evidence.contracts.has(agent) && ctx.state.tasks[agent]?.gate) {
+          ctx.evidence.retire(agent, "reset");
+          core.saveCtx(ctx);
+        }
+        const code = core.main(cliArgs);
+        latestJob(loadLedger(root));
+        return code;
+      }
+      return core.main(cliArgs);
+    });
   if (typeof exitCode === "number" && exitCode !== 0) process.exit(exitCode);
 }
 `;

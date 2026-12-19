@@ -36,6 +36,8 @@ export function gitSummary(state: WorkerStateDisk) {
 }
 
 export interface LedgerTaskEntry {
+  evidence?: { status: string; jobId?: string; contract?: string; seal?: string };
+  pendingReview?: boolean;
   status?: string;
   tries?: number;
   gate?: LedgerGateObject | string | null;
@@ -47,6 +49,8 @@ export interface LedgerTaskEntry {
 }
 
 export interface WorkerHistoryEntry {
+  jobId?: string;
+  previous?: LedgerTaskEntry;
   at?: string;
   gate?: string;
   from?: string;
@@ -62,6 +66,7 @@ export interface WorkerHistoryEntry {
 }
 
 export interface WorkerStateDisk {
+  fullHalt?: unknown;
   runId?: string;
   startedAt?: string;
   runStartedAt?: string;
@@ -155,7 +160,7 @@ export function extractGateSummary(entry?: LedgerTaskEntry | null): MonitorTaskG
     hardTotal: hardList.length,
     verifyPass,
     behaviorPass,
-    finishedAt: entry?.finishedAt || gate?.at || null
+    finishedAt: entry?.finishedAt || (entry?.status === "selesai" && gate?.at) || null
   };
 }
 
@@ -391,13 +396,15 @@ export function buildMonitorActivityLog(
  */
 export function mergeDiskStatusesIntoTasks(
   tasksDoc: TasksDoc,
-  diskRows: Array<{ id: string; status: string }>
+  diskRows: Array<{ id: string; status: string; evidence?: string }>
 ): { updated: TasksDoc; changedCount: number } {
   if (!tasksDoc?.tasks?.length || !diskRows.length) {
     return { updated: tasksDoc, changedCount: 0 };
   }
   const byId = new Map<string, TaskItem["status"]>();
   for (const row of diskRows) {
+    // An empty Worker slot says nothing about manually reported planning progress.
+    if (row.evidence === "missing" && row.status === "belum mulai") continue;
     if (row?.id) {
       byId.set(row.id.trim().toUpperCase(), normalizeLedgerStatus(row.status));
     }

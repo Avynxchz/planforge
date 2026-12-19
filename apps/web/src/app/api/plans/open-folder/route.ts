@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { projectEvidence } from "@/lib/plan-engine/worker-evidence";
 import path from "node:path";
 import { and, desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -99,8 +100,10 @@ export async function POST(req: Request) {
     const stateFile = path.join(pfDir, "state.json");
     const diskState = safeReadJsonFile<WorkerStateDisk>(stateFile, {});
     if (bundle.tasks?.tasks.length && diskState.tasks) {
+      projectEvidence(projectDir, diskRaw, diskState);
       const statusRows = Object.entries(diskState.tasks).map(([id, entry]) => ({
         id,
+        evidence: entry?.evidence?.status || "missing",
         status: String(entry?.status || "belum mulai")
       }));
       bundle.tasks = mergeDiskStatusesIntoTasks(bundle.tasks, statusRows).updated;

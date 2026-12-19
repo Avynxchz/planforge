@@ -348,3 +348,51 @@ test("production reconnect and handoff preserve human instructions, config, snap
   assert.equal((await json("connect/local", local, "POST", 409)).file, "worker.mjs");
   assert.ok(read("worker.mjs").endsWith("// customized\n"));
 });
+
+test("Connect, Monitor, Resume and Handoff agree on manual, verified and retired evidence", async () => {
+  const projectDir = path.join(dir, "evidence");
+  fs.mkdirSync(projectDir);
+  const put = (name, body) => fs.writeFileSync(path.join(projectDir, name), body);
+  const ledger = () => JSON.parse(fs.readFileSync(path.join(projectDir, ".planforge/state.json"), "utf8"));
+  const cli = (...args) => execFileSync(process.execPath, ["worker.mjs", "cli", ...args], {
+    cwd: projectDir, encoding: "utf8", windowsHide: true
+  });
+  const docs = structuredClone(demo);
+  docs.tasks.tasks = docs.tasks.tasks.slice(0, 2).map((task, i) => ({
+    ...task, id: i ? "T-002" : "T-001", ui: false, behavior: undefined, layer: i ? "data" : "scaffold",
+    files_or_areas: ["code.js"], depends_on: i ? ["T-001"] : [], verification: "node check.cjs", status: "selesai"
+  }));
+  const gates = { ...defaultGatesConfig("codex"), hardChecks: [], fullGates: [] };
+  gates.limits.autoCommit = false;
+  const local = { projectDir, agentKey: "codex", connectMode: "cli-only", docs, gates };
+  const resume = { projectDir, agentKey: "codex", connectMode: "cli-only", optimizeAntiTimeout: false };
+  const handoff = { projectDir, targetAgentKey: "claude", targetConnectMode: "cli-only", optimizeAntiTimeout: false };
+  const monitor = () => json("monitor/status", { projectDir });
+  put("check.cjs", 'console.log("verified")');
+  await json("connect/local", local);
+  const initial = await monitor();
+  assert.equal(initial.kpi.done, 0);
+  assert.equal(initial.tasks[0].planningStatus, "selesai");
+  assert.equal((await json("connect/resume", resume)).progress.done, 0);
+  assert.match(cli("next"), /T-001/);
+  put("code.js", "task\n");
+  cli("done", "T-001", "--proof", "node check.cjs -> verified");
+  const verified = ledger().tasks["T-001"];
+  assert.equal(verified.status, "selesai");
+  assert.equal((await monitor()).kpi.done, 1);
+  assert.equal((await json("connect/resume", resume)).progress.done, 1);
+  await json("connect/resume", { ...resume, retryTaskId: "T-001" }, "POST", 409);
+  assert.deepEqual(ledger().tasks["T-001"], verified);
+  docs.tasks.tasks[0].acceptance_criteria.push("Verify a new acceptance condition");
+  await json("connect/local", local);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await json("connect/resume", resume);
+    assert.equal(result.progress.done, 0);
+    assert.equal(result.progress.nextTaskId, "T-001");
+    assert.equal((await json("connect/handoff", handoff)).progress.done, 0);
+    assert.equal((await monitor()).tasks[0].evidence, "invalidated");
+    assert.equal(ledger().tasks["T-001"].finishedAt, undefined);
+    assert.equal(ledger().history.filter(h => h.previous?.finishedAt === verified.finishedAt).length, 1);
+    assert.match(cli("status"), /selesai 0/);
+  }
+});

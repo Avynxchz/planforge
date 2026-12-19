@@ -151,7 +151,7 @@ function controlState(root) {
   return { ledger: hash("state.json"), policy: hash("gates.json"), plan: hash("plan.json"), snapshots: hash(SNAPSHOTS_FILE) };
 }
 
-function commitFiles(root, task, plan, expected) {
+function commitFiles(root, task, plan, expected, finish) {
   const { head, branch, files, hashes } = plan;
   const gitDir = git(root, ["rev-parse", "--absolute-git-dir"]).trimEnd();
   if (["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer"].some(f => fs.existsSync(path.join(gitDir, f)))) conflict();
@@ -160,6 +160,7 @@ function commitFiles(root, task, plan, expected) {
   const common = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trimEnd();
   const scratch = path.join(gitDir, "pf-commit-" + crypto.randomUUID());
   const isolated = path.join(scratch, "index");
+  const replacement = path.join(scratch, "replacement");
   const initial = head === "(initial)";
   const verify = () => {
     const now = repoState(root);
@@ -171,16 +172,17 @@ function commitFiles(root, task, plan, expected) {
     if (now.head !== head || now.branch !== branch ||
         files.some((f, i) => !["?", ".M", ".D"].includes(now.dirty[f]) || hashes[i] !== fileDigest(root, f))) conflict();
   };
-  // Reserve the real index using Git's lock convention. Prepare its replacement separately
-  // from the commit index so hooks and failed commits cannot stage the user's other work.
+  // Both indexes stay private through hooks. Killing a worker during a hook
+  // must not leave the user's real index locked.
   const exists = fs.lstatSync(index, { throwIfNoEntry: false });
   if (exists && (!exists.isFile() || exists.nlink !== 1)) conflict();
-  if (exists) fs.copyFileSync(index, lock, fs.constants.COPYFILE_EXCL);
-  else fs.closeSync(fs.openSync(lock, "wx"));
-  let published = false, created = false;
+  if (fs.lstatSync(lock, { throwIfNoEntry: false })) conflict();
+  let ownsLock = false, created = false;
   try {
     fs.mkdirSync(scratch);
     created = true;
+    if (exists) fs.copyFileSync(index, replacement, fs.constants.COPYFILE_EXCL);
+    const originalIndex = exists ? digest(fs.readFileSync(replacement)) : null;
     verify();
     git(root, ["read-tree", initial ? "--empty" : head], isolated);
     git(root, ["add", "-A", "--", ...files], isolated);
@@ -189,17 +191,16 @@ function commitFiles(root, task, plan, expected) {
     const entries = git(root, ["ls-files", "-s", "-z", "--", ...files], isolated);
     if (entries.split("\0").some(line => line && !/^100(644|755) /.test(line))) conflict();
     const tree = git(root, ["write-tree"], isolated).trim();
-    if (!exists) git(root, ["read-tree", initial ? "--empty" : head], lock);
+    if (!exists) git(root, ["read-tree", initial ? "--empty" : head], replacement);
     const removed = files.map((f, i) => hashes[i] === null ? "0 " + "0".repeat(tree.length) + "\t" + f + "\0" : "").join("");
     // Git can silently evict a staged descendant when adding a file at its parent.
     // Require every non-task path, blob, mode and stage to survive unchanged.
     const unrelated = idx => git(root, ["ls-files", "-s", "-z"], idx).split("\0")
       .filter(row => !files.includes(row.slice(row.indexOf("\t") + 1))).join("\0");
-    const originalIndex = exists ? digest(fs.readFileSync(index)) : null;
     const otherEntries = unrelated();
-    git(root, ["update-index", "-z", "--index-info"], lock, entries + removed);
-    if (unrelated(lock) !== otherEntries) conflict();
-    const preparedIndex = digest(fs.readFileSync(lock));
+    git(root, ["update-index", "-z", "--index-info"], replacement, entries + removed);
+    if (unrelated(replacement) !== otherEntries) conflict();
+    const preparedIndex = digest(fs.readFileSync(replacement));
     verify();
     // A pre-commit hook may add more files. Keep HEAD private as well as the
     // index until the resulting tree and parent have both been checked.
@@ -209,42 +210,37 @@ function commitFiles(root, task, plan, expected) {
     git(root, ["commit", "-m", subject], isolated, undefined, env);
     const [sha, actual, parent] = git(root, ["log", "-1", "--format=%H %T %P"], isolated, undefined, env).trim().split(" ");
     if (!sha || sha === head || actual !== tree || (parent || "") !== (initial ? "" : head)) throw Error("commit evidence");
-    verify();
-    if ((fs.existsSync(index) ? digest(fs.readFileSync(index)) : null) !== originalIndex ||
-        digest(fs.readFileSync(lock)) !== preparedIndex) conflict();
-    if (exists && !(fs.statSync(index).mode & 0o200)) throw Error("read-only index");
-    git(root, ["update-ref", "-m", "commit: " + subject, "HEAD", sha, initial ? "0".repeat(sha.length) : head]);
-    try {
-      fs.renameSync(lock, index);
-    } catch (err) {
-      // Undo only our own publication, never a newer HEAD.
-      try { git(root, initial ? ["update-ref", "-d", "HEAD", sha] : ["update-ref", "HEAD", head, sha]); }
-      catch { return { status: "partial", sha, files }; }
-      throw err;
-    }
-    published = true;
-    return { status: "committed", sha, files };
+    return finish(() => {
+      verify();
+      fs.copyFileSync(replacement, lock, fs.constants.COPYFILE_EXCL);
+      ownsLock = true;
+      const live = fs.lstatSync(index, { throwIfNoEntry: false });
+      if (live && (!live.isFile() || live.nlink !== 1)) conflict();
+      if ((fs.existsSync(index) ? digest(fs.readFileSync(index)) : null) !== originalIndex ||
+          digest(fs.readFileSync(lock)) !== preparedIndex) conflict();
+      if (exists && !(fs.statSync(index).mode & 0o200)) throw Error("read-only index");
+      git(root, ["update-ref", "-m", "commit: " + subject, "HEAD", sha, initial ? "0".repeat(sha.length) : head]);
+      try {
+        fs.renameSync(lock, index);
+      } catch (err) {
+        // Undo only our own publication, never a newer HEAD.
+        try { git(root, initial ? ["update-ref", "-d", "HEAD", sha] : ["update-ref", "HEAD", head, sha]); }
+        catch { return { status: "partial", sha, files }; }
+        throw err;
+      }
+      ownsLock = false;
+      return { status: "committed", sha, files };
+    });
   } finally {
     try {
-      if (!published) fs.rmSync(lock, { force: true });
+      if (ownsLock) fs.rmSync(lock, { force: true });
       if (created) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
     } catch { console.error("Git: periksa berkas sementara di " + gitDir); }
   }
 }
 
-function deliver(ctx, task, entry, plan, expected) {
-  if (controlState(ctx.root).ledger !== expected.ledger) {
-    entry.git = { status: "ownership_conflict" };
-    return null;
-  }
+function recordDelivery(ctx, task, entry, plan, result) {
   if (!plan.status) entry.gitClaim = { ...entry.gitClaim, ...Object.fromEntries(plan.files.map((f, i) => [f, plan.hashes[i]])) };
-  core.saveCtx(ctx);
-  expected.ledger = controlState(ctx.root).ledger;
-  let result = plan;
-  if (!plan.status) {
-    try { result = commitFiles(ctx.root, task, plan, expected); }
-    catch (e) { result = { status: ["disabled", "ownership_conflict"].includes(e.message) ? e.message : "failed" }; }
-  }
   entry.git = result;
   delete entry.commit;
   if (result.status === "committed") {
@@ -254,9 +250,6 @@ function deliver(ctx, task, entry, plan, expected) {
     delete entry.gitClaim;
     clearStickySnapshot(ctx.root, task.id);
   }
-  const unchanged = controlState(ctx.root).ledger === expected.ledger;
-  if (!unchanged) return null;
-  core.saveCtx(ctx);
   const message = "Git: " + result.status + (result.sha ? " " + result.sha + (result.replayed ? " (commit sebelumnya, tidak ada commit baru)" : "") : " (periksa git status dan diff sebelum melanjutkan)");
   core.log(ctx, "  " + task.id + " " + message);
   return " · " + message +

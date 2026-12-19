@@ -1,4 +1,5 @@
 import { ProjectConflict, type ProjectInstall } from "./project-install.ts";
+import { projectEvidence } from "./worker-evidence.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -229,7 +230,7 @@ export function analyzeDiskExecutionStoppage(opts: {
  * Shared disk preparation used by both `/api/connect/resume` and `/api/connect/handoff`:
  * optimizes `gates.json` anti-timeout guardrails, deduplicates `npm run build` on unfinished
  * UI tasks, safely refreshes stale local MCP workers, and extracts accurate remaining progress
- * WITHOUT touching `state.json` progress.
+ * from the evidence applicable to the proposed installation.
  */
 export async function prepareSafeResumeAndHandoffOnDisk(opts: {
   projectDir: string;
@@ -276,7 +277,8 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
     };
   }
 
-  const diskState = safeReadJsonFile<DiskStateWithGiliran>(stateFile, {});
+  const diskState: DiskStateWithGiliran = opts.install?.executionState() ?? safeReadJsonFile<DiskStateWithGiliran>(stateFile, {});
+  if (!opts.install) projectEvidence(opts.projectDir, diskPlan, diskState);
   const tasks: TaskItem[] = Array.isArray(diskPlan?.tasks?.tasks) ? diskPlan.tasks!.tasks : [];
   const ledgerTasks = diskState.tasks || {};
   const actionsApplied: string[] = [];
@@ -347,7 +349,7 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
     if (hasNpmTestScript && tasks.length > 0) {
       let optTasks = 0;
       tasks.forEach((t, idx) => {
-        const st = normalizeLedgerStatus(ledgerTasks[t.id]?.status || t.status, "belum mulai");
+        const st = normalizeLedgerStatus(ledgerTasks[t.id]?.status);
         if (st === "selesai" || idx === 0 || isScaffoldTask(t)) return;
         if (t.behavior && /^npm\s+run\s+build$/i.test(String(t.verification || "").trim())) {
           t.verification = "npm test";
@@ -380,11 +382,12 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
     }
   }
 
+  if (opts.install) Object.assign(diskState, opts.install.executionState());
   const resolvedRows = tasks.map((t) => ({
     id: t.id,
     title: t.title,
     layer: t.layer,
-    status: normalizeLedgerStatus(ledgerTasks[t.id]?.status || t.status, "belum mulai")
+    status: normalizeLedgerStatus(diskState.tasks?.[t.id]?.status)
   }));
   const done = resolvedRows.filter((r) => r.status === "selesai").length;
   const total = resolvedRows.length;
