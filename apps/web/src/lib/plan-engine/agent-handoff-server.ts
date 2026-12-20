@@ -135,6 +135,7 @@ function isPidAlive(pid?: number): boolean {
 }
 
 export function analyzeDiskExecutionStoppage(opts: {
+  reviewBlocked?: boolean;
   projectDir: string;
   diskState: DiskStateWithGiliran;
   verifyJob?: DiskVerifyJob | null;
@@ -210,6 +211,7 @@ export function analyzeDiskExecutionStoppage(opts: {
   );
 
   return classifyStoppageFromMetrics({
+    reviewBlocked: opts.reviewBlocked,
     workerProcess: opts.workerProcess,
     done: opts.done,
     inProgress: opts.inProgress,

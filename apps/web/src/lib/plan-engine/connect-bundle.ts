@@ -14,6 +14,7 @@ export interface HardCheckRule {
 }
 
 export interface FullGateRule {
+  independent?: boolean;
   id: string;
   label: string;
   enabled: boolean;
@@ -693,7 +694,7 @@ export function buildResumePromptV2(params: {
   const progressBits = [
     `${params.doneTasks}/${params.totalTasks} task selesai`,
     params.lastTask ? `terakhir ${params.lastTask}` : "",
-    params.giliranCount ? `${params.giliranCount} GILIRAN lulus` : ""
+    params.giliranCount ? `${params.giliranCount} GILIRAN tercatat` : ""
   ]
     .filter(Boolean)
     .join(" · ");

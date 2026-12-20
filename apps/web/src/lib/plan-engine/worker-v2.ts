@@ -12,10 +12,7 @@ import type { TaskBehavior } from "./schema.ts";
  */
 
 export function normalizeCommandKey(cmd: string): string {
-  return String(cmd || "")
-    .trim()
-    .replace(/\s+/g, " ")
-    .toLowerCase();
+  return String(cmd || "");
 }
 
 export { shouldRunFullHardGates, type TaskGateTierInput } from "./worker-evidence.ts";
@@ -25,10 +22,98 @@ export { shouldRunFullHardGates, type TaskGateTierInput } from "./worker-evidenc
  * behavior spec to an isolated free ephemeral port so browser verification never collides
  * with the user's running dev server or zombie processes.
  */
-export const WORKER_V2_VERSION = "2.6.0";
+export const WORKER_V2_VERSION = "2.7.0";
 
-// Shared verbatim with the standalone supervisor; validates the declared report, not reviewer identity or truth.
-export const ADVERSARIAL_REPORT_VALIDATOR_SOURCE = "function validateAdversarialReport(verification) {\n  const rows = String(verification || \"\").split(String.fromCharCode(10)).map(line => line.trim()).filter(line => line.toLowerCase().startsWith(\"adversarial:\"));\n  if (rows.length !== 1) return \"adversarial: wajib tepat satu baris laporan JSON\";\n  let report;\n  try { report = JSON.parse(rows[0].slice(\"adversarial:\".length).trim()); }\n  catch { return \"adversarial: JSON verdict tidak valid\"; }\n  if (!report || typeof report !== \"object\" || Array.isArray(report)) return \"adversarial: verdict harus objek\";\n  if (![\"PASS\", \"REJECT\", \"BLOCKED\"].includes(report.status)) return \"adversarial: status tidak valid\";\n  if (report.status !== \"PASS\") return \"adversarial: \" + report.status + \" - selesaikan temuan/bukti wajib sebelum delivery\";\n  if (![\"standard\", \"deep\"].includes(report.risk) || ![\"self\", \"independent\"].includes(report.reviewer)) return \"adversarial: risk/reviewer tidak valid\";\n  if (report.risk === \"deep\" && report.reviewer !== \"independent\") return \"adversarial: DEEP memerlukan reviewer independen\";\n  if (report.critical !== 0 || report.high !== 0) return \"adversarial: temuan critical/high belum selesai\";\n  if (!Array.isArray(report.missing) || report.missing.length !== 0) return \"adversarial: bukti wajib masih kurang\";\n  if (!Array.isArray(report.evidence) || report.evidence.length === 0 || report.evidence.some(x => typeof x !== \"string\" || !x.trim())) return \"adversarial: referensi bukti wajib diisi\";\n  if (!Array.isArray(report.findings) || !Array.isArray(report.residual_risks)) return \"adversarial: findings/residual_risks wajib berupa array\";\n  return \"\";\n}";
+export const ADVERSARIAL_REPORT_VALIDATOR_SOURCE = String.raw`
+// This is a declaration format. Only Supervisor commands and browser checks
+// are machine evidence. There is no trusted independent identity channel.
+function parseReport(json) {
+  const row = JSON.parse(json);
+  if (!row || typeof row !== "object" || Array.isArray(row)) throw Error("objek JSON wajib");
+  // The wire format is flat (scalars and string arrays). Reject duplicate
+  // keys, including escaped equivalents, before trusting JSON.parse's last value.
+  const keys = [...json.matchAll(/"(?:\\.|[^"\\])*"\s*(:)?/g)].filter(match => match[1]);
+  if (keys.length !== Object.keys(row).length) throw Error("kunci ganda atau objek bersarang");
+  return row;
+}
+
+function declarationError(row, adversarial) {
+  if (row.status !== "PASS") return ["REJECT", "BLOCKED"].includes(row.status) ? row.status : "status tidak valid";
+  const allowed = adversarial
+    ? ["status","evidence","risk","reviewer","critical","high","missing","findings","residual_risks"]
+    : ["status","evidence"];
+  if (Object.keys(row).some(k => !allowed.includes(k))) return "gunakan format ringkas pada kartu";
+  if (!Array.isArray(row.evidence) || !row.evidence.length || row.evidence.some(x => typeof x !== "string" || !x.trim()))
+    return "referensi bukti tidak memadai";
+  if (!adversarial) return "";
+  if (!["standard", "deep"].includes(row.risk) || !["self", "independent"].includes(row.reviewer)) return "risk/reviewer tidak valid";
+  if (row.risk === "deep") return "BLOCKED - identitas reviewer independen tidak dapat diautentikasi";
+  if (row.critical !== 0 || row.high !== 0) return "temuan critical/high belum selesai";
+  if (!Array.isArray(row.missing) || row.missing.length) return "bukti wajib masih kurang";
+  for (const list of [row.findings, row.residual_risks]) {
+    if (!Array.isArray(list) || list.some(x => typeof x !== "string" || !x.trim() ||
+        /\b(critical|high|P[01]|sev[- ]?[01]|REJECT(?:ED)?|BLOCKED)\b/i.test(x)))
+      return "temuan tidak valid atau critical/high";
+  }
+  if (row.findings.some(x => !/^(low|med|medium):\s*\S/i.test(x))) return "severity temuan tidak valid";
+  return "";
+}
+
+function corroborates(ref, command) {
+  if (!command?.pass || command.code !== 0) return false;
+  if (ref === command.cmd + " -> exit 0") return true;
+  const prefix = command.cmd + ": ";
+  const output = ref.slice(prefix.length).trim();
+  return ref.startsWith(prefix) && output && !/\b(BLOCKED|REJECT(?:ED)?|critical|high|P[01])\b/i.test(output) &&
+    command.out?.split(/\r?\n/).some(line => line.trim() === output);
+}
+
+function reviewErrors(ctx, v, candidate, commands) {
+  const errors = [];
+  const steps = ctx.state.giliran.langkah;
+  const lines = v.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  if (lines.shift() !== "candidate: " + candidate) errors.push("candidate tidak cocok, ambil ulang kartu");
+  if (!steps.length || new Set(steps).size !== steps.length || steps.length !== lines.length) errors.push("langkah tidak lengkap atau duplikat");
+  if (ctx.gates.reviews.some(r => r.enabled && r.tier === "full" && r.independent === true))
+    errors.push("BLOCKED - identitas reviewer independen tidak dapat diautentikasi");
+  steps.forEach((id, i) => {
+    const line = lines[i] || "";
+    if (!line.startsWith(id + ":")) return errors.push("laporan wajib berurutan: " + id);
+    try {
+      const row = parseReport(line.slice(id.length + 1));
+      const error = declarationError(row, id === "adversarial");
+      if (error) return errors.push(id + ": " + error);
+      // Match the declaration against a check actually executed in this job.
+      // This corroborates the reference, never the reviewer's identity.
+      if (!row.evidence.every(ref => commands.some(c => corroborates(ref, c))))
+        errors.push(id + ": bukti tidak cocok dengan cek ulang Worker");
+    } catch { errors.push(id + ": JSON tidak valid"); }
+  });
+  return errors;
+}
+
+function reviewCard(ctx) {
+  const turn = ctx.state.giliran;
+  const scope = turn.coverage.join(", ");
+  const token = ctx.evidence.candidate(jobContract(ctx, turn.id));
+  const full = ctx.gates.reviews.filter(r => r.enabled && r.tier === "full");
+  return [
+    turn.id + " - GILIRAN. Cakupan dan cek ulang wajib: " + (scope || "KOSONG - BLOCKED"),
+    ...full.map(r => "[" + r.id + "] " + String(r.prompt || "").replaceAll("{FROM}..{TO}", scope)
+      .replaceAll("{FROM}", turn.from).replaceAll("{TO}", turn.to)
+      .replace(/\s*(?:Reply JSON|Balas (?:HANYA )?JSON):\s*\{.*\}\s*$/i, "")),
+    "Jangan edit .planforge/. Jalankan tes proyek. Worker mengulang gerbang penuh, verification dan perilaku.",
+    "Setelah edit, ambil ulang kartu dan tinjau kandidat akhir. mark_done " + turn.id +
+      ": kirim HANYA baris candidate berikut lalu satu baris per langkah sesuai urutan.",
+    "candidate: " + token,
+    'Format tiap langkah: id: {"status":"PASS","evidence":["perintah -> exit 0"]}. Untuk adversarial gunakan format lengkap, awali findings dengan low: atau medium:.',
+    'Setiap bukti harus cocok dengan cek Worker: "perintah -> exit 0" atau "perintah: satu baris output".',
+    "Perintah verifikasi: " + [...new Set(ctx.plan.tasks.tasks.filter(t => turn.coverage.includes(t.id))
+      .flatMap(t => core.perintahVerifikasi(t).baris))].join(" | "),
+    "Laporan adalah deklarasi agen. REJECT/BLOCKED atau temuan critical/high terbuka menghentikan persetujuan. DEEP diblokir tanpa autentikasi independen.",
+    "Jika gagal setelah perbaikan, mark_failed lalu BERHENTI untuk keputusan manusia."
+  ].join("\n");
+}`;
 
 export interface ServerDiagnosticInfo {
   cmd: string;
@@ -115,7 +200,7 @@ export function rewriteBehaviorPort(
  * connected projects. Delegates core audit/connect/CLI to `.planforge/worker-core.mjs`
  * while adding all 5 Paket B upgrades:
  *   1. Async MCP verification (`mark_done` 25s hybrid race -> `jobId` + `verify_status` tool)
- *   2. Per-cycle command deduplication cache (prevents 2-3x redundant `npm test`)
+ *   2. One shared execution for identical adjacent hard and task checks
  *   3. Two-Tier Hard Gates (`tsc` + `test` per task; full `build` at scaffold/milestone/GILIRAN)
  *   4. Sticky `kotorAwal` snapshots + explicit ownership
  *   5. Dynamic free ephemeral port isolation for browser `runBehavior`
@@ -222,11 +307,6 @@ function shortText(s, n = 220) {
   return t.length <= n ? t : t.slice(0, n - 1) + "...";
 }
 
-// Shell arguments can be case- and whitespace-sensitive.
-function normCmdKey(cmd) {
-  return String(cmd || "").trim();
-}
-
 function readJsonSafe(filePath, fallback) {
   try {
     if (!fs.existsSync(filePath)) return fallback;
@@ -331,124 +411,79 @@ function rewriteBehaviorPort(behavior, freePort) {
   return cloned;
 }
 
-function runShellWithCache(cmd, cwd, cache, timeoutMs = 900000) {
-  const key = normCmdKey(cmd);
-  if (cache && cache.has(key)) {
-    const hit = cache.get(key);
-    return { ...hit, cached: true };
-  }
-  const t0 = Date.now();
-  const r = spawnSync(cmd, {
-    cwd,
-    shell: true,
-    encoding: "utf8",
-    timeout: timeoutMs,
-    maxBuffer: 16 * 1024 * 1024,
-    windowsHide: true
-  });
-  const out = [r.stdout || "", r.stderr || ""].filter(Boolean).join("\\n").trim();
-  const result = {
-    code: r.error ? 1 : (r.status == null ? 1 : r.status),
-    out: r.error ? String(r.error.message) + (out ? "\\n" + out : "") : out,
-    ms: Date.now() - t0,
-    cached: false
-  };
-  if (cache) cache.set(key, result);
-  return result;
-}
-
-function runHardGatesV2(ctx, root, fullTier, cache) {
+// Coalesce a single adjacent task check with the last hard command. Both
+// consumers share one invocation, cwd, environment and input snapshot. Never
+// look up an earlier result after another command, browser, task or job.
+function runHardGatesV2(ctx, root, fullTier, task) {
   core.pruneUnavailableGates(ctx, root);
-  const res = [];
-  const rules = (ctx.gates.hard || []).filter((x) => x && x.enabled && x.cmd);
-  for (const c of rules) {
-    if (!fullTier && c.id === "build") {
-      res.push({
-        id: c.id,
-        label: c.label,
-        pass: true,
-        code: 0,
-        blocking: c.blocking !== false,
-        ms: 0,
-        out: "(2-tier: build penuh dijalankan pada T-001, akhir milestone, & GILIRAN)",
-        metrics: [],
-        deferred: true
-      });
-      continue;
-    }
+  const rules = (ctx.gates.hard || []).filter(Boolean);
+  const last = rules.filter(c => c.enabled && (fullTier || c.id !== "build")).at(-1);
+  const cmds = task ? core.perintahVerifikasi(task).baris : [];
+  let shared;
+  const hard = rules.map(c => {
+    const blocking = c.blocking !== false;
+    const base = { id: c.id, blocking, metrics: [] };
+    const absent = (status, out) => {
+      core.log(ctx, "  gerbang " + c.id + ": " + status + " (" + out + ")");
+      return { ...base, status, pass: null, code: null, out, deferred: status === "deferred",
+        blocking: blocking && status !== "skipped" };
+    };
+    if (!c.enabled && !(c.autoOff && core.npmScriptNama(c.cmd))) return absent("skipped", "nonaktif");
+    if (!fullTier && c.id === "build") return absent("deferred", "2-tier, menunggu gerbang penuh");
+    if (!c.enabled || !c.cmd?.trim()) return absent("unavailable", "perintah atau skrip tidak tersedia");
     if (c.id === "tsc") {
-      const hasTsConfig = fs.existsSync(path.join(root, "tsconfig.json"));
-      const tscBin = path.join(root, "node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc");
-      const hasLocalTsc = fs.existsSync(tscBin);
-      if (!hasTsConfig || !hasLocalTsc) {
-        res.push({
-          id: c.id,
-          label: c.label,
-          pass: true,
-          code: 0,
-          blocking: c.blocking !== false,
-          ms: 0,
-          out: !hasTsConfig
-            ? "(tsc dilewati: belum ada tsconfig.json)"
-            : "(tsc dilewati: typescript lokal belum terpasang di node_modules)",
-          metrics: [],
-          deferred: true
-        });
-        continue;
-      }
+      if (!fs.existsSync(path.join(root, "tsconfig.json"))) return absent("unavailable", "tsconfig.json tidak ada");
+      const bin = path.join(root, "node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc");
+      if (!fs.existsSync(bin)) return absent("unavailable", "typescript lokal tidak ada");
     }
-    const effectiveCmd = c.id === "tsc" && /^npx\\s+tsc\\b/i.test(c.cmd)
-      ? c.cmd.replace(/^npx\\s+/i, "npx --no-install ")
-      : c.cmd;
-    const r = runShellWithCache(effectiveCmd, root, cache, 900000);
-    const bad = c.metrics ? core.metricProblems(r, c.metrics) : [];
-    const pass = r.code === 0 && !bad.length;
-    res.push({
-      id: c.id,
-      label: c.label,
-      pass,
-      code: r.code,
-      blocking: c.blocking !== false,
-      ms: r.ms,
-      out: shortText(r.out, 4000),
-      metrics: bad,
-      cached: r.cached
-    });
-    core.log(
-      ctx,
-      "  gerbang " + c.id + ": " + (pass ? "OK" : "GAGAL") + " (" + Math.round(r.ms / 1000) + "s" + (r.cached ? ", cache" : "") + ")"
-    );
-  }
-  return res;
+    const cmd = c.id === "tsc" && /^npx\\s+tsc\\b/i.test(c.cmd)
+      ? c.cmd.replace(/^npx\\s+/i, "npx --no-install ") : c.cmd;
+    const same = c === last && cmds.length === 1 && cmds[0] === cmd && !c.metrics && !core.bukanPerintah(cmd);
+    if (same && !process.env.PLANFORGE_VERIFY_TIMEOUT_MS) {
+      // Command output descriptors and timeout are observable by the task.
+      // Use the canonical task runner for both consumers, including when
+      // dedupe is disabled and the task will execute independently below.
+      const snapshot = () => {
+        try { return ctx.evidence.candidate(cmd, true); }
+        catch { return null; } // Unreadable input precludes reuse.
+      };
+      const before = ctx.gates.limits.dedupeCommands === false ? null : snapshot();
+      const row = core.runVerification(ctx, root, task).hasil[0];
+      const result = { ...base, ...row, status: row.pass ? "passed" : "failed" };
+      if (before && before === snapshot()) shared = result;
+      core.log(ctx, "  gerbang " + c.id + ": " + result.status + " (exit " + row.code + ")");
+      return result;
+    }
+    const t0 = Date.now();
+    const r = spawnSync(cmd, { cwd: root, shell: true, encoding: "utf8", timeout: 900000,
+      maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+    const code = r.error ? -1 : (r.status ?? -1);
+    const out = [r.error?.message, r.stdout, r.stderr].filter(Boolean).join("\\n").trim();
+    const metrics = c.metrics ? core.metricProblems({ code, out }, c.metrics) : [];
+    const pass = code === 0 && !metrics.length;
+    const result = { ...base, status: pass ? "passed" : "failed", cmd, pass, code, metrics,
+      out: shortText(out, 4000), ms: Date.now() - t0 };
+    core.log(ctx, "  gerbang " + c.id + ": " + result.status + " (exit " + code + ")");
+    return result;
+  });
+  return { hard, shared };
 }
 
-function runVerificationV2(ctx, root, task, cache) {
-  const parsed = core.perintahVerifikasi(task);
-  const cmds = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.baris) ? parsed.baris : []);
-  if (!cmds.length) return core.runVerification(ctx, root, task);
-  const allKnownInCache = cmds.every((c) => cache && cache.has(normCmdKey(c)));
-  if (!allKnownInCache) {
-    const res = core.runVerification(ctx, root, task);
-    if (cmds.length === 1 && cache && res && res.hasil && res.hasil[0]) {
-      cache.set(normCmdKey(cmds[0]), {
-        code: res.ok ? 0 : 1,
-        out: res.hasil[0].out || res.raw || "",
-        ms: res.hasil[0].ms || 0,
-        cached: false
-      });
-    }
-    return res;
+function runVerificationV2(ctx, root, task, shared) {
+  if (!shared) {
+    const ver = core.runVerification(ctx, root, task);
+    for (const row of ver.hasil) row.status = row.pass ? "passed" : "failed";
+    return ver;
   }
-  const hasil = [];
-  const kurang = [];
-  for (const cmd of cmds) {
-    const hit = cache.get(normCmdKey(cmd));
-    const pass = hit.code === 0;
-    hasil.push({ cmd, code: hit.code, pass, ok: pass, ms: 0, out: shortText(hit.out, 600), cached: true });
-    if (!pass) kurang.push("verification gagal (" + cmd + "): " + shortText(hit.out, 240));
-  }
-  core.log(ctx, "  verifikasi " + task.id + ": OK (dedup cache — sudah lulus di hardChecks)");
-  return { ok: !kurang.length, jalan: true, hasil, kurang, raw: hasil.map((h) => h.out).join("\\n") };
+  const { cmd, code, out, pass, id } = shared;
+  const hasil = [{ cmd, code, out, pass, cached: true, status: "reused", source: id, ms: 0 }];
+  core.log(ctx, "  verifikasi " + task.id + ": " + (pass ? "OK" : "GAGAL") + " (reused " + id + ", exit " + code + ")");
+  return { ok: pass, jalan: true, hasil, raw: out,
+    kurang: pass ? [] : ["verification gagal (exit " + code + "): " + shortText(out, 240)] };
+}
+
+function blockingChecks(hard) {
+  return hard.filter(h => h.blocking && !h.pass && !h.deferred);
 }
 
 async function probeHttpReady(url, timeoutMs = 1500) {
@@ -696,11 +731,28 @@ ${WORKER_JOBS}
 
 ${ADVERSARIAL_REPORT_VALIDATOR_SOURCE}
 
+// Follow the core cadence, but open the turn with explicit obligations. The
+// legacy opener also logs a positional range which can be reversed.
+function scheduleReview(ctx, task, failedId) {
+  const { plan, state, gates } = ctx;
+  const next = core.nextTask(plan, failedId
+    ? { tasks: { ...state.tasks, [failedId]: { status: "gagal" } } } : state);
+  if (next && !next.__blocked && (failedId ||
+      (state.sinceFull < (gates.limits.fullEvery || 6) &&
+       !(gates.limits.fullAtMilestoneEnd && next.milestone_ref && next.milestone_ref !== task.milestone_ref)))) return;
+  const list = plan.tasks.tasks.filter(t => state.tasks[t.id].pendingReview || ctx.evidence.skipped.has(t.id));
+  const turn = ctx.evidence.openReview(list.map(t => t.id));
+  if (turn) core.log(ctx, turn.id + " dibuka: cek ulang " + turn.coverage.join(", "));
+  return turn;
+}
+
 function verificationGate(hard, ver, beh, task) {
   return {
-    hard: hard.map(({ id, pass, blocking, metrics, deferred }) => ({ id, pass, blocking, metrics, deferred })),
-    verify: { pass: ver.ok, dilewati: !!ver.dilewati, hasil: ver.hasil, kurang: ver.kurang },
-    behavior: { pass: beh.ok, dilewati: !!beh.dilewati, wajib: !!task.behavior || (!!beh.wajib && task.ui !== false),
+    hard: hard.map(({ out, ...row }) => row),
+    verify: { status: ver.dilewati ? "skipped" : !ver.jalan ? "unavailable" : ver.ok ? "passed" : "failed",
+      pass: ver.dilewati ? null : ver.ok, dilewati: !!ver.dilewati, hasil: ver.hasil, kurang: ver.kurang },
+    behavior: { status: beh.dilewati ? "skipped" : beh.lingkungan ? "unavailable" : beh.ok ? "passed" : "failed",
+      pass: beh.dilewati || beh.lingkungan ? null : beh.ok, dilewati: !!beh.dilewati, wajib: !!task.behavior || (!!beh.wajib && task.ui !== false),
       hasil: beh.hasil || [], kurang: beh.kurang || [], console: beh.console || [], requests: beh.requests || 0, ms: beh.ms || 0 },
     at: new Date().toISOString()
   };
@@ -718,7 +770,6 @@ async function executeVerifyJob(root, jobId) {
   const updateJob = patch => locked(root, () => saveJob(root, ownedJob(root, jobId), patch));
   try {
     const { ctx, job, delivery } = beginVerification(root, jobId);
-    const cache = new Map();
     const { id, verification } = job;
     const isGiliran = Boolean(ctx.state.giliran && (job.isGiliran || id === ctx.state.giliran.id));
 
@@ -731,43 +782,40 @@ async function executeVerifyJob(root, jobId) {
       updateJob({ phase: "hard_gates", progress: "Menjalankan gerbang keras penuh (build + tsc + test)..." });
       const v = String(verification || "").trim();
       const kurang = [];
-      if (v.length < 12) kurang.push("verification terlalu pendek (" + v.length + " karakter)");
-      const absen = (gl.langkah || []).filter((stepId) => !new RegExp("(^|[^\\\\w-])" + stepId + "\\\\s*[:=]", "i").test(v));
-      if (absen.length) kurang.push("laporan tidak menyebut hasil langkah: " + absen.join(", "));
-      if ((gl.langkah || []).includes("adversarial")) {
-        const reviewError = validateAdversarialReport(v);
-        if (reviewError) kurang.push(reviewError);
-      }
-
-      const hard = runHardGatesV2(ctx, root, true, cache);
-      const blok = hard.filter((h) => !h.pass && h.blocking);
+      const ids = new Set(gl.coverage);
+      const scoped = ctx.plan.tasks.tasks.filter(t => ids.has(t.id));
+      if (!scoped.length || scoped.length !== gl.coverage.length || ctx.lewatiVerifikasi)
+        kurang.push("cakupan cek ulang kosong atau tidak lengkap");
+      const { hard, shared } = runHardGatesV2(ctx, root, true, scoped[0]);
+      const blok = blockingChecks(hard);
       if (blok.length) kurang.push("gerbang keras merah: " + blok.map((b) => b.id + " -> " + shortText(b.out.replace(/\\s+/g, " "), 300)).join(" | "));
 
       const cek = [];
       const failed = [];
-      const tasks = (ctx.plan.tasks && ctx.plan.tasks.tasks) || [];
-      const i = tasks.findIndex((x) => x.id === gl.from);
-      const j = tasks.findIndex((x) => x.id === gl.to);
-      const scoped = tasks.slice(Math.max(0, i), j + 1).filter((x) => {
-        const st = ctx.state.tasks[x.id];
-        return st && (st.status === "selesai" || gl.recheck?.includes(x.id));
-      });
-
+      const checks = {};
       if (!ctx.lewatiVerifikasi) {
         for (const t of scoped) {
-          updateJob({ phase: "reverify:" + t.id, progress: "Memverifikasi ulang " + t.id + " (dedup + dynamic port)..." });
-          const ver = runVerificationV2(ctx, root, t, cache);
+          updateJob({ phase: "reverify:" + t.id, progress: "Memverifikasi ulang " + t.id + "..." });
+          const ver = runVerificationV2(ctx, root, t, t === scoped[0] ? shared : undefined);
           const beh = await runBehaviorIsolatedV2(ctx, root, t);
           if (!ver.ok) kurang.push("verification " + t.id + " merah: " + shortText((ver.kurang || []).join(" · "), 300));
           if (!beh.ok) kurang.push("perilaku " + t.id + " merah: " + shortText((beh.kurang || []).join(" · "), 300));
-          if (!ver.ok || !beh.ok || blok.length) failed.push({ id: t.id, gate: verificationGate(hard, ver, beh, t) });
-          cek.push(t.id + (ver.ok && beh.ok ? "=OK" : "=merah"));
+          const gate = checks[t.id] = verificationGate(hard, ver, beh, t);
+          const ok = ver.ok && !ver.dilewati && beh.ok && !(gate.behavior.wajib && beh.dilewati) && !blok.length;
+          if (!ok) {
+            if (!kurang.length) kurang.push("cek wajib belum lulus: " + t.id);
+            failed.push({ id: t.id, gate });
+          }
+          cek.push(t.id + (ok ? "=OK" : "=merah"));
         }
       }
 
+      const commands = hard.concat(Object.values(checks).flatMap(g => g.verify.hasil));
+      kurang.push(...reviewErrors(ctx, v, job.candidate, commands));
       if (kurang.length) {
         return publishResult(root, job, false, fresh => {
           const turn = fresh.state.giliran;
+          turn.attempt = { jobId, contract: job.contract, candidate: job.candidate, cek, checks };
           turn.tries = (turn.tries || 0) + 1;
           // A peer's contract change must neither mask a mandatory failure nor
           // let an old result veto a different task certificate.
@@ -783,19 +831,20 @@ async function executeVerifyJob(root, jobId) {
       }
 
       updateJob({ phase: "commit", progress: "Menyimpan ledger & auto-commit Git..." });
-      const turn = { id, title: "audit/fix/refactor/performa " + gl.from + ".." + gl.to };
+      const turn = { id, title: "review " + gl.coverage.join(", ") };
       return publishSuccess(root, job, turn, delivery, (fresh, git) => {
         const state = fresh.state;
         state.lastFullMark = gl.to;
-        state.sinceFull = 0;
-        for (const entry of Object.values(state.tasks)) delete entry.pendingReview;
-        const record = { jobId, at: new Date().toISOString(), gate: id, from: gl.from, to: gl.to, cek, out: shortText(v, 3000) };
+        const record = { jobId, at: new Date().toISOString(), gate: id, from: gl.from, to: gl.to, cek, checks,
+          coverage: fresh.evidence.coverage(gl.coverage), candidate: job.candidate, contract: job.contract,
+          final: state.doneTasks === fresh.plan.tasks.tasks.length, assurance: "declared", out: v };
+        record.seal = fresh.evidence.reviewSeal(record);
         state.history.push(record);
         delete state.giliran;
         state.mcpCalls = (state.mcpCalls || 0) + 1;
         const kommit = recordDelivery(fresh, turn, record, delivery, git);
         core.log(fresh, id + " mark_done lewat MCP v2: DITERIMA · cek ulang " + cek.join(","));
-        return { status: "done", git, text: "ok, " + id + " diterima - gerbang keras hijau, verification + perilaku dicek ulang worker v2: " + (cek.join(", ") || "-") + kommit + "\\nLanjut: panggil next_task." };
+        return { status: "done", git, text: "ok, " + id + " diterima - deklarasi agen (independensi tidak diautentikasi), gerbang wajib lulus, verification + perilaku dicek ulang worker v2: " + (cek.join(", ") || "-") + kommit + "\\nLanjut: panggil next_task." };
       });
     }
 
@@ -819,17 +868,17 @@ async function executeVerifyJob(root, jobId) {
       if (!ds || ds.status !== "selesai") kurang.push("dependensi belum selesai: " + dep);
     }
 
-    const fullTier = ctx.evidence.fullTiers.has(id);
+    const fullTier = ctx.evidence.fullTiers.has(id) || tasks.every(t => t.id === id || ctx.state.tasks[t.id].status === "selesai");
     updateJob({
       phase: "hard_gates",
       progress: fullTier ? "Menjalankan gerbang keras penuh (build + tsc + test)..." : "Menjalankan gerbang cepat 2-tier (tsc + test)..."
     });
-    const hard = runHardGatesV2(ctx, root, fullTier, cache);
-    const blok = hard.filter((h) => !h.pass && h.blocking);
+    const { hard, shared } = runHardGatesV2(ctx, root, fullTier, task);
+    const blok = blockingChecks(hard);
     if (blok.length) kurang.push("gerbang keras masih merah: " + blok.map((b) => b.id + " -> " + shortText(b.out.replace(/\\s+/g, " "), 300)).join(" | "));
 
-    updateJob({ phase: "verification", progress: "Menjalankan verification task " + id + " (dedup cache)..." });
-    const ver = ctx.lewatiVerifikasi ? Object.assign({}, core.VERIF_DILEWATI) : runVerificationV2(ctx, root, task, cache);
+    updateJob({ phase: "verification", progress: "Menjalankan verification task " + id + "..." });
+    const ver = ctx.lewatiVerifikasi ? Object.assign({}, core.VERIF_DILEWATI) : runVerificationV2(ctx, root, task, shared);
     if (!ver.ok) kurang.push((ver.kurang || []).join(" · "));
 
     updateJob({ phase: "behavior", progress: "Menjalankan verifikasi browser terisolasi (dynamic port)..." });
@@ -846,6 +895,8 @@ async function executeVerifyJob(root, jobId) {
     }
 
     const gate = verificationGate(hard, ver, beh, task);
+    if (fullTier) gate.fullContract = ctx.evidence.hardContract;
+    if (ver.dilewati || (gate.behavior.wajib && beh.dilewati)) kurang.push("cek wajib dilewati");
     if (kurang.length) {
       return publishResult(root, job, false, fresh => {
         rejectTask(fresh, id, job, gate, kurang.join(" · "));
@@ -864,27 +915,25 @@ async function executeVerifyJob(root, jobId) {
       s.finishedAt = gate.at;
       s.note =
         "bukti: " + shortText(v, 200) +
-        " · gerbang " + hard.map(h => h.id + (h.deferred ? "=2tier" : h.pass ? "=OK" : "=gagal")).join(",") +
+        " · gerbang " + hard.map(h => h.id + "=" + h.status).join(",") +
         " · verifikasi worker: " + shortText(core.ringkasVerifikasi(ver), 200) +
         " · " + shortText(core.ringkasBehavior(beh), 200) +
         (files?.length ? " · " + files.length + " file berubah" : "");
       s.gate = gate;
       s.evidence = { status: "verified", jobId, contract: job.contract, seal: fresh.evidence.seal(id, s, jobId) };
       if (!sudah) state.doneTasks++;
-      if (!sudah || ctx.state.tasks[id].pendingReview) {
-        state.sinceFull++;
-        s.pendingReview = true;
-      }
+      state.sinceFull++;
+      s.pendingReview = true;
       state.consecFails = 0;
       state.lastTask = id;
       state.mcpCalls = (state.mcpCalls || 0) + 1;
-      const giliranBaru = sudah ? null : core.giliranJatuh(fresh, task);
+      const giliranBaru = scheduleReview(fresh, task);
       const kommit = recordDelivery(fresh, task, s, delivery, git);
       core.log(fresh, id + " mark_done lewat MCP v2: DITERIMA (" + shortText(v, 120) + ")");
       return { status: "done", git, text:
-        "ok, " + id + " selesai - verifikasi worker v2 hijau (" + (fullTier ? "full tier" : "fast 2-tier") + "). " + s.note + kommit +
+        "ok, " + id + " selesai - cek wajib tier ini lulus (" + (fullTier ? "full tier" : "fast 2-tier") + "). " + s.note + kommit +
         (giliranBaru
-          ? "\\nBERIKUTNYA: " + giliranBaru.id + " - gerbang penuh atas " + giliranBaru.from + ".." + giliranBaru.to + ". Panggil next_task untuk kartunya."
+          ? "\\nBERIKUTNYA: " + giliranBaru.id + " - panggil next_task untuk cakupan dan kandidat."
           : "\\nLANJUT OTOMATIS: panggil next_task lagi sekarang sampai semua task selesai.") };
     });
   } catch (err) {
@@ -927,6 +976,8 @@ function listBlockedTaskIds(ctx) {
 }
 
 function appendStatusDiagnostics(root, ctx, baseText) {
+  const turn = ctx.state.giliran;
+  if (turn?.coverage) baseText = baseText.replace(turn.from + ".." + turn.to, () => turn.coverage.join(", "));
   const diskVer = readDiskWorkerVersion(root);
   const stale = Boolean(diskVer && diskVer !== WORKER_V2_VERSION);
   const blockedIds = halted(ctx) ? [] : listBlockedTaskIds(ctx);
@@ -938,6 +989,8 @@ function appendStatusDiagnostics(root, ctx, baseText) {
   ];
   for (const [id, entry] of Object.entries(ctx.state.tasks)) {
     if (entry.evidence && entry.evidence.status !== "verified") lines.push(id + " - bukti: " + entry.evidence.status);
+    if (entry.pendingReview) lines.push(id + " - menunggu review penuh");
+    if (ctx.evidence.skipped.has(id)) lines.push(id + " - BLOCKED: review dilewati manusia, belum disetujui");
   }
   if (halted(ctx)) lines.push("BERHENTI: perlu keputusan manusia melalui giliran --ulang atau --lewati.");
   if (blockedIds.length > 0) {
@@ -2186,10 +2239,21 @@ function handleLedgerRpc(root, msg) {
         if (ctx.state.tasks[id]?.status === "selesai") ctx.evidence.retire(id, "reopened");
       } else if (job?.status === "running") return stop(busyMessage(job));
     }
+    // Include any closing turn in the same core save as the failed task.
+    const closing = name === "mark_failed" && !ctx.state.giliran && ctx.state.sinceFull > 0
+      ? scheduleReview(ctx, null, id) : null;
     const res = core.mcpHandle(msg, ctx, {});
+    if (closing) res.result.content[0].text += "\\nBERIKUTNYA: " + closing.id + ". Panggil next_task.";
+    if (name === "next_task" && ctx.evidence.skipped.size && !ctx.state.giliran &&
+        ctx.state.doneTasks === ctx.plan.tasks.tasks.length)
+      return stop("BERHENTI - BLOCKED: review dilewati manusia untuk " + [...ctx.evidence.skipped].join(", ") + ". Belum disetujui.");
     if (failure) {
       if (job?.status === "running") stopJob(root, job, name);
       latestJob(loadLedger(root));
+    }
+    if (ctx.state.giliran && !halted(ctx) && (name === "next_task" || (name === "get_task" && id === ctx.state.giliran.id)) &&
+        res.result?.content?.[0]?.text?.includes(ctx.state.giliran.id + ": GILIRAN")) {
+      res.result.content[0].text = reviewCard(ctx);
     }
     if (name === "next_task") rememberDispatch(ctx, res);
     if (name === "next_task" || name === "get_task") enrichTaskRpcResponse(res, ctx, id || null);
@@ -2401,6 +2465,22 @@ async function runCliMode(root, rawSubArgs) {
   }
   if (action === "done" || action === "mark_done") {
     const id = subArgs[1] && !subArgs[1].startsWith("--") ? subArgs[1] : getFlagValue(subArgs, "--id");
+    if (/^GILIRAN-/i.test(id)) {
+      let reports = 0;
+      const start = subArgs[1] === "--id" ? 3 : 2;
+      for (let i = start; i < subArgs.length; i++) {
+        const arg = subArgs[i];
+        if (arg === "--proof" || arg === "--verification" || arg === "--file") {
+          if (!subArgs[++i] || subArgs[i].startsWith("--")) return 1;
+          if (arg !== "--file") reports++;
+        } else if (i === 2 && !arg.startsWith("--")) reports++;
+        else return 1;
+      }
+      if (reports !== 1) {
+        console.error("TOLAK: gunakan tepat satu --proof untuk GILIRAN.");
+        return 1;
+      }
+    }
     const proof =
       getFlagValue(subArgs, "--proof") ||
       getFlagValue(subArgs, "--verification") ||
@@ -2505,9 +2585,26 @@ if (cmd === "_verify-job") {
             parsed._.length !== 1 || cliArgs.filter(a => a === "--ulang" || a === "--lewati").length !== 1 ||
             Object.keys(parsed).some(k => !["_", "dir", "ulang", "lewati"].includes(k)) || job?.status === "running" ||
             (ctx.state.fullHalt?.upto && ctx.state.fullHalt.upto !== g.to) ||
-            !ctx.evidence.contracts.has(g.from) || !ctx.evidence.contracts.has(g.to)) {
+            (parsed.ulang && (!ctx.evidence.contracts.has(g.from) || !ctx.evidence.contracts.has(g.to)))) {
           console.error("Keputusan giliran tidak valid.");
           return 1;
+        }
+        if (parsed.lewati) {
+          // A human waiver permits dispatch, never an approved review. Carry
+          // these obligations into the next scheduled turn.
+          const list = g.coverage || Object.keys(ctx.state.tasks).filter(id => ctx.state.tasks[id].pendingReview);
+          const record = { gate: g.id, at: new Date().toISOString(), from: g.from, to: g.to,
+            out: "DILEWATI manusia" + (g.gagal ? ": " + g.gagal : ""), assurance: "skipped",
+            contract: ctx.evidence.review(g.id, list), coverage: ctx.evidence.coverage(list) };
+          record.seal = ctx.evidence.reviewSeal(record);
+          ctx.state.history.push(record);
+          if (!ctx.state.giliran) ctx.state.giliranKe = (ctx.state.giliranKe || 0) + 1;
+          delete ctx.state.giliran;
+          delete ctx.state.fullHalt;
+          core.saveCtx(ctx);
+          core.log(ctx, g.id + " DILEWATI manusia, belum disetujui.");
+          latestJob(loadLedger(root));
+          return 0;
         }
         if (!ctx.state.giliran) {
           ctx.state.giliran = g;

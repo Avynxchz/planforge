@@ -5,7 +5,7 @@ const rule = z.object({ id: z.string().min(1), label: z.string().optional(), ena
 const checks = z.array(rule.extend({
   cmd: z.string(), blocking: z.boolean().default(true), metrics: z.record(z.number()).optional()
 }));
-const review = rule.extend({ prompt: z.string() });
+const review = rule.extend({ prompt: z.string(), independent: z.boolean().optional() });
 const cadence = z.number().int().positive().optional();
 const ceiling = z.number().nonnegative().nullable().optional();
 const gatesInput = z.object({
@@ -41,10 +41,11 @@ export function readGatesConfig(raw: unknown, agent = "agy"): GatesConfigV2 | nu
   const { fullEvery, ...limits } = g.limits ?? {};
   const light = g.reviews?.find(r => r.tier === "light" && r.id === "light");
   const extra = g.extraLightReviews ?? g.reviews?.filter(r => r.tier === "light" && r.id !== "light");
-  const editable = ({ id, label = id, enabled, prompt }: z.infer<typeof review>) => ({ id, label, enabled, prompt });
+  const editable = ({ id, label = id, enabled, prompt, independent }: z.infer<typeof review>) =>
+    ({ id, label, enabled, prompt, ...(independent !== undefined ? { independent } : {}) });
   const watch = g.watchlist && watchlistPrompt(g.watchlist);
   const full = g.fullGates ?? g.reviews?.filter(r => r.tier === "full" &&
-    !((r.id === "watch" || r.id === "watchlist") && r.prompt === watch && r.enabled === Boolean(watch)));
+    !(r.independent !== true && (r.id === "watch" || r.id === "watchlist") && r.prompt === watch && r.enabled === Boolean(watch)));
   return {
     agent: defaults.agent,
     autoScaleBudget: g.autoScaleBudget ?? !(g.hard || g.reviews),

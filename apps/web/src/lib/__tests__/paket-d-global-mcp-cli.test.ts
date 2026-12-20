@@ -475,7 +475,10 @@ test("paket D end-to-end: Zero-MCP CLI mode drives full status -> audit -> next 
     const before = readState();
     assert.equal(before.giliran.id, "GILIRAN-1");
     assert.equal(before.giliran.langkah.at(-1), "adversarial");
-    const steps = before.giliran.langkah.slice(0, -1).map((id: string) => id + ": {}");
+    const candidate = card.stdout.match(/candidate: [a-f0-9]{64}/)?.[0];
+    assert.ok(candidate, card.stdout);
+    const steps = [candidate, ...before.giliran.langkah.slice(0, -1).map((id: string) =>
+      id + ": " + JSON.stringify({ status: "PASS", evidence: ["npm test: TEST_OK"] }))];
     const review = (status: string) => {
       const report = {
         status, risk: "standard", reviewer: "self", critical: 0, high: 0,
@@ -490,6 +493,8 @@ test("paket D end-to-end: Zero-MCP CLI mode drives full status -> audit -> next 
     assert.equal(pending.giliran.id, before.giliran.id);
     assert.equal(pending.lastFullMark, before.lastFullMark);
     assert.equal(pending.sinceFull, before.sinceFull);
+    const empty = cli("done", "GILIRAN-1", "--proof", before.giliran.langkah.map((id: string) => id + ": {}").join("\n"));
+    assert.equal(empty.status, 1);
     const accepted = review("PASS");
     assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
     const after = readState();

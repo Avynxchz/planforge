@@ -21,12 +21,13 @@ function halted(ctx) {
 
 function jobContract(ctx, id) {
   const turn = ctx.state.giliran;
-  if (turn?.id === id) return ctx.evidence.review(turn.from, turn.to);
+  if (turn?.id === id) return ctx.evidence.review(id, turn.coverage || []);
   return ctx.evidence.contracts.get(id);
 }
 
 function reviewScope(ctx) {
-  return digest(JSON.stringify(ctx.state.giliran || null));
+  const turn = ctx.state.giliran;
+  return digest(JSON.stringify([turn?.id, turn?.dibuka, turn?.tries]));
 }
 
 function stopJob(root, job, reason) {
@@ -84,12 +85,17 @@ function admit(root, args, background) {
     if (existing?.status === "running") return { error: busyMessage(existing) };
     if (ctx.state.giliran && ctx.state.giliran.id !== id)
       return { error: "TOLAK " + id + ": " + ctx.state.giliran.id + " belum ditutup. Ambil lewat next_task." };
+    if (ctx.state.giliran && (typeof args.verification !== "string" ||
+        Object.keys(args).some(k => !["id", "verification", "files", "projectDir"].includes(k))))
+      return { error: "TOLAK: kirim satu laporan GILIRAN melalui verification." };
     const contract = jobContract(ctx, id);
     if (!contract) return { error: "TOLAK: task tidak ada di plan." };
     const jobId = "vj_" + crypto.randomBytes(16).toString("hex");
     const job = { jobId, id, verification: String(args.verification || ""), files: args.files,
+      hardContract: ctx.evidence.hardContract,
       priorJobId: ctx.state.tasks[id]?.status === "selesai" ? ctx.state.tasks[id].evidence.jobId : undefined,
       scope: ctx.state.giliran ? reviewScope(ctx) : undefined,
+      candidate: ctx.state.giliran ? ctx.evidence.candidate(contract) : undefined,
       isGiliran: !!ctx.state.giliran, contract, controls: controlState(root), rev: ctx.state.rev,
       status: "running", phase: "starting", startedAt: new Date().toISOString(), pid: process.pid };
     let child;
@@ -123,7 +129,11 @@ function beginVerification(root, jobId) {
     const job = ownedJob(root, jobId);
     const ctx = loadLedger(root);
     if (job.phase !== "starting" || halted(ctx) || job.contract !== jobContract(ctx, job.id) ||
+        job.hardContract !== ctx.evidence.hardContract ||
         job.controls.ledger !== controlState(root).ledger) throw Error("Kontrak atau ledger berubah");
+    if (job.isGiliran) {
+      job.challenged = ctx.state.giliran.coverage.map(id => [id, ctx.state.tasks[id].evidence?.jobId]);
+    }
     // Pin claimed bytes before the first gate. A cancellation or process death
     // must not authorize a retry to absorb edits made while gates were running.
     const delivery = prepareDelivery(ctx, job);
@@ -147,15 +157,18 @@ function publishResult(root, job, verified, apply) {
   return locked(root, () => {
     const current = ownedJob(root, job.jobId);
     const ctx = loadLedger(root);
-    const applicable = current.contract === job.contract && !halted(ctx) && job.contract === jobContract(ctx, job.id);
-    const unchanged = job.rev === ctx.state.rev && job.controls.ledger === controlState(root).ledger;
+    const applicable = current.contract === job.contract && !halted(ctx) && job.contract === jobContract(ctx, job.id) &&
+      job.hardContract === ctx.evidence.hardContract;
+    const unchanged = job.rev === ctx.state.rev && job.controls.ledger === controlState(root).ledger &&
+      (!job.isGiliran || !verified || (current.candidate === job.candidate && job.candidate === ctx.evidence.candidate(job.contract)));
     // A metadata-only revision cannot suppress a failed recheck. Apply just
     // the rejection to fresh state, never a stale ledger or a stale success.
     const challenged = job.isGiliran ? !halted(ctx) && job.scope === reviewScope(ctx) :
       applicable && job.priorJobId && ctx.state.tasks[job.id]?.evidence?.jobId === job.priorJobId;
     if (!(applicable && unchanged) && (verified || !challenged)) {
-      return saveJob(root, current, { status: "failed", phase: "ledger", verified: verified && applicable,
-        git: { status: "ownership_conflict" }, text: "Kontrak atau ledger berubah. Hasil belum tersimpan. Periksa status dan ulangi verifikasi." });
+      if (job.isGiliran && verified) delete current.challenged;
+      return saveJob(root, current, { status: "failed", phase: "ledger", verified: !job.isGiliran && verified && applicable,
+        git: { status: "ownership_conflict" }, text: "Kandidat, kontrak atau ledger berubah. Hasil belum tersimpan. Periksa output tes, ambil kartu baru dan ulangi verifikasi." });
     }
     if (!verified) {
       const entry = ctx.state.giliran || ctx.state.tasks[job.id];
@@ -165,7 +178,8 @@ function publishResult(root, job, verified, apply) {
       }
     }
     const patch = apply(ctx);
-    reconcileEvidence(root, ctx.plan, ctx.state, readControl(root, "gates.json", {}), fs, digest, shouldRunFullHardGates);
+    const policy = readControl(root, "gates.json", {});
+    reconcileEvidence(root, ctx.plan, ctx.state, policy, fs, digest, shouldRunFullHardGates);
     core.saveCtx(ctx);
     saveJob(root, current, { phase: "done", ...patch });
   });

@@ -55,7 +55,7 @@ export async function POST(req: Request) {
         const diskPlan = safeReadJsonFile<PlanBundle | null>(planFile, null);
         if (diskPlan) {
         const diskState = safeReadJsonFile<DiskStateWithGiliran>(stateFile, {});
-        projectEvidence(safePath.normalized, diskPlan, diskState);
+        const evidence = projectEvidence(safePath.normalized, diskPlan, diskState);
         const verifyJob = safeReadJsonFile<DiskVerifyJob | null>(path.join(pfDir, "verify-job.json"), null);
         const runLogText = fs.existsSync(runLogFile) ? fs.readFileSync(runLogFile, "utf8") : "";
 
@@ -108,6 +108,7 @@ export async function POST(req: Request) {
           bypassCache: parsed.data.forceProbe
         });
         const stoppage = analyzeDiskExecutionStoppage({
+          reviewBlocked: Boolean(diskState.fullHalt || diskState.giliran?.gagal || evidence.skipped.size),
           projectDir: safePath.normalized,
           diskState,
           verifyJob,

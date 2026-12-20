@@ -128,7 +128,8 @@ test("paket B helpers: 2-tier hard gates, dynamic behavior port rewrite, and sti
   assert.equal(shouldRunFullHardGates({ taskId: "T-005", tasks }), true, "Deploy/final task triggers full tier");
   assert.equal(shouldRunFullHardGates({ taskId: "GILIRAN-1", isGiliran: true, tasks }), true);
 
-  assert.equal(normalizeCommandKey("  npm   test  "), "npm test");
+  assert.notEqual(normalizeCommandKey('node case.cjs "A  B"'), normalizeCommandKey('node case.cjs "A B"'));
+  assert.notEqual(normalizeCommandKey("node case.cjs FAIL"), normalizeCommandKey("node case.cjs fail"));
 
   const rewritten = rewriteBehaviorPort(
     {

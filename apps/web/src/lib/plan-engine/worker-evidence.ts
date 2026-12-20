@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import type { PlanBundle } from "./schema.ts";
-import type { LedgerTaskEntry, WorkerStateDisk } from "./monitor-helpers.ts";
+import type { LedgerTaskEntry, WorkerHistoryEntry, WorkerStateDisk } from "./monitor-helpers.ts";
 
 // These functions are also embedded in the standalone Supervisor. Pass dependencies
 // explicitly so the production bundler cannot introduce references to its modules.
@@ -78,13 +78,13 @@ export function shouldRunFullHardGates(params: {
 
 interface Policy {
   hard?: Array<{ id: string; enabled?: boolean; blocking?: boolean; cmd?: string; metrics?: unknown; autoOff?: boolean }>;
-  reviews?: Array<{ id: string; tier?: string; enabled?: boolean; prompt?: string }>;
-  limits?: { twoTierHardGates?: boolean };
+  reviews?: Array<{ id: string; tier?: string; enabled?: boolean; prompt?: string; independent?: boolean }>;
+  limits?: { twoTierHardGates?: boolean; dedupeCommands?: boolean };
 }
 
 export function reconcileEvidence(
   root: string, plan: PlanBundle, state: WorkerStateDisk, policy: Policy,
-  io: typeof fs, digest: (value: string) => string, tier: typeof shouldRunFullHardGates
+  io: typeof fs, digest: (value: string | Buffer) => string, tier: typeof shouldRunFullHardGates
 ) {
   const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable) :
     value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) =>
@@ -109,13 +109,20 @@ export function reconcileEvidence(
     const name = words?.trim().split(/\s+/).find(w => !w.startsWith("-") && w !== "run");
     return name ? ["pre" + name, name, "post" + name].map(k => Object.hasOwn(scripts, k) ? scripts[k] : null) : null;
   }
-  const hard = rules.filter(h => h && (h.enabled || h.autoOff) && h.cmd).map(h => {
+  const hard = rules.filter(h => h && (h.enabled || h.autoOff)).map(h => {
     const tsc = h.id === "tsc" && io.existsSync(root + "/tsconfig.json") &&
       io.existsSync(root + "/node_modules/.bin/" + (process.platform === "win32" ? "tsc.cmd" : "tsc"));
     return { id: h.id, cmd: h.cmd, enabled: !!h.enabled, autoOff: !!h.autoOff,
-      blocking: h.blocking !== false, metrics: h.metrics, tsc, script: scriptFor(h.cmd!) };
+      blocking: h.blocking !== false, metrics: h.metrics, tsc, script: scriptFor(h.cmd || "") };
   });
-  const full = (policy.reviews || []).filter(r => r.enabled && r.tier === "full").map(r => [r.id, r.prompt]);
+  // The core supplies these full steps when reviews is absent. Keep the app
+  // projection and generated runner on the same legacy policy identity.
+  const full = policy.reviews?.filter(r => r.enabled && r.tier === "full") ??
+    ["audit", "fixbug", "refactor", "perf"].map(id => ({ id, inherited: true }));
+  const steps = full.map(r => r.id);
+  const dedupe = policy.limits?.dedupeCommands !== false;
+  const hardContract = hash([hard, dedupe]);
+  const reviewPolicy = hash(["review-v2", full, hardContract]);
   const prd = plan.prd;
   const shared = hash([prd?.non_functional, prd?.data_schema, prd?.local_storage_schema, prd?.api_contracts,
     prd?.architecture_summary, prd?.storage_mode, prd?.tech_stack, prd?.blueprint_sop]);
@@ -130,7 +137,7 @@ export function reconcileEvidence(
     const refs = task.requirement_refs?.length ? task.requirement_refs : milestone?.requirement_refs;
     const requirements = prd?.requirements?.filter(r => !refs?.length || refs.includes(r.id));
     const features = prd?.features?.filter(f => f.id === task.feature || f.name === task.feature);
-    contracts.set(task.id, hash(["task-v1", spec, requirements, features, shared, commands.map(scriptFor),
+    contracts.set(task.id, hash([dedupe ? "task-v1" : "task-no-reuse-v2", spec, requirements, features, shared, commands.map(scriptFor),
       milestone?.outcome, milestone?.exit_criteria, hard.filter(h => fullTier || h.id !== "build")]));
     if (!entries[task.id]) entries[task.id] = { status: "belum mulai", tries: 0 };
   });
@@ -146,7 +153,12 @@ export function reconcileEvidence(
     delete s.gate;
     delete s.commit;
     delete s.git;
-    if (s.pendingReview) state.sinceFull = Math.max(0, (state.sinceFull || 0) - 1);
+    if (s.pendingReview) {
+      state.sinceFull = Math.max(0, (state.sinceFull || 0) - 1);
+      const turn = state.giliran;
+      if (turn && !turn.coverage && !turn.gagal && !state.fullHalt)
+        turn.recheck = [...new Set([...(turn.recheck || []), id])];
+    }
     delete s.pendingReview;
     s.evidence = { status: reason };
     s.note = "Bukti verifikasi: " + reason + ". Jalankan verifikasi ulang.";
@@ -159,13 +171,18 @@ export function reconcileEvidence(
   // certificate it challenged. A newer publication is never affected.
   const jobFile = root + "/.planforge/verify-job.json";
   const last = io.existsSync(jobFile) ? JSON.parse(io.readFileSync(jobFile, "utf8")) : null;
-  if (last?.priorJobId && entries[last.id]?.evidence?.jobId === last.priorJobId) {
+  if (last?.priorJobId || (last?.isGiliran && last.id === state.giliran?.id && last.challenged)) {
     let interrupted = last.status === "failed" && !last.verified;
     if (last.status === "running" && last.pid > 0) {
       try { process.kill(last.pid, 0); }
       catch (err) { interrupted = (err as NodeJS.ErrnoException).code === "ESRCH"; }
     }
-    if (interrupted) retire(last.id, "interrupted");
+    if (interrupted) {
+      const challenged = last.isGiliran ? last.challenged : [[last.id, last.priorJobId]];
+      for (const [id, previous] of challenged) {
+        if (previous && entries[id]?.evidence?.jobId === previous) retire(id, "interrupted");
+      }
+    }
   }
   const current = new Set<string>();
   for (const [id, s] of Object.entries(entries)) {
@@ -181,8 +198,13 @@ export function reconcileEvidence(
     const done = ["selesai", "done"].includes(String(s.status).trim().toLowerCase());
     if (done && e?.status === "verified" && e.jobId && s.finishedAt && contracts.has(id) &&
         e.contract === contracts.get(id) && gate && gate.verify?.pass && !gate.verify.dilewati &&
-        gate.behavior?.pass && (!gate.behavior.wajib || !gate.behavior.dilewati) &&
-        gate.hard?.every(h => h.pass || h.blocking === false) && e.seal === seal(id, s, e.jobId)) {
+        (gate.behavior?.dilewati ? !gate.behavior.wajib : gate.behavior?.pass === true) &&
+        !gate.verify.hasil?.some(row => row.cached && row.status !== "reused") &&
+        (!gate.fullContract || gate.fullContract === hardContract) &&
+        gate.hard?.every(h => h.blocking === false || (h.pass === true && !h.deferred) ||
+          (h.id === "build" && h.status === "deferred" && !fullTiers.has(id))) &&
+        hard.every(h => !h.enabled || !h.blocking || gate.hard?.some(g => g.id === h.id && g.blocking !== false)) &&
+        e.seal === seal(id, s, e.jobId)) {
       current.add(id);
     } else if (done || e?.status === "verified" || s.finishedAt) {
       retire(id, e?.contract ? "invalidated" : "insufficient");
@@ -204,22 +226,107 @@ export function reconcileEvidence(
     }
   } while (changed);
   state.doneTasks = current.size;
-  function review(from?: string, to?: string) {
-    const start = tasks.findIndex(t => t.id === from);
-    const end = tasks.findIndex(t => t.id === to);
-    return hash([from, to, full, hard, tasks.slice(Math.max(0, start), end + 1).map(t => contracts.get(t.id))]);
+  // Bind each obligation to the exact task attempt. A later successful
+  // re-verification of the same contract creates a new obligation.
+  function coverage(list: string[]): [string, string, string][] {
+    return list.map(id => [id, contracts.get(id) || "", entries[id]?.evidence?.jobId || ""]);
+  }
+  function review(id: string, list: string[]) {
+    return hash([id, reviewPolicy, coverage(list)]);
+  }
+  function reviewSeal(h: WorkerHistoryEntry) {
+    return hash([h.jobId, h.gate, h.contract, h.coverage, h.candidate, h.cek, h.checks, h.out, h.assurance, h.final]);
+  }
+  // Read source bytes at review boundaries and only for a potential shared
+  // command. Dependency trees, Next output and runtime logs are outside the
+  // candidate. Include dist and coverage, which may contain execution inputs.
+  let tree: string | undefined;
+  function candidate(contract: string, refresh = false) {
+    if (tree && !refresh) return hash([contract, tree]);
+    const files: unknown[] = [];
+    function visit(dir: string) {
+      for (const name of io.readdirSync(root + "/" + dir).sort()) {
+        const rel = dir + name;
+        if (dir === ".planforge/" && !["SOP.md", "DESIGN.md", "worker-core.mjs"].includes(name)) continue;
+        if (name === ".git" || name === "node_modules" || rel === ".next") continue;
+        const file = root + "/" + rel;
+        const stat = io.lstatSync(file);
+        if (stat.isFile() && name.endsWith(".log") && !dir &&
+            !tasks.some(t => t.files_or_areas?.includes(name) || t.verification?.includes(name))) continue;
+        if (stat.isDirectory()) visit(rel + "/");
+        else if (stat.isFile()) files.push([rel, stat.mode, digest(io.readFileSync(file))]);
+        else throw Error("Input review tidak didukung: " + rel);
+      }
+    }
+    visit("");
+    tree = hash(files);
+    return hash([contract, tree]);
+  }
+  const covered = new Set<string>();
+  const skipped = new Set<string>();
+  const receipts = new Set<WorkerHistoryEntry>();
+  const complete = tasks.length > 0 && current.size === tasks.length;
+  for (const h of state.history || []) {
+    if (!h.gate || !h.coverage?.length || !h.seal ||
+        h.contract !== hash([h.gate, reviewPolicy, h.coverage]) || h.seal !== reviewSeal(h)) continue;
+    const waived = h.assurance === "skipped";
+    if (!waived && (!h.jobId || !h.candidate || h.assurance !== "declared" ||
+        !h.coverage.every(([id], i) => h.cek?.[i] === id + "=OK" && h.checks?.[id]))) continue;
+    receipts.add(h);
+    for (const [id, contract, job] of h.coverage) {
+      if (current.has(id) && contract === contracts.get(id) && job === entries[id].evidence?.jobId) {
+        covered.add(id);
+        if (waived) skipped.add(id);
+        else skipped.delete(id);
+      }
+    }
+  }
+  const pending = tasks.filter(t => current.has(t.id) && !covered.has(t.id)).map(t => t.id);
+  // If all work is complete but the final source has since changed, no
+  // positional range can identify which obligations the edit affected.
+  const latest = [...receipts].at(-1);
+  if (full.length && complete && !state.giliran && !pending.length && latest?.final && latest.candidate &&
+      latest.candidate !== candidate(latest.contract!)) pending.push(...current);
+  function openReview(list: string[]) {
+    if (!full.length || !list.length || state.giliran || state.fullHalt) return;
+    const n = state.giliranKe = (state.giliranKe || 0) + 1;
+    return state.giliran = { id: "GILIRAN-" + n, from: list[0], to: list[list.length - 1],
+      langkah: steps, dibuka: new Date().toISOString(), tries: 0, coverage: list };
+  }
+  if (complete) openReview(pending);
+  const turn = state.giliran;
+  const needed = new Set(pending);
+  if (turn) {
+    for (const id of [...skipped, ...(turn.recheck || []), ...(turn.coverage || [])]) needed.add(id);
+  }
+  if (turn && !state.fullHalt && !turn.gagal) {
+    turn.coverage = tasks.filter(t => needed.has(t.id)).map(t => t.id);
+    turn.langkah = steps;
+    if (turn.coverage.length) {
+      turn.from = turn.coverage[0];
+      turn.to = turn.coverage[turn.coverage.length - 1];
+    }
+  }
+  state.sinceFull = 0;
+  for (const id of current) {
+    if (full.length && needed.has(id)) {
+      entries[id].pendingReview = true;
+      state.sinceFull++;
+    } else delete entries[id].pendingReview;
   }
   function resultFor(job: { id: string; jobId: string; isGiliran?: boolean; contract?: string }) {
     if (!job.jobId || !job.contract) return;
     if (job.isGiliran) {
       const record = state.history?.find(h => h.jobId === job.jobId && h.gate === job.id);
-      return record && job.contract === review(record.from, record.to) ? record : undefined;
+      return record && receipts.has(record) && record.assurance === "declared" && !turn &&
+        job.contract === review(job.id, record.coverage!.map(([id]) => id)) &&
+        record.candidate === candidate(job.contract) ? record : undefined;
     }
     const entry = entries[job.id];
     return current.has(job.id) && entry.evidence?.jobId === job.jobId && contracts.get(job.id) === job.contract
       ? entry : undefined;
   }
-  return { contracts, fullTiers, seal, retire, review, resultFor };
+  return { contracts, fullTiers, hardContract, seal, retire, review, openReview, coverage, reviewSeal, candidate, skipped, resultFor };
 }
 
 export function projectEvidence(root: string, plan: PlanBundle, state: WorkerStateDisk, policy?: Policy) {

@@ -2,14 +2,18 @@ import type { TaskItem, TasksDoc } from "./schema";
 
 export interface LedgerHardGateEntry {
   id?: string;
-  pass?: boolean;
+  status?: "passed" | "failed" | "unavailable" | "deferred" | "skipped";
+  pass?: boolean | null;
+  deferred?: boolean;
+  code?: number | null;
   blocking?: boolean;
 }
 
 export interface LedgerGateObject {
+  fullContract?: string;
   hard?: LedgerHardGateEntry[];
-  verify?: { pass?: boolean; dilewati?: boolean };
-  behavior?: { pass?: boolean; dilewati?: boolean; wajib?: boolean };
+  verify?: { pass?: boolean | null; dilewati?: boolean; hasil?: { cached?: boolean; status?: string }[] };
+  behavior?: { pass?: boolean | null; dilewati?: boolean; wajib?: boolean };
   at?: string;
 }
 
@@ -49,6 +53,13 @@ export interface LedgerTaskEntry {
 }
 
 export interface WorkerHistoryEntry {
+  coverage?: [string, string, string][];
+  contract?: string;
+  candidate?: string;
+  seal?: string;
+  final?: boolean;
+  checks?: Record<string, LedgerGateObject>;
+  assurance?: string;
   jobId?: string;
   previous?: LedgerTaskEntry;
   at?: string;
@@ -66,6 +77,8 @@ export interface WorkerHistoryEntry {
 }
 
 export interface WorkerStateDisk {
+  giliran?: { id?: string; from?: string; to?: string; langkah?: string[]; gagal?: boolean | string;
+    recheck?: string[]; coverage?: string[]; dibuka?: string; diserahkan?: string; tries?: number } | null;
   fullHalt?: unknown;
   runId?: string;
   startedAt?: string;
@@ -146,7 +159,7 @@ export function resolveTaskAttempts(status: string, rawTries: unknown): number {
 export function extractGateSummary(entry?: LedgerTaskEntry | null): MonitorTaskGateSummary {
   const gate = entry && entry.gate && typeof entry.gate === "object" ? entry.gate : null;
   const hardList = Array.isArray(gate?.hard) ? gate.hard : [];
-  const hardPassed = hardList.filter((h) => h && h.pass === true).length;
+  const hardPassed = hardList.filter((h) => h && h.pass === true && !h.deferred).length;
   const verifyPass =
     gate?.verify && typeof gate.verify.pass === "boolean" && !gate.verify.dilewati
       ? gate.verify.pass
@@ -199,7 +212,7 @@ function formatClockLabel(iso?: string): string | undefined {
 
 function summarizeGiliranOutput(out?: string): string {
   const text = String(out || "").trim();
-  if (!text) return "Audit, perbaikan, refactor, dan cek performa lolos.";
+  if (!text) return "Tidak ada laporan review tersimpan.";
 
   const parts: string[] = [];
   const fixedMatch = /"fixed"\s*:\s*\[([^\]]*)\]/.exec(text);
@@ -320,7 +333,8 @@ export function buildMonitorActivityLog(
 
     if (h.gate) {
       const gateId = h.gate.toUpperCase();
-      const range = h.from && h.to ? `${h.from}..${h.to}` : h.from || h.to || "Full Gate";
+      const range = h.coverage?.map(([id]) => id).join(", ") ||
+        (h.from && h.to ? `${h.from}..${h.to}` : h.from || h.to || "Full Gate");
       const cekOk = Array.isArray(h.cek) ? h.cek.filter((c) => /=OK/i.test(c)).length : 0;
       const cekTotal = Array.isArray(h.cek) ? h.cek.length : 0;
       const badge = cekTotal > 0 ? `${range} · ${cekOk}/${cekTotal} OK` : range;
@@ -329,8 +343,9 @@ export function buildMonitorActivityLog(
         kind: "giliran",
         title: gateId,
         badge,
-        tone: cekTotal === 0 || cekOk === cekTotal ? "ok" : "warn",
-        detail: summarizeGiliranOutput(h.out),
+        tone: h.assurance === "declared" && cekTotal > 0 && cekOk === cekTotal ? "ok" : "warn",
+        detail: h.assurance === "declared" ? "Deklarasi agen dan cek ulang Worker. Independensi belum diautentikasi." :
+          summarizeGiliranOutput(h.out),
         commit: deliverySha(h, commitMap.get(gateId)),
         timeLabel: formatClockLabel(at),
         at,

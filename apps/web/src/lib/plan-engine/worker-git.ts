@@ -128,7 +128,7 @@ function prepareDelivery(ctx, job) {
     if (!Array.isArray(claims) || !claims.length || !claims.every(f => typeof f === "string")) conflict();
     const tasks = ctx.plan.tasks.tasks;
     const scope = ctx.state.giliran
-      ? tasks.slice(tasks.findIndex(t => t.id === entry.from), 1 + tasks.findIndex(t => t.id === entry.to))
+      ? tasks.filter(t => entry.coverage.includes(t.id))
       : tasks.filter(t => t.id === job.id);
     const areas = scope.flatMap(t => t.files_or_areas || []).map(f => String(f).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/(?:\*\*?)?$/, ""));
     if (!claims.every(f => areas.some(area => f === area || f.startsWith(area + "/")))) conflict();

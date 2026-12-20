@@ -395,4 +395,23 @@ test("Connect, Monitor, Resume and Handoff agree on manual, verified and retired
     assert.equal(ledger().history.filter(h => h.previous?.finishedAt === verified.finishedAt).length, 1);
     assert.match(cli("status"), /selesai 0/);
   }
+
+  gates.watchlist = [];
+  gates.fullGates = [{ id: "audit", label: "Audit", prompt: "Check persistence", enabled: true }];
+  await json("connect/local", local);
+  for (const id of ["T-001", "T-002"]) cli("done", id, "--proof", "node check.cjs -> verified");
+  const turn = ledger().giliran.id;
+  const pending = await monitor();
+  assert.equal(pending.pendingGiliranId, turn);
+  assert.notEqual(pending.stoppage.state, "completed");
+  const candidate = cli("next").match(/candidate: [0-9a-f]{64}/)?.[0];
+  assert.ok(candidate);
+  cli("done", turn, "--proof", candidate + '\naudit: {"status":"PASS","evidence":["node check.cjs -> exit 0"]}');
+  assert.deepEqual(ledger().history.at(-1).cek, ["T-001=OK", "T-002=OK"]);
+  assert.equal((await monitor()).stoppage.state, "completed");
+  put("code.js", "changed after review\n");
+  assert.notEqual((await monitor()).stoppage.state, "completed");
+  cli("status");
+  execFileSync(process.execPath, ["worker.mjs", "giliran", "--lewati"], { cwd: projectDir, windowsHide: true });
+  assert.notEqual((await monitor()).stoppage.state, "completed");
 });

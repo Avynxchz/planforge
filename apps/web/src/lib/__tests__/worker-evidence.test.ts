@@ -159,7 +159,7 @@ test("failed human-controlled turn cannot be closed by direct proof", t => {
   assert.equal(result.status, 1);
   assert.equal(p.run("giliran", "--ulang").status, 0);
   assert.equal(p.state().fullHalt, undefined);
-  p.cli("done", gl, "--proof", "audit: all steps checked");
+  p.cli("done", gl, "--proof", reviewProof(p));
 });
 
 test("paused A cannot overwrite rejected B after explicit failure and retry", async t => {
@@ -308,7 +308,7 @@ test("human halt cancels a running review and survives MCP, reset, retry and amb
   p.dispatch();
   p.cli(...done);
   const gl = p.state().giliran.id;
-  const review = ["done", gl, "--proof", "audit: tested all checks"];
+  const review = ["done", gl, "--proof", reviewProof(p)];
   const a = await p.pause(review);
   assert.match(p.rpc("mark_failed", { id: gl, reason: "human needed" }), /BERHENTI/);
   const halted = p.state();
@@ -328,6 +328,7 @@ test("human halt cancels a running review and survives MCP, reset, retry and amb
     assert.equal(p.state().giliran.id, gl);
   }
   fs.unlinkSync(p.file("fail"));
+  review[3] = reviewProof(p);
   p.cli(...review);
   assert.match(p.cli("next"), /T-001/);
 });
@@ -492,7 +493,7 @@ test("an unrelated contract edit cannot hide a failed mandatory review recheck",
   p.cli(...done);
   const gl = p.state().giliran;
   assert.equal(gl.to, id);
-  const a = await p.pause(["done", gl.id, "--proof", "audit: all checks tested"]);
+  const a = await p.pause(["done", gl.id, "--proof", reviewProof(p)]);
   plan.tasks.tasks[1].acceptance_criteria = ["other change"];
   p.save("plan", plan);
   p.put("fail", "");
@@ -503,4 +504,312 @@ test("an unrelated contract edit cannot hide a failed mandatory review recheck",
   assert.equal(p.state().tasks[id].finishedAt, undefined);
   assert.equal(p.state().doneTasks, 0);
   assert.deepEqual(p.state().giliran.recheck, [id]);
+});
+
+type Fixture = ReturnType<typeof project>;
+const audit = { tier: "full", enabled: true, id: "audit" };
+const report = { status: "PASS", evidence: ["node check.cjs -> exit 0"] };
+function reviewProof(p: Fixture, body: object = report) {
+  const card = p.cli("get", p.state().giliran.id);
+  const candidate = card.match(/candidate: ([a-f0-9]{64})/)?.[0];
+  assert.ok(candidate, card);
+  return [candidate, "audit: " + JSON.stringify(body)].join("\n");
+}
+function fourTasks(p: Fixture) {
+  const plan = p.read("plan");
+  for (const n of [2, 3, 4]) plan.tasks.tasks.push({ ...plan.tasks.tasks[0], id: "T-00" + n, depends_on: [id] });
+  p.save("plan", plan);
+}
+const check = { id: "test", enabled: true, cmd: "node check.cjs" };
+
+test("B2 deferred build and explicitly disabled checks have no success or exit code", t => {
+  const p = project(t);
+  fourTasks(p);
+  p.save("gates", { hard: [{ ...check, id: "build" }, { ...check, enabled: false }], reviews: [] });
+  p.cli(...done);
+  p.cli("done", "T-002", "--proof", proof);
+  const { hard, behavior } = p.state().tasks["T-002"].gate;
+  assert.deepEqual(hard.map((h: Record<string, unknown>) => [h.status, h.pass, h.code]),
+    [["deferred", null, null], ["skipped", null, null]]);
+  assert.equal(behavior.status, "skipped");
+  assert.equal(behavior.pass, null);
+});
+
+for (const rule of [{ ...check, id: "tsc" }, { ...check, cmd: "npm run missing" }]) {
+  test("B2 unavailable mandatory gate blocks final task " + rule.id, t => {
+    const p = project(t);
+    p.save("gates", { hard: [rule], reviews: [] });
+    const result = p.run("cli", ...done);
+    const gate = p.state().tasks[id].gate.hard[0];
+    assert.equal(result.status, 1, JSON.stringify(gate));
+    assert.equal(gate.status, "unavailable");
+    assert.equal(gate.pass, null);
+    assert.equal(p.state().doneTasks, 0);
+  });
+}
+
+test("B2 disabled dedupe executes twice", t => {
+  const p = project(t);
+  p.put("check.cjs", "require('node:fs').appendFileSync('runs', 'x')");
+  p.save("gates", { hard: [check], reviews: [], limits: { dedupeCommands: false } });
+  p.cli(...done);
+  assert.equal(fs.readFileSync(p.file("runs"), "utf8"), "xx");
+  assert.equal(p.state().tasks[id].gate.verify.hasil[0].status, "passed");
+});
+
+test("B2 reused failure never logs OK", t => {
+  const p = project(t);
+  p.save("gates", { hard: [check], reviews: [] });
+  p.put("fail", "");
+  assert.equal(p.run("cli", ...done).status, 1);
+  const log = fs.readFileSync(p.file(".planforge/RUN_LOG.md"), "utf8");
+  assert.doesNotMatch(log, /verifikasi .*OK/);
+  const gate = p.state().tasks[id].gate;
+  assert.equal(gate.hard[0].status, "failed");
+  assert.equal(gate.verify.hasil[0].status, "reused");
+  assert.equal(gate.verify.hasil[0].pass, false);
+  assert.equal(gate.verify.hasil[0].code, 2);
+});
+
+test("B2 a command that changes verification inputs breaks reuse", t => {
+  const p = project(t);
+  p.put("mutate.cjs", "require('node:fs').writeFileSync('fail','')");
+  p.save("gates", { hard: [check, { ...check, id: "prepare", cmd: "node mutate.cjs" }], reviews: [] });
+  assert.equal(p.run("cli", ...done).status, 1);
+  assert.equal(p.state().tasks[id].gate.verify.hasil[0].code, 2);
+});
+
+test("B2 out-of-order turns cover exactly the outstanding certificates", t => {
+  const p = project(t);
+  fourTasks(p);
+  p.save("gates", { hard: [], reviews: [audit], limits: { fullEvery: 3 } });
+  for (const task of [id, "T-002", "T-004"]) p.cli("done", task, "--proof", proof);
+  assert.match(p.cli("status"), /T-001, T-002, T-004/);
+  p.cli("done", "GILIRAN-1", "--proof", reviewProof(p));
+  assert.deepEqual(p.state().history.at(-1).cek, ["T-001=OK", "T-002=OK", "T-004=OK"]);
+  p.cli("done", "T-003", "--proof", proof);
+  p.cli("done", "GILIRAN-2", "--proof", reviewProof(p));
+  assert.deepEqual(p.state().history.at(-1).cek, ["T-003=OK"]);
+  assert.doesNotMatch(fs.readFileSync(p.file(".planforge/RUN_LOG.md"), "utf8"), /T-004\.\.T-003/);
+  assert.equal(p.state().history.at(-1).checks["T-003"].verify.hasil[0].code, 0);
+  p.cli("status");
+  assert.equal(p.state().giliran, undefined);
+});
+
+for (const body of [{}, { ...report, status: "BLOCKED" }, { ...report, status: "REJECT" },
+  { ...report, issues: [{ severity: "high", what: "lost data" }] }]) {
+  test("B2 ordinary review rejects " + JSON.stringify(body), t => {
+    const p = project(t);
+    p.save("gates", { hard: [], reviews: [audit] });
+    p.cli(...done);
+    const gl = p.state().giliran.id;
+    assert.equal(p.run("cli", "done", gl, "--proof", reviewProof(p, body)).status, 1);
+    assert.equal(p.state().giliran.id, gl);
+    assert.equal(p.state().tasks[id].pendingReview, true);
+  });
+}
+
+test("B2 last task in execution order runs full gates even with reviews disabled", t => {
+  const p = project(t);
+  fourTasks(p);
+  p.save("gates", { hard: [{ ...check, id: "build", cmd: "node build.cjs" }], reviews: [] });
+  p.put("build.cjs", "process.exit(0)");
+  for (const task of [id, "T-002", "T-004"]) p.cli("done", task, "--proof", proof);
+  p.put("build.cjs", "process.exit(3)");
+  assert.equal(p.run("cli", "done", "T-003", "--proof", proof).status, 1);
+  assert.equal(p.state().tasks["T-003"].gate.hard[0].code, 3);
+  assert.equal(p.state().doneTasks, 3);
+});
+
+test("B2 no scope cannot close an imported turn or authenticate historical green", t => {
+  const p = project(t);
+  p.save("gates", { hard: [], reviews: [audit] });
+  p.cli("status");
+  const state = p.state();
+  state.giliran = { id: "GILIRAN-2", from: id, to: id, langkah: ["audit"] };
+  state.history.push({ gate: "GILIRAN-1", jobId: "legacy", from: id, to: id, cek: [] });
+  p.save("state", state);
+  assert.equal(p.run("cli", "done", state.giliran.id, "--proof", reviewProof(p)).status, 1);
+  assert.deepEqual(p.state().history, state.history);
+  assert.deepEqual(p.state().giliran.coverage, []);
+});
+
+test("B2 candidate, policy and exact task attempt bind the review across reloads", t => {
+  const p = project(t);
+  const policy = { hard: [check], reviews: [audit], limits: { fullAtMilestoneEnd: false } };
+  p.save("gates", policy);
+  p.cli(...done);
+  const gl = p.state().giliran.id;
+  const old = reviewProof(p);
+  p.put("code.js", "new candidate\n");
+  const edited = reviewProof(p);
+  assert.notEqual(edited, old);
+  assert.equal(p.run("cli", "done", gl, "--proof", old).status, 1);
+  p.save("gates", { ...policy, reviews: [{ ...audit, prompt: "Review persistence" }] });
+  assert.equal(p.run("cli", "done", gl, "--proof", edited).status, 1);
+  const fresh = reviewProof(p);
+  p.cli("done", gl, "--proof", fresh);
+  const record = p.state().history.at(-1);
+  assert.equal(record.assurance, "declared");
+  assert.equal(record.checks[id].verify.hasil[0].status, "reused");
+  assert.equal(record.coverage[0][2], p.state().tasks[id].evidence.jobId);
+  p.put("code.js", "changed again\n");
+  assert.equal(p.run("cli", "verify-status").status, 1);
+  assert.deepEqual(p.state().giliran.coverage, [id]);
+  assert.deepEqual(p.state().history.at(-1), record);
+  p.cli("done", p.state().giliran.id, "--proof", reviewProof(p));
+  p.cli(...done);
+  assert.equal(p.state().tasks[id].pendingReview, true);
+  assert.notEqual(p.state().tasks[id].evidence.jobId, record.coverage[0][2]);
+  assert.equal(p.run("cli", "done", p.state().giliran.id, "--proof", fresh).status, 1);
+});
+
+test("B2 CLI and MCP reject duplicate verdicts, empty proofs and unsupported independence", t => {
+  const p = project(t);
+  p.save("gates", { hard: [], reviews: [audit, { ...audit, id: "adversarial" }] });
+  p.cli(...done);
+  const gl = p.state().giliran.id;
+  const base = reviewProof(p);
+  const declaration = { ...report, risk: "standard", reviewer: "independent", critical: 0, high: 0,
+    missing: [], findings: [], residual_risks: [] };
+  const line = (patch = {}) => "\nadversarial: " + JSON.stringify({ ...declaration, ...patch });
+  for (const v of [
+    base + line({ status: "REJECT" }), base + line({ status: "BLOCKED" }), base + line({ missing: ["runtime"] }),
+    base + line({ findings: ["HIGH: transaction loss"] }), base + line({ evidence: [""] }),
+    base + line({ risk: "deep" }), base + line({ verdict: "BLOCKED" }),
+    base + line({ evidence: ["node check.cjs: fabricated"] }), base + line({ evidence: ["npm test -> exit 0"] }),
+    base + line({ evidence: [...report.evidence, "node check.cjs -> exit 2"] }),
+    base + line({ findings: ["P0 data loss unresolved"] }),
+    base.replace('"PASS"', '"BLOCKED","status":"PASS"') + line(),
+    base.split("\n")[0] + "\naudit: {}" + line(), base + line() + "\nREJECT"
+  ]) {
+    const result = p.run("cli", "done", gl, "--proof", v);
+    assert.equal(result.status, 1, v + result.stdout);
+    assert.equal(p.state().giliran.id, gl);
+  }
+  const pass = base + line();
+  const reject = base + line({ status: "REJECT" });
+  for (const alias of ["--verification", "--proof"])
+    assert.equal(p.run("cli", "done", gl, "--proof", pass, alias, reject).status, 1);
+  assert.match(p.rpc("mark_done", { id: gl, verification: pass, proof: reject }), /TOLAK/);
+  assert.match(p.rpc("mark_done", { id: gl, verification: base + line({ risk: "deep" }) }), /BLOCKED/);
+  assert.match(p.rpc("mark_done", { id: gl, verification: base + line() }), /independensi tidak diautentikasi/);
+  assert.equal(p.state().history.at(-1).assurance, "declared");
+  p.save("gates", { hard: [], reviews: [{ ...audit, independent: true }] });
+  p.cli("status");
+  assert.equal(p.run("cli", "done", p.state().giliran.id, "--proof", reviewProof(p)).status, 1);
+  assert.match(p.job().text, /BLOCKED/);
+});
+
+test("B2 stale and competing reviews cannot publish success", async t => {
+  const p = project(t);
+  p.save("gates", { hard: [], reviews: [audit] });
+  p.cli(...done);
+  const gl = p.state().giliran.id;
+  const v = reviewProof(p);
+  const a = await p.pause(["done", gl, "--proof", v]);
+  assert.match(p.rpc("mark_done", { id: gl, verification: v }), new RegExp(p.job().jobId));
+  p.put("code.js", "edited during review");
+  assert.equal(await a.resume(), 1);
+  assert.equal(p.job().status, "failed");
+  assert.deepEqual(p.state().giliran.coverage, [id]);
+  assert.ok(!p.state().history.some((h: { gate?: string }) => h.gate === gl));
+});
+
+test("B2 interrupted rechecks retain coverage, never restore a challenged task on retry", async t => {
+  const p = project(t);
+  p.save("gates", { hard: [], reviews: [audit] });
+  p.cli(...done);
+  const gl = p.state().giliran.id;
+  const a = await p.pause(["done", gl, "--proof", reviewProof(p)]);
+  a.proc.kill();
+  await a.exit;
+  p.put("release", "");
+  assert.equal(p.run("cli", "verify-status").status, 1);
+  assert.equal(p.state().tasks[id].evidence.status, "interrupted");
+  assert.deepEqual(p.state().giliran.coverage, [id]);
+  p.cli("done", gl, "--proof", reviewProof(p));
+  assert.deepEqual(p.state().history.at(-1).cek, [id + "=OK"]);
+  assert.equal(p.state().doneTasks, 0);
+  assert.match(p.cli("next"), /T-001/);
+});
+
+test("B2 human skip releases dispatch but cannot certify review", t => {
+  const p = project(t);
+  fourTasks(p);
+  p.save("gates", { hard: [], reviews: [audit], limits: { fullEvery: 1 } });
+  p.cli(...done);
+  p.cli("failed", "GILIRAN-1", "--reason", "decision required");
+  assert.equal(p.run("giliran", "--lewati").status, 0);
+  assert.equal(p.state().history.at(-1).assurance, "skipped");
+  assert.match(p.cli("status"), /BLOCKED.*dilewati/);
+  assert.match(p.cli("next"), /T-002/);
+  p.cli("done", "T-002", "--proof", proof);
+  assert.deepEqual(p.state().giliran.coverage, [id, "T-002"]);
+});
+
+test("B2 shared command preserves the verification runner's file-backed stdout", t => {
+  const p = project(t);
+  p.put("check.cjs", "if(require('fs').fstatSync(1).isFile()) process.exit(4)");
+  for (const dedupeCommands of [true, false]) {
+    p.save("gates", { hard: [check], reviews: [], limits: { dedupeCommands } });
+    assert.equal(p.run("cli", ...done).status, 1);
+    const row = p.state().tasks[id].gate.verify.hasil[0];
+    assert.equal(row.code, 4);
+    assert.equal(Boolean(row.cached), dedupeCommands);
+  }
+});
+
+test("B2 a self-mutating check cannot lend its previous success", t => {
+  const p = project(t);
+  p.put("code.js", "ok");
+  p.put("check.cjs", "const fs=require('fs'); if(fs.readFileSync('code.js','utf8')!=='ok') process.exit(9); fs.writeFileSync('code.js','bad')");
+  p.save("gates", { hard: [check], reviews: [] });
+  assert.equal(p.run("cli", ...done).status, 1);
+  assert.equal(p.state().tasks[id].gate.hard[0].code, 0);
+  assert.equal(p.state().tasks[id].gate.verify.hasil[0].code, 9);
+});
+
+test("B2 implicit inputs and final human waivers prevent a stale approval", t => {
+  const p = project(t);
+  fs.mkdirSync(p.file("dist"));
+  p.put("dist/input.txt", "before");
+  p.put("check.cjs", "console.log(require('fs').readFileSync('dist/input.txt','utf8'))");
+  p.save("gates", { hard: [], reviews: [audit] });
+  p.cli(...done);
+  const v = reviewProof(p);
+  p.put("dist/input.txt", "after");
+  assert.equal(p.run("cli", "done", "GILIRAN-1", "--proof", v).status, 1);
+  assert.match(p.job().text, /candidate/);
+  assert.equal(p.run("giliran", "--lewati").status, 0);
+  assert.match(p.cli("next"), /BLOCKED/);
+});
+
+test("B2 app and Supervisor both keep inherited reviews pending on legacy green", t => {
+  const p = project(t);
+  p.save("gates", { hard: [] });
+  p.cli(...done);
+  const state = p.state();
+  delete state.giliran;
+  delete state.tasks[id].pendingReview;
+  state.history.push({ gate: "GILIRAN-1", from: id, to: id, cek: [id + "=OK"], out: "audit: {}" });
+  p.save("state", state);
+  projectEvidence(p.root, p.read("plan"), state);
+  p.cli("status");
+  assert.deepEqual(state.giliran.coverage, [id]);
+  assert.deepEqual(state.giliran.langkah, p.state().giliran.langkah);
+  assert.equal(state.tasks[id].pendingReview, true);
+});
+
+test("B2 a final failed task schedules review of the earlier completed task only", t => {
+  const p = project(t);
+  const plan = p.read("plan");
+  plan.tasks.tasks.push({ ...plan.tasks.tasks[0], id: "T-002" });
+  p.save("plan", plan);
+  p.save("gates", { hard: [], reviews: [audit] });
+  p.cli(...done);
+  p.cli("failed", "T-002", "--reason", "failure");
+  assert.deepEqual(p.state().giliran.coverage, [id]);
+  p.cli("done", "GILIRAN-1", "--proof", reviewProof(p));
+  assert.equal(p.state().tasks["T-002"].status, "gagal");
 });

@@ -124,6 +124,14 @@ test("classifyStoppageFromMetrics: completed state when all tasks done", () => {
   assert.equal(signal.doneTasks, 10);
 });
 
+test("pending, halted or running verification prevents a completed handoff", () => {
+  for (const extra of [{ pendingGiliranId: "GILIRAN-2" }, { reviewBlocked: true }, { hasActiveVerifyJob: true }]) {
+    const signal = classifyStoppageFromMetrics(makeBaseParams({ done: 10, total: 10, inProgress: 0, ...extra }));
+    assert.notEqual(signal.state, "completed");
+    if (extra.pendingGiliranId) assert.equal(signal.pendingGiliranId, extra.pendingGiliranId);
+  }
+});
+
 test("classifyStoppageFromMetrics: not_started when nothing has been done", () => {
   const signal = classifyStoppageFromMetrics(makeBaseParams({ done: 0, inProgress: 0, failed: 0, calls: 0, pendingGiliranId: null }));
   assert.equal(signal.state, "not_started");

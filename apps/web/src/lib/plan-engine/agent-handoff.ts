@@ -89,7 +89,7 @@ export function buildAgentHandoffPrompt(params: {
     remaining > 0 ? `${remaining} task tersisa` : "semua task dikerjakan",
     params.gitSummary || "Git: belum dikonfirmasi, periksa state.json dan git status",
     params.lastTask ? `terakhir ${params.lastTask}` : "",
-    params.giliranCount ? `${params.giliranCount} GILIRAN lulus` : ""
+    params.giliranCount ? `${params.giliranCount} GILIRAN tercatat` : ""
   ]
     .filter(Boolean)
     .join(" · ");
@@ -203,9 +203,11 @@ export function classifyStoppageFromMetrics(params: {
   rateLimitEvidence: string | null;
   detectedAgentKey: string;
   hasActiveVerifyJob?: boolean;
+  reviewBlocked?: boolean;
 }): ExecutionStoppageSignal {
   const remainingTasks = Math.max(0, params.total - params.done);
-  const allCompleted = params.total > 0 && remainingTasks === 0 && params.failed === 0;
+  const allCompleted = params.total > 0 && remainingTasks === 0 && params.failed === 0 &&
+    !params.hasActiveVerifyJob && !params.pendingGiliranId && !params.reviewBlocked;
   const agentLabel = CONNECT_AGENTS[params.detectedAgentKey]?.label || params.detectedAgentKey;
   const recommendedTargets = recommendTargetAgents(params.detectedAgentKey);
   const hasStarted =
@@ -215,6 +217,15 @@ export function classifyStoppageFromMetrics(params: {
     params.calls > 0 ||
     Boolean(params.pendingGiliranId);
 
+  if (params.reviewBlocked && remainingTasks === 0) {
+    return {
+      state: "likely_stopped", reasonCode: "failed_gate", headline: "Review belum disetujui",
+      reasonText: "Gerbang penuh dihentikan atau dilewati manusia. Periksa status Worker sebelum delivery.",
+      detectedAgentKey: params.detectedAgentKey, lastActivityAt: params.lastActivityAt, idleMinutes: params.idleMinutes,
+      rateLimitDetected: false, rateLimitEvidence: null, doneTasks: params.done, totalTasks: params.total,
+      remainingTasks, pendingGiliranId: params.pendingGiliranId, recommendedTargets
+    };
+  }
   if (allCompleted) {
     return {
       state: "completed",

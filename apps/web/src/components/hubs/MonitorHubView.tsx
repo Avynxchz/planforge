@@ -347,7 +347,7 @@ export const MonitorHubView = memo(function MonitorHubView({
     };
   }, [data?.kpi, fallbackTasks]);
 
-  const allCompleted = kpi.total > 0 && kpi.done === kpi.total && kpi.failed === 0;
+  const allCompleted = data?.source === "worker-ledger" && data.stoppage?.state === "completed";
   const workerProc = data?.workerProcess;
   const activityFeed = data?.activity || data?.history || [];
   const giliranCount = data?.giliranCount || 0;
@@ -1854,7 +1854,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                         isDay ? "text-emerald-700/80" : "text-emerald-300/75"
                       }`}
                     >
-                      {giliranCount > 0 ? "giliran lulus" : "100% selesai"}
+                      {giliranCount > 0 ? "giliran tercatat" : "100% selesai"}
                     </span>
                   </>
                 ) : (
@@ -1880,7 +1880,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                         isDay ? "text-[#64748b]" : "text-slate-500"
                       }`}
                     >
-                      {data?.activeTask ? data.activeTask.id : "Menunggu"}
+                      {data?.pendingGiliranId || data?.activeTask?.id || data?.stoppage?.headline || "Menunggu"}
                     </span>
                   </>
                 )}
