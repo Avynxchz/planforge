@@ -418,15 +418,16 @@ export interface PlanBundle {
   tasks?: TasksDoc | null;
 }
 
-export interface HealthIssue {
-  id: string;
-  severity: "blocker" | "suggestion";
-  code: string;
-  stage: "prd" | "roadmap" | "tasks" | "sync";
-  targetId?: string;
-  message: string;
-  fixHint: string;
-}
+export const HealthIssueSchema = z.object({
+  id: z.string(),
+  severity: z.enum(["blocker", "suggestion"]),
+  code: z.string(),
+  stage: z.enum(["prd", "roadmap", "tasks", "sync"]),
+  targetId: z.string().optional(),
+  message: z.string(),
+  fixHint: z.string()
+});
+export type HealthIssue = z.infer<typeof HealthIssueSchema>;
 
 export interface HealthReport {
   ready: boolean;

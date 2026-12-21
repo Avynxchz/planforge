@@ -33,7 +33,9 @@ import {
   type ModelCatalogItem,
   type ProviderId
 } from "@/lib/ai/providers";
+import { PlanForgeMark } from "./PlanForgeMark";
 import type { PlanForgeTheme } from "@/lib/theme-context";
+import { GenerationRouting } from "./byok/GenerationRouting";
 import { ByokModelCatalog, type ProbeEntry } from "./byok/ByokModelCatalog";
 import type { AuthUser, ByokConfig, ReasoningEffort, StageKey } from "./types";
 
@@ -66,6 +68,7 @@ const QUICK_PROVIDERS: Array<{ id: ProviderId; shortLabel: string }> = [
   { id: "groq", shortLabel: "Groq" },
   { id: "deepseek", shortLabel: "DeepSeek" },
   { id: "ollama", shortLabel: "Ollama" },
+  { id: "custom", shortLabel: "Gateway / 9Router" },
   { id: "demo", shortLabel: "Demo" }
 ];
 
@@ -288,6 +291,8 @@ export function ByokModal({
     return sortCatalogByProbe(matched, probes);
   }, [catalog, search, freeOnly, statusFilter, probes]);
 
+  const gatewayCombos = useMemo(() => catalog.filter(m => m.isCombo), [catalog]);
+
   const displayedModels = useMemo(
     () => matchedModels.slice(0, visibleLimit),
     [matchedModels, visibleLimit]
@@ -334,14 +339,15 @@ export function ByokModal({
   }
 
   function updateProvider(nextProvider: ProviderId, keepKey = false) {
+    if (nextProvider === config.provider) return;
     stopScan();
     const curated = CURATED_MODELS[nextProvider] || [];
     const defaultModel = curated[0]?.id || "";
     const existingDetected = detectProviderFromKey(keyDraft);
     const shouldClearKey =
-      !keepKey && Boolean(existingDetected) && existingDetected !== nextProvider;
+      !keepKey && nextProvider !== config.provider && (nextProvider === "custom" || config.provider === "custom" || Boolean(existingDetected && existingDetected !== nextProvider));
     const nextKey = shouldClearKey ? "" : keyDraft;
-    const nextBase = PROVIDERS[nextProvider].baseUrl;
+    const nextBase = nextProvider === "custom" ? "" : PROVIDERS[nextProvider].baseUrl;
 
     setKeyDraft(nextKey);
     setBaseUrlDraft(nextBase);
@@ -365,7 +371,7 @@ export function ByokModal({
       baseUrl: nextBase,
       apiKey: nextKey,
       verified: nextProvider === "demo" || !PROVIDERS[nextProvider].needsKey,
-      stageModels: defaultModel
+      stageModels: defaultModel || nextProvider === "custom"
         ? {
             clarify: defaultModel,
             prd: defaultModel,
@@ -585,7 +591,7 @@ export function ByokModal({
         let repaired = false;
         for (const st of STAGES) {
           const curM = nextModels[st.key];
-          if (!curM || (mergedFailedSet.has(curM) && !mergedActiveSet.has(curM))) {
+          if (!curM || (latest.provider !== "custom" && mergedFailedSet.has(curM) && !mergedActiveSet.has(curM))) {
             nextModels[st.key] = overallFastestId;
             repaired = true;
           }
@@ -638,6 +644,7 @@ export function ByokModal({
         })
       });
       const data = await res.json();
+      if (configRef.current.provider !== config.provider || baseUrlDraftRef.current !== baseUrlDraft || keyDraftRef.current !== keyDraft) return;
       if (!res.ok || !data.ok) {
         setModelState("err");
         setModelStatus(data.error || `Gagal memuat model (HTTP ${res.status})`);
@@ -649,8 +656,12 @@ export function ByokModal({
       setProbes({});
       setStatusFilter("all");
       setModelState("ok");
+      const comboCount = list.filter(m => m.isCombo).length;
+      const countLabel = config.provider === "custom"
+        ? `${list.length - comboCount} model · ${comboCount} combo`
+        : `${list.length} model`;
       setModelStatus(
-        `Katalog ${profile.label.split(" ")[0]} termuat · ${list.length} model (${data.source === "live" ? "live API" : "kurasi"})`
+        `Katalog ${profile.label.split(" ")[0]} termuat · ${countLabel} (${data.source === "live" ? "live API" : "kurasi"})`
       );
 
       let nextStageModels = configRef.current.stageModels;
@@ -661,7 +672,7 @@ export function ByokModal({
         let changed = false;
         for (const st of STAGES) {
           const cur = reconciled[st.key];
-          if (!cur || (data.source === "live" && list.length >= 5 && !liveSet.has(cur))) {
+          if (!cur || (config.provider !== "custom" && data.source === "live" && list.length >= 5 && !liveSet.has(cur))) {
             reconciled[st.key] = fallbackId;
             changed = true;
           }
@@ -679,6 +690,8 @@ export function ByokModal({
       setKeyDraft(updatedConfig.apiKey);
       onChange(updatedConfig);
 
+      // Listing gateway aliases should never advance a combo's rotation or consume generation tokens.
+      if (config.provider === "custom") return;
       const candidates = selectProbeCandidates({
         provider: config.provider,
         catalog: list,
@@ -733,7 +746,9 @@ export function ByokModal({
         return;
       }
       setTestState("ok");
-      setTestText(`OK · ${data.latencyMs} ms · ${formatModelName(targetModel)}`);
+      const actualModelNote =
+        data.modelUsed && data.modelUsed !== targetModel ? ` -> ${data.modelUsed}` : "";
+      setTestText(`OK · ${data.latencyMs} ms · ${formatModelName(targetModel)}${actualModelNote}`);
       setProbes((prev) => ({
         ...prev,
         [targetModel]: { state: "ok", latencyMs: data.latencyMs }
@@ -881,18 +896,7 @@ export function ByokModal({
                   : "bg-white text-[#090b10]"
               }`}
             >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-              >
-                <path d="M4 5.5h9.5v5.5H4z" />
-                <path d="M13.5 11H20v7.5H4V11" />
-                <circle cx="17.5" cy="7" r="2.1" fill="currentColor" stroke="none" />
-              </svg>
+              <PlanForgeMark className="h-6 w-6" />
             </span>
 
             <div className="min-w-0">
@@ -1050,6 +1054,10 @@ export function ByokModal({
                     onChange={(e) => {
                       const val = e.target.value;
                       setBaseUrlDraft(val);
+                      if (config.provider === "custom") {
+                        setModelState("idle");
+                        setCatalog([]);
+                      }
                       syncDraftToParent(keyDraft, val, false);
                     }}
                     disabled={config.provider === "demo"}
@@ -1074,6 +1082,10 @@ export function ByokModal({
                         onChange={(e) => {
                           const val = e.target.value;
                           setKeyDraft(val);
+                          if (config.provider === "custom") {
+                            setModelState("idle");
+                            setCatalog([]);
+                          }
                           syncDraftToParent(val, baseUrlDraft, true);
                         }}
                         placeholder={
@@ -1112,6 +1124,13 @@ export function ByokModal({
                   </div>
                 </div>
 
+                {config.provider !== "demo" && (
+                  <GenerationRouting
+                    config={config}
+                    onChange={(next) => onChange({ ...next, apiKey: keyDraft, baseUrl: baseUrlDraft })}
+                    inputClass={inputCls}
+                  />
+                )}
                 {/* Action Pills Row */}
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <button
@@ -1125,7 +1144,7 @@ export function ByokModal({
                     ) : (
                       <Link2 className="h-3.5 w-3.5" />
                     )}
-                    <span>Hubungkan &amp; Scan</span>
+                    <span>{config.provider === "custom" ? "Muat model & combo" : "Hubungkan & Scan"}</span>
                   </button>
 
                   <button
@@ -1306,7 +1325,7 @@ export function ByokModal({
                     <button
                       key={ef}
                       type="button"
-                      onClick={() => onChange({ ...configRef.current, reasoningEffort: ef })}
+                      onClick={() => onChange({ ...configRef.current, apiKey: keyDraft, baseUrl: baseUrlDraft, reasoningEffort: ef })}
                       className={`rounded-full px-3 py-1 text-[11px] font-medium capitalize transition ${
                         config.reasoningEffort === ef
                           ? isDay
@@ -1445,6 +1464,8 @@ export function ByokModal({
               statusFilter={statusFilter}
               manualModel={manualModel}
               displayedModels={displayedModels}
+              gatewayCombos={gatewayCombos}
+              gatewayLoaded={modelState === "ok" && config.provider === "custom"}
               totalMatched={matchedModels.length}
               probes={probes}
               probeStats={probeStats}
@@ -1492,6 +1513,11 @@ export function ByokModal({
             />
             <span className={isDay ? "font-medium text-[#334155]" : "font-medium text-slate-300"}>
               {profile.label} · effort {config.reasoningEffort.toUpperCase()}
+              {config.provider !== "demo"
+                ? config.outputLimit
+                  ? ` · batas ${config.outputLimit} tok`
+                  : " · batas otomatis (4096/PRD)"
+                : ""}
             </span>
           </div>
           <button

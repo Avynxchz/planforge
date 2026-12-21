@@ -440,21 +440,16 @@ export function parseAxesProfile(raw: unknown): AxesProfile | undefined {
   });
 }
 
+const sopFields = BlueprintSopSchema.keyof().options;
+
 export function parseBlueprintSop(raw: unknown): BlueprintSop | undefined {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const r = asRecord(raw);
-  const parsed = {
-    stack_rationale_md: asString(r.stack_rationale_md).trim(),
-    database_locks_md: asString(r.database_locks_md).trim(),
-    state_machine_md: asString(r.state_machine_md).trim(),
-    ui_states_contract_md: asString(r.ui_states_contract_md).trim(),
-    pro_builder_sop_md: asString(r.pro_builder_sop_md).trim(),
-    conflict_matrix_md: asString(r.conflict_matrix_md).trim(),
-    rollback_plan_md: asString(r.rollback_plan_md).trim()
-  };
-  const hasAny = Object.values(parsed).some(Boolean);
-  if (!hasAny) return undefined;
-  return BlueprintSopSchema.parse(parsed);
+  const input = asRecord(raw);
+  const fields: Partial<BlueprintSop> = {};
+  for (const key of sopFields) {
+    const value = asString(input[key]).trim();
+    if (value) fields[key] = value;
+  }
+  return Object.keys(fields).length ? BlueprintSopSchema.parse(fields) : undefined;
 }
 
 export function parseBriefDoc(raw: unknown): BriefDoc {
@@ -518,6 +513,7 @@ export function parseBriefDoc(raw: unknown): BriefDoc {
 export function parsePrdDoc(raw: unknown): PrdDoc {
   const obj = asRecord(raw);
   const prob = asRecord(obj.problem);
+  const blueprintSop = parseBlueprintSop(obj.blueprint_sop);
 
   const sanitized = {
     version: asString(obj.version, "1.0") || "1.0",
@@ -672,7 +668,7 @@ export function parsePrdDoc(raw: unknown): PrdDoc {
       };
     }),
     starter_note: asString(obj.starter_note, "tidak ada") || "tidak ada",
-    ...(parseBlueprintSop(obj.blueprint_sop) ? { blueprint_sop: parseBlueprintSop(obj.blueprint_sop) } : {}),
+    ...(blueprintSop ? { blueprint_sop: blueprintSop } : {}),
     risks: asArray(obj.risks).map((rk) => {
       if (typeof rk === "string") return { risk: rk, impact: "medium" as const, mitigation: "" };
       const r = asRecord(rk);
@@ -702,63 +698,43 @@ export function parsePrdDoc(raw: unknown): PrdDoc {
  * `flows`, `personas`, `metrics`, or existing Design Direction hex palette).
  */
 export function mergeBlueprintIntoPrd(existingPrd: PrdDoc, rawBlueprint: unknown): PrdDoc {
-  const cleanedRaw = sanitizeStrayCjkDeep(rawBlueprint).value;
-  const top = asRecord(cleanedRaw);
-  const src =
-    top.prd && typeof top.prd === "object" && !Array.isArray(top.prd)
-      ? { ...top, ...asRecord(top.prd) }
-      : top;
-
+  const top = asRecord(sanitizeStrayCjkDeep(rawBlueprint).value);
+  const src = { ...top, ...asRecord(top.prd) };
+  const listOrExisting = (key: keyof PrdDoc) => {
+    const items = asArray(src[key]);
+    return items.length ? items : existingPrd[key];
+  };
   const parsedIncoming = parsePrdDoc({
-    ...existingPrd,
-    ...(src.storage_mode != null && asString(src.storage_mode).trim()
-      ? { storage_mode: src.storage_mode }
-      : {}),
-    ...(Array.isArray(src.data_schema) && src.data_schema.length > 0
-      ? { data_schema: src.data_schema }
-      : {}),
-    ...(Array.isArray(src.local_storage_schema) && src.local_storage_schema.length > 0
-      ? { local_storage_schema: src.local_storage_schema }
-      : {}),
-    ...(Array.isArray(src.api_contracts) && src.api_contracts.length > 0
-      ? { api_contracts: src.api_contracts }
-      : {}),
-    ...(Array.isArray(src.folder_tree) && src.folder_tree.length > 0
-      ? { folder_tree: src.folder_tree }
-      : {}),
-    ...(Array.isArray(src.tech_stack) && src.tech_stack.length > 0
-      ? { tech_stack: src.tech_stack }
-      : {})
+    storage_mode: asString(src.storage_mode).trim() ? src.storage_mode : existingPrd.storage_mode,
+    data_schema: listOrExisting("data_schema"),
+    local_storage_schema: listOrExisting("local_storage_schema"),
+    api_contracts: listOrExisting("api_contracts"),
+    folder_tree: listOrExisting("folder_tree"),
+    tech_stack: listOrExisting("tech_stack"),
+    risks: src.risks
   });
 
-  // Merge architecture_summary while preserving existing Design Direction / hex palette
+  // Keep the original design direction if a replacement drops it or any palette color.
   const existingArch = String(existingPrd.architecture_summary || "").trim();
   const incomingArch = asString(src.architecture_summary).trim();
-  let mergedArch = existingArch;
-  if (incomingArch) {
-    if (!existingArch) {
-      mergedArch = incomingArch;
-    } else if (incomingArch.toLowerCase().includes(existingArch.toLowerCase())) {
-      mergedArch = incomingArch;
-    } else {
-      const existingHexes = existingArch.match(/#[0-9a-fA-F]{6}\b/g) || [];
-      const missingHex = existingHexes.some((hx) => !incomingArch.toLowerCase().includes(hx.toLowerCase()));
-      const existingHasDesign = /(design\s+direction|mood\s+visual|arah\s+desain|palet|tipografi)/i.test(existingArch);
-      const incomingHasDesign = /(design\s+direction|mood\s+visual|arah\s+desain|palet|tipografi)/i.test(incomingArch);
-      if (missingHex || (existingHasDesign && !incomingHasDesign)) {
-        const designIdx = existingArch.search(/(?:design\s+direction|mood\s+visual|arah\s+desain)/i);
-        const preservedSnippet = designIdx >= 0 ? existingArch.slice(designIdx).trim() : existingArch;
-        mergedArch = `${incomingArch}\n\n${preservedSnippet}`;
-      } else {
-        mergedArch = incomingArch;
-      }
+  let mergedArch = incomingArch || existingArch;
+  if (incomingArch && existingArch) {
+    const palette = /#[0-9a-f]{6}\b/gi;
+    const colors = existingArch.match(palette) ?? [];
+    const design = /(design\s+direction|mood\s+visual|arah\s+desain|palet|tipografi)/i;
+    if (design.test(existingArch) && !design.test(incomingArch)) {
+      mergedArch += "\n\n" + existingArch.slice(existingArch.search(design)).trim();
     }
+    // Palette tokens can occur outside the design paragraph, including before its heading.
+    const present = new Set(mergedArch.toLowerCase().match(palette));
+    const missing = colors.filter(color => !present.has(color.toLowerCase()));
+    if (missing.length) mergedArch += "\n\nPalet: " + [...new Set(missing)].join(", ");
   }
 
   // Merge risks (preferring incoming enriched risks + preserving unique existing risks)
   let mergedRisks = existingPrd.risks;
   if (Array.isArray(src.risks) && src.risks.length > 0) {
-    const incomingRisks = parsePrdDoc({ risks: src.risks }).risks;
+    const incomingRisks = parsedIncoming.risks;
     const seen = new Set(incomingRisks.map((r) => normKey(r.risk)));
     const keptExisting = (existingPrd.risks || []).filter((r) => !seen.has(normKey(r.risk)));
     mergedRisks = [...incomingRisks, ...keptExisting];
@@ -777,18 +753,9 @@ export function mergeBlueprintIntoPrd(existingPrd: PrdDoc, rawBlueprint: unknown
       ? src.blueprint_sop
       : src;
   const incomingSop = parseBlueprintSop(sopCandidate);
-  const existingSop = existingPrd.blueprint_sop;
-  let mergedSop: BlueprintSop | undefined = existingSop;
-  if (incomingSop || existingSop) {
-    mergedSop = BlueprintSopSchema.parse({
-      stack_rationale_md: incomingSop?.stack_rationale_md || existingSop?.stack_rationale_md || "",
-      database_locks_md: incomingSop?.database_locks_md || existingSop?.database_locks_md || "",
-      state_machine_md: incomingSop?.state_machine_md || existingSop?.state_machine_md || "",
-      ui_states_contract_md: incomingSop?.ui_states_contract_md || existingSop?.ui_states_contract_md || "",
-      pro_builder_sop_md: incomingSop?.pro_builder_sop_md || existingSop?.pro_builder_sop_md || "",
-      conflict_matrix_md: incomingSop?.conflict_matrix_md || existingSop?.conflict_matrix_md || "",
-      rollback_plan_md: incomingSop?.rollback_plan_md || existingSop?.rollback_plan_md || ""
-    });
+  const mergedSop: Partial<BlueprintSop> = {};
+  for (const key of sopFields) {
+    mergedSop[key] = incomingSop?.[key] || existingPrd.blueprint_sop?.[key] || "";
   }
 
   const nextStorageMode = parsedIncoming.storage_mode;
@@ -813,7 +780,7 @@ export function mergeBlueprintIntoPrd(existingPrd: PrdDoc, rawBlueprint: unknown
     tech_stack: parsedIncoming.tech_stack,
     starter_note: mergedStarterNote,
     risks: mergedRisks,
-    ...(mergedSop ? { blueprint_sop: mergedSop } : {})
+    blueprint_sop: BlueprintSopSchema.parse(mergedSop)
   });
 
   return sanitizeStrayCjkDeep(merged).value;
@@ -887,6 +854,18 @@ export function parseTasksDoc(raw: unknown): TasksDoc {
   return TasksDocSchema.parse({ tasks: coerced });
 }
 
+export function parsePlanBundle(
+  docs: Partial<Record<keyof PlanBundle, unknown>>,
+  fallback: PlanBundle = {}
+): PlanBundle {
+  return {
+    brief: docs.brief ? parseBriefDoc(docs.brief) : fallback.brief,
+    prd: docs.prd ? parsePrdDoc(docs.prd) : fallback.prd,
+    roadmap: docs.roadmap ? parseRoadmapDoc(docs.roadmap) : fallback.roadmap,
+    tasks: docs.tasks ? parseTasksDoc(docs.tasks) : fallback.tasks
+  };
+}
+
 export function applyDiscoveryAnswersV2(
   brief: BriefDoc,
   answers: Array<{ question_id: string; answer: string }>
@@ -926,13 +905,12 @@ export function mergeTaskChunksV2(existing: TaskItem[], chunk: TaskItem[]): Task
   chunk.forEach((t, i) => {
     if (t.id) localMap.set(normId(t.id, "T"), pad(start + i));
   });
-  const existingIds = new Set(existing.map((t) => normId(t.id, "T")));
   const mappedChunk = chunk.map((t, i) => {
     const newId = pad(start + i);
     const deps: string[] = [];
     for (const d of t.depends_on || []) {
       const nd = normId(d, "T");
-      const target = localMap.get(nd) || (existingIds.has(nd) ? nd : nd);
+      const target = localMap.get(nd) || nd;
       if (target !== newId && !deps.includes(target)) deps.push(target);
     }
     return { ...t, id: newId, depends_on: deps };
@@ -942,12 +920,8 @@ export function mergeTaskChunksV2(existing: TaskItem[], chunk: TaskItem[]): Task
 
 export function normalizePlanV2(bundle: PlanBundle): { bundle: PlanBundle; fixes: string[] } {
   const fixes: string[] = [];
-  const next: PlanBundle = {
-    brief: bundle.brief ? parseBriefDoc(bundle.brief) : bundle.brief,
-    prd: bundle.prd ? parsePrdDoc(bundle.prd) : bundle.prd,
-    roadmap: bundle.roadmap ? parseRoadmapDoc(bundle.roadmap) : bundle.roadmap,
-    tasks: bundle.tasks ? parseTasksDoc(bundle.tasks) : bundle.tasks
-  };
+  // Reparse populated documents but retain explicit nulls in saved bundles.
+  const next = parsePlanBundle(bundle, bundle);
 
   const prd = next.prd;
   const featNames = (prd?.features || []).map((f) => f.name);

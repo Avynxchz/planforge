@@ -575,6 +575,17 @@ function applyPrdMetaUpdates(
   return { applied, changedPrd };
 }
 
+export function findRefineTarget(collection: unknown[], target: string): number {
+  const key = normText(target);
+  if (!key) return -1;
+  return collection.findIndex(item => {
+    if (!item || typeof item !== "object") return false;
+    const rec = item as Record<string, unknown>;
+    return ["id", "name", "entity", "key", "path", "layer"]
+      .some(field => normText(String(rec[field] || "")) === key);
+  });
+}
+
 function applySingleRefinePatch(
   target: PlanBundle,
   patch: RefinePatchResponse["patches"][number]
@@ -588,21 +599,7 @@ function applySingleRefinePatch(
     return { ok: false, skipReason: `Koleksi ${patch.document}.${patch.collection} tidak ditemukan.` };
   }
 
-  const targetKey = normText(patch.target_id || "");
-  const matchIdx = targetKey
-    ? coll.findIndex((item) => {
-        if (!item || typeof item !== "object") return false;
-        const rec = item as Record<string, unknown>;
-        return (
-          normText(String(rec.id || "")) === targetKey ||
-          normText(String(rec.name || "")) === targetKey ||
-          normText(String(rec.entity || "")) === targetKey ||
-          normText(String(rec.key || "")) === targetKey ||
-          normText(String(rec.path || "")) === targetKey ||
-          normText(String(rec.layer || "")) === targetKey
-        );
-      })
-    : -1;
+  const matchIdx = findRefineTarget(coll, patch.target_id);
 
   if (patch.action === "remove") {
     if (matchIdx >= 0) {
@@ -641,7 +638,16 @@ export function applyRefinementWithCascade(
   bundle: PlanBundle,
   response: RefinePatchResponse,
   starterId?: StarterBlueprintId | string
-): CascadeRefineResult {
+): CascadeRefineResult;
+export function applyRefinementWithCascade(
+  bundle: PlanBundle, response: RefinePatchResponse, starterId: string, requireDirectChange: true
+): CascadeRefineResult | null;
+export function applyRefinementWithCascade(
+  bundle: PlanBundle,
+  response: RefinePatchResponse,
+  starterId?: StarterBlueprintId | string,
+  requireDirectChange = false
+): CascadeRefineResult | null {
   const beforeHealth = evaluatePlanHealthV2(bundle, starterId);
   const safeResponse = sanitizeStrayCjkDeep(response).value;
   const cjkBundle = sanitizeStrayCjkDeep(bundle);
@@ -674,6 +680,9 @@ export function applyRefinementWithCascade(
   }
 
   // 3. Run deterministic Cascade Auto-Sync across PRD <-> Roadmap <-> Tasks
+  // A pasted revision must change a recognized field before any incidental cascade repairs.
+  if (requireDirectChange && (!appliedPatches ||
+      JSON.stringify(normalizePlanV2(next).bundle) === JSON.stringify(baseNormalized))) return null;
   const cascaded = cascadeSyncPlanV2(next, starterId);
   const beforeBlockerKeys = new Set(beforeHealth.blockers.map((b) => `${b.code}:${b.targetId || ""}`));
   const introducedBlockers = cascaded.health.blockers.filter(

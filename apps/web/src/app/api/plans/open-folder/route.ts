@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { projectEvidence } from "@/lib/plan-engine/worker-evidence";
 import path from "node:path";
 import { and, desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -9,21 +10,16 @@ import { getDb, schema } from "@/lib/db";
 import { detectCurrentAgentOnDisk } from "@/lib/plan-engine/agent-handoff-server";
 import {
   CONNECT_AGENTS,
-  defaultGatesConfig,
   mcpServerNameV2,
   planFingerprintV2,
   type ConnectMetaV2,
   type ConnectMode
 } from "@/lib/plan-engine/connect-bundle";
 import { evaluatePlanHealthV2 } from "@/lib/plan-engine/health";
+import { readGatesConfig } from "@/lib/plan-engine/gates-config";
 import { mergeDiskStatusesIntoTasks, type WorkerStateDisk } from "@/lib/plan-engine/monitor-helpers";
-import {
-  parseBriefDoc,
-  parsePrdDoc,
-  parseRoadmapDoc,
-  parseTasksDoc
-} from "@/lib/plan-engine/normalize";
-import type { PlanBundle, StarterBlueprintId } from "@/lib/plan-engine/schema";
+import { parsePlanBundle } from "@/lib/plan-engine/normalize";
+import type { StarterBlueprintId } from "@/lib/plan-engine/schema";
 import {
   buildPlanOwnerFilter,
   seedInitialPlanHistoryAndSnapshot
@@ -98,23 +94,22 @@ export async function POST(req: Request) {
     const starterId = (diskMeta.starterId || "") as StarterBlueprintId;
     const domainPack = diskMeta.domainPack || "auto";
 
-    const brief = diskRaw.brief ? parseBriefDoc(diskRaw.brief) : undefined;
-    const prd = diskRaw.prd ? parsePrdDoc(diskRaw.prd) : undefined;
-    const roadmap = diskRaw.roadmap ? parseRoadmapDoc(diskRaw.roadmap) : undefined;
-    let tasks = diskRaw.tasks ? parseTasksDoc(diskRaw.tasks) : undefined;
+    const bundle = parsePlanBundle(diskRaw);
 
     // Sync live disk task statuses from state.json if present
     const stateFile = path.join(pfDir, "state.json");
     const diskState = safeReadJsonFile<WorkerStateDisk>(stateFile, {});
-    if (tasks?.tasks.length && diskState.tasks) {
+    if (bundle.tasks?.tasks.length && diskState.tasks) {
+      projectEvidence(projectDir, diskRaw, diskState);
       const statusRows = Object.entries(diskState.tasks).map(([id, entry]) => ({
         id,
+        evidence: entry?.evidence?.status || "missing",
         status: String(entry?.status || "belum mulai")
       }));
-      tasks = mergeDiskStatusesIntoTasks(tasks, statusRows).updated;
+      bundle.tasks = mergeDiskStatusesIntoTasks(bundle.tasks, statusRows).updated;
     }
 
-    const bundle: PlanBundle = { brief, prd, roadmap, tasks };
+    const { brief, prd, roadmap, tasks } = bundle;
     const health = evaluatePlanHealthV2(bundle, starterId);
     const title = (
       prd?.project_name ||
@@ -153,8 +148,12 @@ export async function POST(req: Request) {
       connectMode
     };
 
-    const diskGates = safeReadJsonFile(path.join(pfDir, "gates.json"), null);
-    const gates = diskGates || defaultGatesConfig(agentKey);
+    const gatesPath = path.join(pfDir, "gates.json");
+    const diskGates = fs.existsSync(gatesPath) ? safeReadJsonFile<unknown>(gatesPath, null) : {};
+    const gates = diskGates !== null && readGatesConfig(diskGates, agentKey);
+    if (!gates) {
+      return NextResponse.json({ ok: false, error: "File .planforge/gates.json tidak valid." }, { status: 422 });
+    }
 
     const user = await getCurrentUser();
     const guestId = user ? null : await getOrCreateGuestId();

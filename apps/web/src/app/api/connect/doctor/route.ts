@@ -7,7 +7,8 @@ export const runtime = "nodejs";
 
 const DoctorRequestSchema = z.object({
   projectDir: z.string().trim().min(3, "Masukkan path absolut folder proyek."),
-  refresh: z.boolean().optional().default(false)
+  refresh: z.boolean().optional().default(false),
+  agentKey: z.string().trim().optional()
 });
 
 /**
@@ -39,7 +40,8 @@ export async function POST(req: Request) {
 
     const diagnostics = await runWorkerDiagnostics(pathCheck.normalized, {
       forceRefresh: parsed.data.refresh,
-      autoRefreshStale: !parsed.data.refresh
+      autoRefreshStale: !parsed.data.refresh,
+      agentKey: parsed.data.agentKey
     });
 
     return NextResponse.json({

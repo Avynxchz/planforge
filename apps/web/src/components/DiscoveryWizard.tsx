@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, FastForward } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, FastForward } from "./studio/StudioIcons";
 import type { BriefDoc } from "@/lib/plan-engine/schema";
 import type { StudioSurfaceTone } from "./workspace/WorkspaceHeader";
 
@@ -317,7 +317,7 @@ export const DiscoveryWizard = memo(function DiscoveryWizard({
               />
             ) : (
               <>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2.5">
                   {currentQ.options.map((opt, optIdx) => {
                     const active = curSel.includes(opt) && !isSkip;
                     return (

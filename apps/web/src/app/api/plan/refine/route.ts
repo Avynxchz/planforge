@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
+import { PlanDocsSchema, providerFields } from "@/app/api/plan-request";
 import { getCurrentUser, getGuestId, resolveServerSavedKey } from "@/lib/auth";
 import { getDb, schema } from "@/lib/db";
 import {
@@ -14,19 +15,14 @@ import {
 import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
 import { getClientIp } from "@/lib/security";
 import { runAiJsonStage } from "@/lib/plan-engine/ai-runner";
-import {
-  parseBriefDoc,
-  parsePrdDoc,
-  parseRoadmapDoc,
-  parseTasksDoc
-} from "@/lib/plan-engine/normalize";
+import { parsePlanBundle } from "@/lib/plan-engine/normalize";
 import {
   applyRefinementWithCascade,
   buildDemoRefinement,
   buildRefinePrompt,
   RefinePatchResponseSchema
 } from "@/lib/plan-engine/refine";
-import type { PlanBundle, StarterBlueprintId } from "@/lib/plan-engine/schema";
+import type { StarterBlueprintId } from "@/lib/plan-engine/schema";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -34,11 +30,7 @@ export const maxDuration = 300;
 const RefineRequestSchema = z.object({
   planId: z.string().optional().default(""),
   message: z.string().trim().min(2, "Tulis instruksi revisi minimal 2 karakter.").max(4000),
-  provider: z.string().min(1),
-  baseUrl: z.string().optional().default(""),
-  apiKey: z.string().optional().default(""),
-  model: z.string().optional().default(""),
-  reasoningEffort: z.enum(["low", "balance", "high", "xhigh", "max"]).optional(),
+  ...providerFields,
   config: z
     .object({
       projectName: z.string().optional(),
@@ -49,12 +41,7 @@ const RefineRequestSchema = z.object({
     })
     .optional()
     .default({}),
-  docs: z.object({
-    brief: z.unknown().optional(),
-    prd: z.unknown().optional(),
-    roadmap: z.unknown().optional(),
-    tasks: z.unknown().optional()
-  })
+  docs: PlanDocsSchema
 });
 
 export async function POST(req: Request) {
@@ -78,12 +65,7 @@ export async function POST(req: Request) {
     const input = parsed.data;
     const user = await getCurrentUser();
     const guestId = user ? null : await getGuestId();
-    const bundle: PlanBundle = {
-      brief: input.docs.brief ? parseBriefDoc(input.docs.brief) : undefined,
-      prd: input.docs.prd ? parsePrdDoc(input.docs.prd) : undefined,
-      roadmap: input.docs.roadmap ? parseRoadmapDoc(input.docs.roadmap) : undefined,
-      tasks: input.docs.tasks ? parseTasksDoc(input.docs.tasks) : undefined
-    };
+    const bundle = parsePlanBundle(input.docs);
 
     if (!bundle.prd) {
       return NextResponse.json(

@@ -18,7 +18,7 @@ import {
   ShieldCheck,
   Sparkles,
   X
-} from "lucide-react";
+} from "./StudioIcons";
 import type { BriefDoc, PrdDoc, RoadmapDoc, TasksDoc } from "@/lib/plan-engine/schema";
 import { buildWebChatRevisionPrompt } from "@/lib/plan-engine/webchat-bridge";
 import type { ChatMessageItem, RevisionItem, StudioTab } from "../types";
@@ -184,7 +184,7 @@ export const ChatRefineView = memo(function ChatRefineView({
     : "border-white/14 bg-white/[0.05] text-slate-200 hover:border-white/25 hover:bg-white/[0.11] hover:text-white";
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+    <div className="grid grid-cols-1 gap-4">
       {/* Left: Agent-Thinking Liquid-Glass Chat Workspace */}
       <section
         className={`relative flex min-h-[480px] flex-col overflow-hidden rounded-[24px] lg:max-h-[76vh] lg:min-h-[600px] ${cardCls}`}
@@ -208,8 +208,8 @@ export const ChatRefineView = memo(function ChatRefineView({
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-medium ${
                 isDay
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                  : "border-emerald-400/30 bg-emerald-500/12 text-emerald-300"
+                  ? "border-emerald-200 bg-emerald-50 text-slate-700"
+                  : "border-emerald-400/30 bg-emerald-500/12 text-slate-300"
               }`}
             >
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
@@ -267,7 +267,7 @@ export const ChatRefineView = memo(function ChatRefineView({
               onClick={onOpenByok}
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] transition ${pillBtnCls}`}
             >
-              <KeyRound className={`h-3 w-3 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
+              <KeyRound className={`h-3 w-3 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
               <span className="max-w-[170px] truncate">{modelLabel}</span>
             </button>
           </div>
@@ -333,8 +333,8 @@ export const ChatRefineView = memo(function ChatRefineView({
                 })}
               </div>
 
-              {/* 2x2 Quick Refinement Cards */}
-              <div className="mt-6 grid w-full grid-cols-1 gap-2.5 text-left sm:grid-cols-2">
+              {/* Quick Refinement Cards */}
+              <div className="mt-6 grid w-full grid-cols-1 gap-2.5 text-left">
                 {quickPrompts.map((prompt, idx) => (
                   <button
                     key={idx}
@@ -349,7 +349,7 @@ export const ChatRefineView = memo(function ChatRefineView({
                   >
                     <Sparkles
                       className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
-                        isDay ? "text-[#2563eb]" : "text-slate-300 group-hover:text-white"
+                        isDay ? "text-slate-700" : "text-slate-300 group-hover:text-white"
                       }`}
                     />
                     <span className="leading-snug">{prompt}</span>
@@ -369,7 +369,7 @@ export const ChatRefineView = memo(function ChatRefineView({
                           : "border-white/10 bg-white/[0.04] text-slate-400"
                       }`}
                     >
-                      <History className={`h-3 w-3 ${isDay ? "text-[#2563eb]" : "text-emerald-300"}`} />
+                      <History className={`h-3 w-3 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                       <span>{msg.content}</span>
                     </span>
                   </div>
@@ -429,7 +429,7 @@ export const ChatRefineView = memo(function ChatRefineView({
                             </span>
                             <strong
                               className={`mt-0.5 block font-mono text-sm tabular-nums ${
-                                isDay ? "text-emerald-700" : "text-emerald-300"
+                                isDay ? "text-slate-700" : "text-slate-300"
                               }`}
                             >
                               {msg.patchSummary.beforeScore != null && msg.patchSummary.afterScore != null
@@ -452,7 +452,7 @@ export const ChatRefineView = memo(function ChatRefineView({
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span
                               className={`inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase ${
-                                isDay ? "text-emerald-700" : "text-emerald-300"
+                                isDay ? "text-slate-700" : "text-slate-300"
                               }`}
                             >
                               <CheckCircle2 className="h-3 w-3" />
@@ -553,7 +553,7 @@ export const ChatRefineView = memo(function ChatRefineView({
                         key={d.key}
                         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
                           isDay
-                            ? "border-blue-200 bg-white text-[#1d4ed8]"
+                            ? "border-blue-200 bg-white text-slate-700"
                             : "border-white/16 bg-white/10 text-white"
                         }`}
                       >
@@ -587,7 +587,7 @@ export const ChatRefineView = memo(function ChatRefineView({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <MessageSquareText
-                    className={`h-4 w-4 ${isDay ? "text-[#16a34a]" : "text-emerald-400"}`}
+                    className={`h-4 w-4 ${isDay ? "text-slate-600" : "text-slate-400"}`}
                   />
                   <strong>
                     Prompt Revisi Web Chat Siap ({copiedWcPrompt ? "Tersalin ke Clipboard!" : "Salin manual"})
@@ -604,7 +604,7 @@ export const ChatRefineView = memo(function ChatRefineView({
                     className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium ${pillBtnCls}`}
                   >
                     {copiedWcPrompt ? (
-                      <Check className="h-3 w-3 text-[#16a34a]" />
+                      <Check className="h-3 w-3 text-slate-600" />
                     ) : (
                       <Copy className="h-3 w-3" />
                     )}
@@ -714,7 +714,7 @@ export const ChatRefineView = memo(function ChatRefineView({
       <aside className={`flex max-h-[76vh] flex-col overflow-hidden rounded-[24px] ${cardCls}`}>
         <div className={`flex items-center justify-between gap-2 border-b px-5 py-3.5 ${dividerCls}`}>
           <div className="flex items-center gap-2">
-            <History className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
+            <History className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
             <h3 className={`text-xs font-semibold ${headingCls}`}>Riwayat Revisi</h3>
             <span
               className={`rounded-full px-2 py-0.5 font-mono text-[10px] tabular-nums ${
@@ -731,7 +731,7 @@ export const ChatRefineView = memo(function ChatRefineView({
             title="Simpan snapshot manual sebelum bereksperimen"
             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-45 ${pillBtnCls}`}
           >
-            <BookmarkPlus className={`h-3 w-3 ${isDay ? "text-[#2563eb]" : "text-emerald-300"}`} />
+            <BookmarkPlus className={`h-3 w-3 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
             <span>Snapshot</span>
           </button>
         </div>
@@ -787,8 +787,8 @@ export const ChatRefineView = memo(function ChatRefineView({
                         className={`font-mono text-[10px] font-semibold ${
                           isLatest
                             ? isDay
-                              ? "text-[#2563eb]"
-                              : "text-emerald-300"
+                              ? "text-slate-700"
+                              : "text-slate-300"
                             : subtleCls
                         }`}
                       >
@@ -829,8 +829,8 @@ export const ChatRefineView = memo(function ChatRefineView({
                         <span
                           className={`rounded-md px-1.5 py-0.5 font-semibold ${
                             isDay
-                              ? "bg-emerald-50 text-emerald-700"
-                              : "bg-emerald-500/15 text-emerald-300"
+                              ? "bg-emerald-50 text-slate-700"
+                              : "bg-emerald-500/15 text-slate-300"
                           }`}
                         >
                           skor {rev.score}

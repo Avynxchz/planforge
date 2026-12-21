@@ -45,7 +45,9 @@ test("paket C: generates zero-conflict .planforge/DESIGN.md with anti-slop, Pony
 test("paket C: Worker v2 cadence defaults to fullEvery=5 (supports 5-10 without clamping), includes visual redline + Ponytail refactor gates, and bundles DESIGN.md", () => {
   const gates = defaultGatesConfig("agy");
   assert.equal(gates.fullEvery, 5);
-  assert.equal(gates.limits.fullAtMilestoneEnd, false);
+  assert.equal(gates.limits.fullAtMilestoneEnd, true);
+  const defaults = toWorkerGatesJson(gates) as { limits: { fullAtMilestoneEnd: boolean } };
+  assert.equal(defaults.limits.fullAtMilestoneEnd, true);
 
   const visualGate = gates.fullGates.find((g) => g.id === "visual");
   assert.ok(visualGate && visualGate.enabled, "Visual Polish & Anti-Slop Redline full gate must be enabled");
@@ -56,7 +58,7 @@ test("paket C: Worker v2 cadence defaults to fullEvery=5 (supports 5-10 without 
   assert.ok(refactorGate && /package\.json/i.test(refactorGate.prompt) && /Ponytail/i.test(refactorGate.prompt));
 
   // Verify user setting fullEvery=10 is preserved on Worker v2 Async (NOT clamped down to 1 or 4!)
-  const gates10 = { ...gates, fullEvery: 10 };
+  const gates10 = { ...gates, fullEvery: 10, limits: { ...gates.limits, fullAtMilestoneEnd: false } };
   const emitted10 = toWorkerGatesJson(gates10, {
     taskCount: 20,
     maxSafeFullEvery: 5,
@@ -79,9 +81,10 @@ test("paket C: Worker v2 cadence defaults to fullEvery=5 (supports 5-10 without 
   const designFile = files.find((f) => f.path === ".planforge/DESIGN.md");
   assert.ok(designFile && designFile.content.includes("DESIGN.md"));
   const emittedGates = JSON.parse(files.find((f) => f.path === ".planforge/gates.json")!.content) as {
-    limits: { fullEvery: number };
+    limits: { fullEvery: number; fullAtMilestoneEnd: boolean };
   };
   assert.equal(emittedGates.limits.fullEvery, 10);
+  assert.equal(emittedGates.limits.fullAtMilestoneEnd, false);
 
   const agentsMd = buildLeanMcpRulesMarkdown({
     projectDir: "D:\\PROJECTS\\nexora-demo",

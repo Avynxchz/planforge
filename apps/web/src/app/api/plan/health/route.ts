@@ -1,26 +1,16 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { PlanDocsSchema } from "@/app/api/plan-request";
 import { evaluatePlanHealthV2 } from "@/lib/plan-engine/health";
 import { buildErdMermaid, buildSequenceMermaid } from "@/lib/plan-engine/mermaid";
-import {
-  normalizePlanV2,
-  parseBriefDoc,
-  parsePrdDoc,
-  parseRoadmapDoc,
-  parseTasksDoc
-} from "@/lib/plan-engine/normalize";
-import type { PlanBundle, StarterBlueprintId } from "@/lib/plan-engine/schema";
+import { normalizePlanV2, parsePlanBundle } from "@/lib/plan-engine/normalize";
+import type { StarterBlueprintId } from "@/lib/plan-engine/schema";
 
 export const runtime = "nodejs";
 
 const HealthRequestSchema = z.object({
   starterId: z.string().optional().default(""),
-  docs: z.object({
-    brief: z.unknown().optional(),
-    prd: z.unknown().optional(),
-    roadmap: z.unknown().optional(),
-    tasks: z.unknown().optional()
-  })
+  docs: PlanDocsSchema
 });
 
 export async function POST(req: Request) {
@@ -31,12 +21,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Payload health check tidak valid." }, { status: 400 });
     }
     const { starterId, docs } = parsed.data;
-    const bundle: PlanBundle = {
-      brief: docs.brief ? parseBriefDoc(docs.brief) : undefined,
-      prd: docs.prd ? parsePrdDoc(docs.prd) : undefined,
-      roadmap: docs.roadmap ? parseRoadmapDoc(docs.roadmap) : undefined,
-      tasks: docs.tasks ? parseTasksDoc(docs.tasks) : undefined
-    };
+    const bundle = parsePlanBundle(docs);
     const normalized = normalizePlanV2(bundle);
     const health = evaluatePlanHealthV2(normalized.bundle, starterId as StarterBlueprintId);
 

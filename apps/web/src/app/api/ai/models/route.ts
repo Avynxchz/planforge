@@ -8,6 +8,7 @@ import {
   diagnoseUpstreamError,
   formatModelName,
   formatNetworkError,
+  isLocalLoopbackUrl,
   isProviderId,
   PROVIDERS,
   safeUpstreamFetch,
@@ -57,7 +58,8 @@ export async function POST(req: Request) {
     const user = await getCurrentUser();
     const rawResolved = await resolveServerSavedKey(user?.id || null, provider, apiKey);
     const resolvedKey = sanitizeApiKey(rawResolved);
-    if (profile.needsKey && !resolvedKey) {
+    const isLocalCustom = provider === "custom" && isLocalLoopbackUrl(cleanBase);
+    if (profile.needsKey && !isLocalCustom && !resolvedKey) {
       return NextResponse.json({ ok: false, error: `API key ${profile.label} belum diisi.` }, { status: 400 });
     }
 
@@ -189,6 +191,7 @@ export async function POST(req: Request) {
             name: formatModelName(id),
             contextLength: Number(item.context_length || item.max_model_len || 0) || null,
             ...(ownedBy ? { ownedBy } : {}),
+            ...(provider === "custom" && rawOwnedBy?.toLowerCase() === "combo" ? { isCombo: true } : {}),
             ...(iconUrl ? { iconUrl } : {}),
             pricing:
               promptPrice != null || completionPrice != null

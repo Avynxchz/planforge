@@ -14,6 +14,7 @@ export interface HardCheckRule {
 }
 
 export interface FullGateRule {
+  independent?: boolean;
   id: string;
   label: string;
   enabled: boolean;
@@ -25,23 +26,35 @@ export interface GatesConfigV2 {
   watchlist: string[];
   fullEvery: number;
   lightReview: string;
+  lightReviewEnabled?: boolean;
+  lightReviewLabel?: string;
+  extraLightReviews?: FullGateRule[];
+  autoScaleBudget?: boolean;
   hardChecks: HardCheckRule[];
   fullGates: FullGateRule[];
   limits: {
-    maxCostUsd: number;
-    maxCallsPerRun: number;
-    maxCalls: number;
+    maxCostUsd: number | null;
+    maxCallsPerRun: number | null;
+    maxCalls: number | null;
+    maxTokens?: number | null;
+    maxConsecutiveFails?: number;
+    fixRounds?: number;
+    autoCommit?: boolean;
+    twoTierHardGates?: boolean;
+    dedupeCommands?: boolean;
     fullAtMilestoneEnd?: boolean;
   };
 }
 
 export type ConnectMode = "global-mcp" | "cli-only" | "project-mcp";
 
+export type McpConfigShape = "mcpServers" | "mcp" | "servers" | "toml";
+
 export interface GlobalIdeTargetStatus {
   key: string;
   label: string;
   configPath: string;
-  shape: "mcpServers" | "mcp" | "servers";
+  shape: McpConfigShape;
   configExists: boolean;
   parentExists: boolean;
   globalInstalled: boolean;
@@ -70,7 +83,7 @@ export interface ConnectAgentInfo {
   key: string;
   label: string;
   file: string | null;
-  shape: "mcpServers" | "servers" | "mcp";
+  shape: McpConfigShape;
   rules: string;
   globalPath?: string;
   hint: string;
@@ -147,10 +160,11 @@ export const CONNECT_AGENTS: Record<string, ConnectAgentInfo> = {
   codex: {
     key: "codex",
     label: "Codex CLI",
-    file: null,
-    shape: "mcpServers",
+    file: ".codex/config.toml",
+    shape: "toml",
     rules: "AGENTS.md",
-    hint: "Jalankan: codex mcp add <nama-server> -- node <path>/worker.mjs mcp --dir <path>"
+    globalPath: "~/.codex/config.toml",
+    hint: "Codex CLI otomatis membaca .codex/config.toml proyek (atau ~/.codex/config.toml). Bisa juga daftarkan lewat: codex mcp add <nama-server> -- node worker.mjs mcp"
   },
   generic: {
     key: "generic",
@@ -169,18 +183,11 @@ export function defaultGatesConfig(agent = "agy"): GatesConfigV2 {
       "Pastikan tidak ada error TypeScript, import putus, atau console error saat build & runtime.",
       "Dilarang menyetel typescript.ignoreBuildErrors: true atau eslint.ignoreDuringBuilds: true di next.config.* atau konfigurasi build.",
       "Ikuti .planforge/DESIGN.md: maks 2 tombol CTA di Hero, bar filter/tab muat 1 baris di desktop (0 orphan wrap), kontras logo/SVG >= 4.5:1 pada mode Terang & Gelap, dan 0 overflow di 320px-1440px.",
-      "Disiplin Ponytail: tulis kode minimal, utamakan API native sebelum menambah library, dan hapus dependensi menganggur di package.json yang tidak di-import di src/.",
+      "Disiplin Ponytail: tulis kode minimal, utamakan API native; hapus dependensi hanya setelah memeriksa pemakaian src, runtime, dynamic import, konfigurasi dan tooling.",
       "Jangan menyimpan secret/API key secara hardcode di kode frontend."
     ],
     fullEvery: 5,
-    lightReview: [
-      "Kamu reviewer, bukan penulis. Nilai HANYA task di atas.",
-      "Cek: (1) semua acceptance criteria & kontrak publik terpenuhi, (2) verification dijalankan dan hijau,",
-      "(3) prinsip Ponytail terpenuhi: tidak ada kode mati, duplikasi baru, wrapper spekulatif, atau dependensi menganggur di package.json,",
-      "(4) kepatuhan pada .planforge/SOP.md (state machine sah, anti-race-condition/double-submit, tanpa silent catch, dan 5 kondisi UI) serta .planforge/DESIGN.md (anti-slop, kontras jelas, tanpa fitur di luar scope; improvisasi kualitas internal/UI Y > X TETAP SAH selama kontrak & tes hijau),",
-      "(5) tidak ada TODO sementara yang tertinggal.",
-      'Balas HANYA JSON: {"pass": true|false, "issues": ["<temuan + file:line>"], "fix": "<perbaikan>"}'
-    ].join("\n"),
+    lightReview: "Review only the active task and its diff. Challenge each acceptance criterion, public contract, SOP/DESIGN invariant and actual verification result. Look for concrete boundary/conflict counterexamples, false-green mocks, weakened tests, scope drift, dead code, speculative wrappers, unused dependencies (check tooling/config/runtime), silent catches, TODOs and applicable UI state/accessibility defects. Do not re-audit unrelated work. Distinguish observed failures from missing proof; never claim an independent reviewer if this is self-review. Reply ONLY JSON: {\"pass\":true|false,\"issues\":[\"finding + file:line or missing evidence\"],\"fix\":\"required correction or empty\"}.",
     hardChecks: [
       { id: "build", label: "Build + type-check", cmd: "npm run build", enabled: true, blocking: true },
       { id: "tsc", label: "Type-check (tsc)", cmd: "npx tsc --noEmit", enabled: false, blocking: true },
@@ -190,45 +197,46 @@ export function defaultGatesConfig(agent = "agy"): GatesConfigV2 {
     fullGates: [
       {
         id: "audit",
-        label: "Audit menyeluruh",
+        label: "Audit menyeluruh & Depth",
         enabled: true,
-        prompt:
-          'Audit kualitas kode dari task {FROM} sampai {TO} tanpa menambah fitur. Periksa kepatuhan terhadap .planforge/SOP.md (transisi state machine, pencegahan race condition/double-submit, 5-state UI), cari bug batas (empty/null/0), state tidak konsisten, error ditelan diam-diam, dan celah keamanan dasar. Balas JSON: {"issues":[{"file":"","line":0,"severity":"high|med|low","what":"","why":""}]}'
+        prompt: "Audit ONLY completed tasks {FROM}..{TO} and their affected contracts/call sites, not unrelated code. Establish relevant baseline checks and map trust boundaries, data/state invariants, authorization, concurrency, error recovery, and existing SOP/DESIGN requirements before changes. Seek concrete counterexamples, broken access control, unsafe retries, silent failures, invalid inputs and weak tests. For material risks, inspect accessible Git history/issues/prior fixes; convert relevant historical defects into proposed regression properties, not invented incidents. Use property-based/stateful tests, fuzzing, mutation checks or bounded/formal verification only where suitable and available; distinguish tested, bounded-verified, proven and not run. Report actual locations, reproductions, risk and missing evidence; do not edit yet. Reply JSON: {\"issues\":[{\"file\":\"\",\"line\":0,\"severity\":\"high|med|low\",\"what\":\"\",\"why\":\"\"}],\"invariants\":[],\"baseline\":[],\"missing_evidence\":[]}."
       },
       {
         id: "fixbug",
-        label: "Perbaiki bug hasil audit",
+        label: "Root-Cause Fix & Altitude",
         enabled: true,
-        prompt:
-          'Perbaiki HANYA temuan severity high dan med dari audit barusan satu per satu tanpa mengubah perilaku tampilan atau menambah fitur. Balas JSON: {"fixed":["..."],"skipped":["..."],"reason_skipped":"..."}'
+        prompt: "Fix only confirmed high/med findings from the preceding audit inside {FROM}..{TO}; if none, report no change. Reproduce failures and protect legitimate behavior with a failing regression/characterization test before risky edits where feasible. Remove the underlying defect class through clear state ownership, authoritative constraints, valid transitions, idempotency or bounded concurrency; prefer the smallest durable mechanism over symptom patches. Turn relevant historical bugs into executable properties or targeted regressions when practical. Preserve public contracts, storage, security and accessibility; never preserve a demonstrated bug for parity. Do not expand features, rewrite architecture outside scope, weaken tests or add unauthorized dependencies. Run affected checks; report actual evidence and unresolved findings. Reply JSON: {\"fixed\":[],\"skipped\":[],\"reason_skipped\":\"\",\"evidence\":[]}."
       },
       {
         id: "visual",
         label: "Visual Polish & Anti-Slop Redline",
         enabled: true,
-        prompt:
-          'Evaluasi tampilan UI nyata dari task {FROM} sampai {TO} berdasarkan .planforge/DESIGN.md & web-design-guidelines (cek desktop 1440px, mobile 390px, serta mode Terang & Gelap jika ada): pastikan 0 orphan wrap pada bar filter/tab, maks 2 tombol CTA utama di Hero, kontras logo/SVG & teks tajam (bukan kotak gelap seperti skeleton), focus ring & keyboard a11y lengkap, serta label Data contoh jujur. Perbaiki cacat visual yang ditemukan. Balas JSON: {"checked":["1440px","390px"],"fixed":["..."],"notes":"..."}'
+        prompt: "Review actual affected UI for tasks {FROM}..{TO}; skip non-UI work with an explicit reason. Follow .planforge/DESIGN.md and applicable web-design-guidelines; check desktop 1440px, mobile 390px, supported themes, keyboard/focus, truthful loading/empty/error/retry states, readable contrast, no orphan wrap, max 2 Hero CTAs and honest sample-data labels. Inspect the real user workflow: seek fewer unnecessary decisions, defaults and clearer recovery while protecting agency, accessibility, privacy and required behavior. Use relevant human-factors/domain methods; distinguish observed friction from untested hypotheses. Fix only verified defects or in-scope visual polish; do not silently change product scope, contracts or remove meaningful controls. Report actual browser checks; if unavailable, label unverified, never claim visual proof. Reply JSON: {\"checked\":[],\"fixed\":[],\"notes\":\"\",\"evidence\":[]}."
       },
       {
         id: "refactor",
-        label: "Rapikan & Ponytail Hygiene",
+        label: "Radical Simplification & Ponytail",
         enabled: true,
-        prompt:
-          'Refactor mengikuti prinsip Ponytail tanpa mengubah perilaku: hapus kode mati/duplikasi/abstraksi spekulatif, rapikan fungsi panjang, dan audit dependencies di package.json untuk MENGHAPUS paket menganggur yang tidak pernah di-import di src/. Hasil verifikasi WAJIB tetap hijau. Balas JSON: {"changed":["..."],"removed":["..."],"unused_deps_removed":["..."]}'
+        prompt: "For completed tasks {FROM}..{TO}, explore whether up to half of unnecessary implementation complexity can be removed; this is a search ambition, not a quota. Apply Ponytail to redundant subsystems, duplicate state and wrappers. Audit dependencies in package.json before removal. Inspect static references AND runtime/config consumers, dynamic imports, CLI/build/test tooling, public exports, migrations and lockfiles; absence of a src import alone is not proof a package is unused. Protect authoritative validation, auth, rate limits, types, error handling and meaningful tests. No code golf, speculative rewrite, feature removal, new dependencies or scope drift. Establish relevant parity checks before risky deletions; make reversible batches, update consumers/lockfiles, and measure net reduction with consistent scope. If no safe useful reduction, report no change. Reply JSON: {\"changed\":[],\"removed\":[],\"unused_deps_removed\":[],\"measured\":\"\",\"evidence\":[]}."
       },
       {
         id: "perf",
-        label: "Performa & ukuran bundle",
+        label: "Extreme Empirical Performance",
         enabled: true,
-        prompt:
-          'Optimalkan performa render, hindari loop sinkron berat atau animasi non-GPU, pastikan modul/modal tidak aktif tidak boros resource, dan jaga ukuran bundle ringan tanpa mengubah fitur. Balas JSON: {"changes":["..."],"measured":"..."}'
+        prompt: "For affected critical paths in {FROM}..{TO}, first profile or inspect for material waste. Explore order-of-magnitude and up to 100x speedups for pathological bottlenecks; seek work elimination rather than cosmetic latency masking. These are exploration targets, not promises. Use reproducible baseline and comparable before/after workload, environment, revision, data size, concurrency and warm/cold state; record relevant latency, throughput, CPU, memory, network or bundle metrics. Distinguish static hypotheses from executed measurements. Prefer lean algorithms/query plans/native mechanisms; preserve output precision, ordering where required, auth, cache isolation/invalidation, bounded resources and correctness. No unapproved infra/dependencies, unmeasured speedup claims or speculative tuning. No change is valid if evidence does not justify a fix. Re-run affected regression checks. Reply JSON: {\"changes\":[],\"measured\":\"\",\"evidence\":[],\"limitations\":[]}."
+      },
+      {
+        id: "adversarial",
+        label: "Adversarial Review & Delivery Gate",
+        enabled: true,
+        prompt: "Review the final diff for {FROM}..{TO} AFTER all other enabled GILIRAN steps (including watchlist). Try to falsify acceptance criteria, SOP/public contracts, security, concurrency, compatibility, visual recovery, test sensitivity and performance claims. Inspect affected call sites and actual evidence, not author summaries alone; reproduce serious counterexamples where possible. Reviewer must not patch during review: route fixes to implementer and repeat affected checks/review. Record actual mode self or independent; persona-switching is not independence. Classify risk standard or deep (deep includes material auth, money, sensitive data, concurrency invariants, migrations or major contract/architecture changes); deep requires a fresh-context independent reviewer. If unavailable or mandatory proof missing, report BLOCKED; confirmed unresolved critical/high defects or failed required checks mean REJECT. PASS only when required checks and acceptance criteria pass, no unresolved critical/high findings, no missing mandatory evidence, and review mode is adequate. No new features, fabricated proof or forced changes. Include concise evidence references and residual risks. Output exactly ONE single-line JSON report (no fences); when reporting GILIRAN verification prefix it with adversarial: . Format: {\"status\":\"PASS|REJECT|BLOCKED\",\"risk\":\"standard|deep\",\"reviewer\":\"self|independent\",\"critical\":0,\"high\":0,\"missing\":[],\"evidence\":[\"actual check or location\"],\"findings\":[],\"residual_risks\":[]}."
       }
     ],
     limits: {
       maxCostUsd: 0,
       maxCallsPerRun: 120,
       maxCalls: 240,
-      fullAtMilestoneEnd: false
+      fullAtMilestoneEnd: true
     }
   };
 }
@@ -369,6 +377,72 @@ export function mcpServerNameV2(projectDir: string): string {
   return `planforge-${slug}-${(hash >>> 0).toString(16).padStart(8, "0")}`;
 }
 
+function tomlQuote(value: string): string {
+  return JSON.stringify(String(value));
+}
+
+function tomlTableKey(name: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(name) ? name : tomlQuote(name);
+}
+
+export function formatCodexMcpTomlSection(serverName: string, args: string[]): string {
+  const key = tomlTableKey(serverName);
+  const argsToml = `[${args.map((a) => tomlQuote(a)).join(", ")}]`;
+  return [
+    `[mcp_servers.${key}]`,
+    `command = "node"`,
+    `args = ${argsToml}`
+  ].join("\n");
+}
+
+const LEGACY_TOML_SERVER_RE = /^planforge-.+-[a-f0-9]{8}$/i;
+
+/**
+ * Safely upserts `[mcp_servers.<serverName>]` into a Codex TOML config file without
+ * disturbing other settings (model, approval_policy, or unrelated MCP servers).
+ */
+export function upsertCodexTomlMcpServer(
+  existingRaw: string | null,
+  serverName: string,
+  args: string[],
+  opts?: { pruneLegacy?: boolean }
+): { content: string; prunedCount: number } {
+  const source = String(existingRaw || "").replace(/\r\n/g, "\n");
+  const lines = source ? source.split("\n") : [];
+  const targetNorm = serverName.trim().toLowerCase();
+
+  const out: string[] = [];
+  let skipping = false;
+  let prunedCount = 0;
+
+  for (const line of lines) {
+    const headerMatch = /^\s*\[\s*mcp_servers\.([^\]]+?)\s*\]\s*(?:#.*)?$/.exec(line);
+    const anyTableMatch = /^\s*\[/.test(line);
+    if (headerMatch) {
+      const rawKey = headerMatch[1].trim().replace(/^["']|["']$/g, "");
+      const subKey = rawKey.split(".")[0];
+      if (subKey.toLowerCase() === targetNorm) {
+        skipping = true;
+        continue;
+      }
+      if (opts?.pruneLegacy && LEGACY_TOML_SERVER_RE.test(subKey)) {
+        skipping = true;
+        if (!rawKey.includes(".")) prunedCount++;
+        continue;
+      }
+      skipping = false;
+    } else if (anyTableMatch) {
+      skipping = false;
+    }
+    if (!skipping) out.push(line);
+  }
+
+  while (out.length > 0 && out[out.length - 1].trim() === "") out.pop();
+  const block = formatCodexMcpTomlSection(serverName, args);
+  const merged = out.length > 0 ? `${out.join("\n")}\n\n${block}\n` : `${block}\n`;
+  return { content: merged, prunedCount };
+}
+
 export function buildMcpSnippetV2(projectDir: string, agentKey: string): string {
   const normDir = projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
   const workerPath = `${normDir}/worker.mjs`;
@@ -376,6 +450,13 @@ export function buildMcpSnippetV2(projectDir: string, agentKey: string): string 
   const agent = CONNECT_AGENTS[agentKey] || CONNECT_AGENTS.generic;
   const name = mcpServerNameV2(normDir);
 
+  if (agent.shape === "toml") {
+    return [
+      `# Simpan di .codex/config.toml (folder proyek) atau ~/.codex/config.toml`,
+      formatCodexMcpTomlSection(name, args),
+      `# Atau via terminal: codex mcp add ${name} -- node "${workerPath}" mcp --dir "${normDir}"`
+    ].join("\n");
+  }
   if (agent.shape === "servers") {
     return JSON.stringify(
       { servers: { [name]: { type: "stdio", command: "node", args, cwd: "${workspaceFolder}" } }, inputs: [] },
@@ -409,6 +490,13 @@ export function buildKickoffPromptV2(projectDir: string, agentKey: string): stri
 
 export function buildGlobalMcpSnippet(scriptPath: string, agentKey: string): string {
   const norm = scriptPath.replace(/\\/g, "/");
+  if (agentKey === "codex") {
+    return [
+      `# Simpan di ~/.codex/config.toml (atau gunakan .codex/config.toml proyek)`,
+      formatCodexMcpTomlSection("planforge", [norm]),
+      `# Atau via terminal: codex mcp add planforge -- node "${norm}"`
+    ].join("\n");
+  }
   if (agentKey === "vscode") {
     return JSON.stringify(
       { servers: { planforge: { type: "stdio", command: "node", args: [norm] } } },
@@ -435,6 +523,146 @@ export function buildGlobalMcpSnippet(scriptPath: string, agentKey: string): str
     null,
     2
   );
+}
+
+export interface ProjectMcpConfigSpec {
+  path: string;
+  shape: McpConfigShape;
+  serverName: string;
+  args: string[];
+  content: string;
+}
+
+/**
+ * Merges a PlanForge MCP server entry into a project-scoped config file
+ * (`.codex/config.toml`, `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `opencode.json`, etc.)
+ * without overwriting sibling MCP servers.
+ */
+export function mergeProjectMcpConfigContent(
+  existingRaw: string | null,
+  params: {
+    shape: McpConfigShape;
+    serverName: string;
+    args: string[];
+    portable?: boolean;
+  }
+): string | null {
+  const { shape, serverName, args, portable } = params;
+  if (shape === "toml") {
+    return upsertCodexTomlMcpServer(existingRaw, serverName, args).content;
+  }
+
+  let doc: Record<string, unknown> = {};
+  if (existingRaw && existingRaw.trim()) {
+    try {
+      const parsed = JSON.parse(existingRaw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+      doc = parsed as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+
+  if (shape === "mcp") {
+    const mcpObj =
+      doc.mcp && typeof doc.mcp === "object" && !Array.isArray(doc.mcp)
+        ? (doc.mcp as Record<string, unknown>)
+        : {};
+    const srvObj =
+      mcpObj.servers && typeof mcpObj.servers === "object" && !Array.isArray(mcpObj.servers)
+        ? (mcpObj.servers as Record<string, unknown>)
+        : {};
+    const nextDoc = {
+      $schema: typeof doc.$schema === "string" ? doc.$schema : "https://opencode.ai/config.json",
+      ...doc,
+      mcp: {
+        ...mcpObj,
+        servers: {
+          ...srvObj,
+          [serverName]: { type: "local", command: ["node", ...args], environment: {}, enabled: true }
+        }
+      }
+    };
+    return JSON.stringify(nextDoc, null, 2) + "\n";
+  }
+
+  if (shape === "servers") {
+    const existing =
+      doc.servers && typeof doc.servers === "object" && !Array.isArray(doc.servers)
+        ? (doc.servers as Record<string, unknown>)
+        : {};
+    const nextDoc = {
+      ...doc,
+      servers: {
+        ...existing,
+        [serverName]: {
+          type: "stdio",
+          command: "node",
+          args,
+          cwd: "${workspaceFolder}"
+        }
+      },
+      inputs: Array.isArray(doc.inputs) ? doc.inputs : []
+    };
+    return JSON.stringify(nextDoc, null, 2) + "\n";
+  }
+
+  const existing =
+    doc.mcpServers && typeof doc.mcpServers === "object" && !Array.isArray(doc.mcpServers)
+      ? (doc.mcpServers as Record<string, unknown>)
+      : {};
+  const nextDoc = {
+    ...doc,
+    mcpServers: {
+      ...existing,
+      [serverName]: {
+        command: "node",
+        args,
+        env: {},
+        disabled: false,
+        ...(portable ? {} : { timeout: 600 })
+      }
+    }
+  };
+  return JSON.stringify(nextDoc, null, 2) + "\n";
+}
+
+/**
+ * Builds a project-scoped MCP config file placed directly inside the target project folder
+ * (and inside exported ZIPs) so Codex CLI, Claude Code, Cursor, VS Code, and OpenCode can
+ * connect immediately with zero hardcoded user/home paths when `portable: true`.
+ */
+export function buildProjectMcpConfigFile(params: {
+  agentKey: string;
+  projectDir?: string;
+  serverName?: string;
+  portable?: boolean;
+}): ProjectMcpConfigSpec | null {
+  const agent = CONNECT_AGENTS[params.agentKey] || CONNECT_AGENTS.generic;
+  if (!agent.file) return null;
+  const normDir = String(params.projectDir || "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "");
+  const portable = params.portable || !normDir;
+  const serverName = params.serverName || (portable ? "planforge" : mcpServerNameV2(normDir));
+  const args = portable
+    ? ["worker.mjs", "mcp"]
+    : [`${normDir}/worker.mjs`, "mcp", "--dir", normDir];
+  const content = mergeProjectMcpConfigContent(null, {
+    shape: agent.shape,
+    serverName,
+    args,
+    portable
+  });
+  if (!content) return null;
+  return {
+    path: agent.file,
+    shape: agent.shape,
+    serverName,
+    args,
+    content
+  };
 }
 
 export function buildGlobalKickoffPrompt(projectDir: string, rulesFile = "AGENTS.md"): string {
@@ -466,7 +694,7 @@ export function buildResumePromptV2(params: {
   const progressBits = [
     `${params.doneTasks}/${params.totalTasks} task selesai`,
     params.lastTask ? `terakhir ${params.lastTask}` : "",
-    params.giliranCount ? `${params.giliranCount} GILIRAN lulus` : ""
+    params.giliranCount ? `${params.giliranCount} GILIRAN tercatat` : ""
   ]
     .filter(Boolean)
     .join(" · ");
@@ -554,7 +782,7 @@ export function buildLeanMcpRulesMarkdown(params: {
   agentKey: string;
   projectName?: string;
   connectMode?: "global-mcp" | "cli-only" | "project-mcp";
-}): string {
+}, legacy = false): string {
   const normDir = params.projectDir.trim().replace(/\\/g, "/").replace(/\/+$/, "");
   const mode = params.connectMode || "project-mcp";
   const serverName = mode === "global-mcp" ? "planforge" : mcpServerNameV2(normDir);
@@ -568,7 +796,8 @@ export function buildLeanMcpRulesMarkdown(params: {
           "## Alur Wajib (Mode Terminal — Tanpa Pengaturan MCP)",
           "1. **Cek Status & Audit**: Jalankan `node worker.mjs cli status` lalu `node worker.mjs cli audit` (harus 0 error).",
           "2. **Loop Kerja Otomatis**: Jalankan `node worker.mjs cli next` -> kerjakan HANYA 1 task aktif secara tuntas -> verifikasi -> jalankan `node worker.mjs cli done <TASK_ID> --proof \"<perintah & output asli>\"`.",
-          "3. **Ulangi Tanpa Henti**: Setiap kali `cli done` lulus (worker v2 otomatis memverifikasi + auto-commit Git), langsung panggil `node worker.mjs cli next` lagi sampai seluruh task selesai.",
+          legacy ? "3. **Ulangi Tanpa Henti**: Setiap kali `cli done` lulus (worker v2 otomatis memverifikasi + auto-commit Git), langsung panggil `node worker.mjs cli next` lagi sampai seluruh task selesai."
+            : "3. **Ulangi**: Setelah verifikasi, laporkan hasil Git terpisah lalu ambil task berikutnya.",
           "4. **Jika Gagal / Terkendala**: Bila `cli done` menolak, perbaiki akar masalah lalu panggil `cli done` lagi. Gunakan `node worker.mjs cli blocked <ID> --reason \"<alasan>\"` HANYA untuk kendala eksternal nyata; untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol."
         ]
       : mode === "global-mcp"
@@ -580,7 +809,8 @@ export function buildLeanMcpRulesMarkdown(params: {
             `2. **Audit Awal**: Panggil \`audit_plan({ projectDir: "${normDir}" })\` (harus 0 error). Jika ada warning lingkungan ringan sebelum \`T-001\` scaffold, lanjutkan normal ke \`T-001\`.`,
             `3. **Loop Kerja Otomatis**: Selalu sertakan \`projectDir: "${normDir}"\` pada setiap panggilan: \`next_task\` -> kerjakan HANYA 1 task aktif secara tuntas -> jalankan perintah verifikasi di terminal -> \`mark_done\`.`,
             `4. **Verifikasi Async Anti-Timeout**: Jika \`mark_done\` mengembalikan \`status: "running"\` beserta \`jobId\`, JANGAN commit manual—panggil \`verify_status({ projectDir: "${normDir}", jobId })\` setiap 6-10 detik sampai \`done\` atau \`failed\`.`,
-            "5. **Jika Gagal / Terkendala**: Bila verifikasi ditolak, perbaiki akar masalah lalu panggil `mark_done` ulang. Panggil `mark_blocked` HANYA untuk kendala eksternal nyata; untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol."
+            "5. **Jika Gagal / Terkendala**: Bila verifikasi ditolak, perbaiki akar masalah lalu panggil `mark_done` ulang. Panggil `mark_blocked` HANYA untuk kendala eksternal nyata; untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol.",
+            "6. **Fallback Terkendali ke CLI (Jika Tool MCP Tidak Tersedia atau Ditolak Kebijakan Sesi)**: Jika `plan_status` tidak muncul di daftar tool sesimu ATAU panggilan MCP apa pun (`plan_status`, `audit_plan`, `next_task`, `mark_done`, `verify_status`) ditolak host karena `requires approval` / `approval policy is never` / izin sesi / timeout, JANGAN berhenti dan JANGAN melewati gerbang kualitas atau menjalankan `git commit` manual. Kamu boleh menjalankan `node worker.mjs cli mcp-check` untuk cek cepat, lalu langsung beralih ke loop mandor setara di terminal: `node worker.mjs cli status` -> `node worker.mjs cli audit` -> ulangi `node worker.mjs cli next` -> kerjakan 1 task -> `node worker.mjs cli done <TASK_ID> --proof \"<bukti>\"`."
           ]
         : [
             `Connector MCP aktif: \`${serverName}\` | Folder proyek: \`${normDir}\``,
@@ -590,7 +820,8 @@ export function buildLeanMcpRulesMarkdown(params: {
             "2. **Audit Awal**: Panggil `audit_plan` (harus 0 error). Jika ada warning lingkungan ringan (mis. `package.json` belum ada sebelum `T-001` scaffold), lanjutkan normal ke `T-001`.",
             "3. **Loop Kerja Otomatis**: Panggil `next_task` -> kerjakan HANYA 1 task aktif secara tuntas -> jalankan perintah verifikasi di terminal -> panggil `mark_done`.",
             "4. **Verifikasi Async Anti-Timeout**: Jika `mark_done` (terutama saat `GILIRAN` atau build berat) mengembalikan `status: \"running\"` beserta `jobId`, JANGAN panik dan JANGAN commit manual—panggil `verify_status({ jobId })` setiap 6–10 detik sampai `status` menjadi `done` atau `failed`.",
-            "5. **Jika Gagal / Terkendala**: Bila verifikasi ditolak, perbaiki akar masalah lalu panggil `mark_done` ulang. Panggil `mark_blocked` HANYA untuk kendala eksternal nyata (kredensial/API key rahasia tidak tersedia atau akses sistem ditolak); untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol."
+            "5. **Jika Gagal / Terkendala**: Bila verifikasi ditolak, perbaiki akar masalah lalu panggil `mark_done` ulang. Panggil `mark_blocked` HANYA untuk kendala eksternal nyata (kredensial/API key rahasia tidak tersedia atau akses sistem ditolak); untuk folder kosong pada `T-001` scaffold, bangun struktur proyek dari nol.",
+            "6. **Fallback Terkendali ke CLI (Jika Tool MCP Tidak Tersedia atau Ditolak Kebijakan Sesi)**: Jika `plan_status` tidak muncul di daftar tool sesimu ATAU panggilan MCP apa pun (`plan_status`, `audit_plan`, `next_task`, `mark_done`, `verify_status`) ditolak host karena `requires approval` / `approval policy is never` / izin sesi / timeout, JANGAN berhenti dan JANGAN melewati gerbang kualitas atau menjalankan `git commit` manual. Kamu boleh menjalankan `node worker.mjs cli mcp-check` untuk cek cepat, lalu langsung beralih ke loop mandor setara di terminal: `node worker.mjs cli status` -> `node worker.mjs cli audit` -> ulangi `node worker.mjs cli next` -> kerjakan 1 task -> `node worker.mjs cli done <TASK_ID> --proof \"<bukti>\"`."
           ];
 
   return [
@@ -599,7 +830,8 @@ export function buildLeanMcpRulesMarkdown(params: {
     ...workflowLines,
     "",
     "## Aturan Integritas Mandor (Wajib Patuh)",
-    "- **Dilarang `git commit` manual**: seluruh auto-commit Git ditangani otomatis oleh `worker.mjs` saat verifikasi lulus.",
+    legacy ? "- **Dilarang `git commit` manual**: seluruh auto-commit Git ditangani otomatis oleh `worker.mjs` saat verifikasi lulus."
+      : "- **Dilarang `git commit` manual**. Di mark_done kirim `files` atau ulangi `--file path/relatif` di cli done hanya untuk perubahan task yang seluruhnya milikmu. Periksa diff. Jangan klaim file campuran, sensitif atau meragukan. Tanpa daftar, hanya verifikasi. Laporkan hasil Git terpisah, hanya committed dengan SHA berarti berhasil.",
     "- **Dilarang mengedit file kontrol PlanForge**: jangan menyentuh `.planforge/state.json`, `.planforge/plan.json`, `.planforge/gates.json`, atau `.planforge/RUN_LOG.md`.",
     "- **Ketat di kontrak & bukti, luwes di implementasi**: kontrak publik (skema data/API/storage_mode), Acceptance Criteria, dan verifikasi WAJIB hijau; untuk struktur kode internal & kualitas UI kamu bebas memilih pendekatan lebih bersih.",
     "- **Dilarang bypass type-check**: jangan pernah menyetel `typescript.ignoreBuildErrors: true` atau `eslint.ignoreDuringBuilds: true` di konfigurasi build.",
@@ -608,10 +840,18 @@ export function buildLeanMcpRulesMarkdown(params: {
     "- **Baca `.planforge/SOP.md` sebelum mengeksekusi task**: patuhi 5 Hukum SOP Pro-Builder, gembok integritas data/constraint, aturan transisi state machine, kontrak 5 kondisi UI, dan pencegahan skenario konflik proyek ini.",
     "- **Baca `.planforge/DESIGN.md` sebelum menyentuh file UI**: ikuti 1 kompas desain tunggal tersebut (Hero maks 2 CTA, bar filter/tab 1 baris utuh di desktop tanpa orphan wrap, kontras logo/SVG >=4.5:1 di mode Terang & Gelap, jujur melabeli `Data contoh`).",
     "- **Tangga Minimal-Code Ponytail**: (1) YAGNI dulu -> (2) reuse kode yang ada -> (3) stdlib & HTML/CSS/Browser API native -> (4) baru tulis kode kustom secukupnya tanpa boilerplate spekulatif.",
-    "- **Zero dependensi menganggur**: DILARANG menambah paket ke `package.json` (`three`, `framer-motion`, dll.) jika tidak benar-benar di-`import` di `src/`; hapus paket tak terpakai sebelum commit.",
+    "- **Zero dependensi menganggur**: tambah paket hanya jika benar-benar perlu dan diizinkan. Sebelum menghapus paket dari `package.json`, cek juga konfigurasi, script CLI/build/test, dynamic import, runtime dan lockfile; tidak di-import di src/ bukan bukti aman dihapus.",
+    "- **Engineering intelligence**: be extreme in ambition, economical in execution, conservative in claims. Pilih metode sesuai risiko task; jangan menambah fitur, meminta approval rutin, mengulang audit tanpa alasan, atau mengabaikan scope/izin. Untuk perubahan berisiko, lindungi invariant dengan baseline/regression test sebelum edit. Target ekstrem adalah eksplorasi, bukan kuota. Self-review diff dan counterexample yang relevan sebelum menyerahkan bukti ke Worker; jangan mengaku reviewer independen. Jangan melemahkan gate atau mengarang hasil.",
     "- **Berhenti bila tuntas**: jika semua task selesai seluruhnya, tampilkan ringkasan hasil akhir ke pengguna.",
     ""
   ].join("\n");
+}
+
+export function watchlistPrompt(watchlist: string[]) {
+  const text = watchlist.map(w => w.trim()).filter(Boolean).map((w, i) => `${i + 1}. ${w}`).join("\n");
+  return text
+    ? `Periksa watchlist proyek wajib berikut satu per satu:\n${text}\nBalas JSON: {"issues":[{"file":"","line":0,"severity":"high|med|low","what":"","why":""}]}`
+    : "";
 }
 
 export function toWorkerGatesJson(
@@ -624,23 +864,18 @@ export function toWorkerGatesJson(
     twoTierHardGates?: boolean;
   }
 ): Record<string, unknown> {
-  const watchText = gates.watchlist
-    .map((w) => w.trim())
-    .filter(Boolean)
-    .map((w, i) => `${i + 1}. ${w}`)
-    .join("\n");
-
+  const watchText = watchlistPrompt(gates.watchlist);
+  const hasWatch = gates.fullGates.some(g => g.id === "watch") || gates.extraLightReviews?.some(g => g.id === "watch");
   const fullGates = [
-    ...gates.fullGates.map((g) => ({ ...g, tier: "full" })),
-    {
-      id: "watch",
+    ...gates.fullGates.filter((g) => g.id !== "adversarial").map((g) => ({ ...g, tier: "full" })),
+    ...(!hasWatch || watchText ? [{
+      id: hasWatch ? "watchlist" : "watch",
       label: "Watchlist tambahanmu",
       tier: "full",
       enabled: Boolean(watchText),
       prompt: watchText
-        ? `Periksa watchlist proyek wajib berikut satu per satu:\n${watchText}\nBalas JSON: {"issues":[{"file":"","line":0,"severity":"high|med|low","what":"","why":""}]}`
-        : ""
-    }
+    }] : []),
+    ...gates.fullGates.filter((g) => g.id === "adversarial").map((g) => ({ ...g, tier: "full" }))
   ];
 
   const hard = gates.hardChecks.map((h) => {
@@ -650,13 +885,14 @@ export function toWorkerGatesJson(
     return { ...h, tier: "hard" };
   });
   const reviews = [
-    {
+    ...(gates.fullGates.some(g => g.id === "light") ? [] : [{
       id: "light",
-      label: "Review ringan tiap task",
+      label: gates.lightReviewLabel ?? "Review ringan tiap task",
       tier: "light",
-      enabled: true,
+      enabled: gates.lightReviewEnabled !== false,
       prompt: gates.lightReview
-    },
+    }]),
+    ...(gates.extraLightReviews ?? []).map(g => ({ ...g, tier: "light" })),
     ...fullGates
   ];
   const rawFullEvery = Math.max(1, Number(gates.fullEvery) || 5);
@@ -669,12 +905,14 @@ export function toWorkerGatesJson(
       : Math.min(20, rawFullEvery);
   const fullAtMilestoneEnd = gates.limits?.fullAtMilestoneEnd === true;
   const taskCount = Math.max(0, Number(opts?.taskCount) || 0);
-  const autoScale = opts?.autoScaleBudget !== false && taskCount > 0;
+  const autoScale = (opts?.autoScaleBudget ?? gates.autoScaleBudget ?? true) && taskCount > 0;
   const rec = recommendedCallBudget(taskCount, fullEvery);
-  const rawPerRun = Math.max(5, Number(gates.limits?.maxCallsPerRun) || 120);
-  const rawTotal = Math.max(10, Number(gates.limits?.maxCalls) || 240);
-  const maxCallsPerRun = autoScale ? Math.max(rawPerRun, rec.maxCallsPerRun) : rawPerRun;
-  const maxCalls = autoScale ? Math.max(rawTotal, rec.maxCalls, maxCallsPerRun) : Math.max(rawTotal, maxCallsPerRun);
+  // A null Worker ceiling explicitly means unlimited. Imported budgets require an opt-in to increase.
+  const limits = gates.limits;
+  const maxCallsPerRun = !autoScale || limits.maxCallsPerRun === null
+    ? limits.maxCallsPerRun : Math.max(limits.maxCallsPerRun, rec.maxCallsPerRun);
+  const maxCalls = !autoScale || limits.maxCalls === null
+    ? limits.maxCalls : Math.max(limits.maxCalls, rec.maxCalls, maxCallsPerRun ?? 0);
 
   // Uses exact worker.mjs schema (`hard`, `reviews`, `limits.fullEvery`) while omitting string `agent`
   // so worker.mjs preserves its structured `defaultGates().agent` object.
@@ -687,19 +925,22 @@ export function toWorkerGatesJson(
     reviews,
     watchlist: gates.watchlist,
     limits: {
-      maxCostUsd: gates.limits.maxCostUsd,
+      maxCostUsd: limits.maxCostUsd,
+      ...(limits.maxTokens !== undefined ? { maxTokens: limits.maxTokens } : {}),
       maxCallsPerRun,
       maxCalls,
       fullEvery,
       fullAtMilestoneEnd,
-      maxConsecutiveFails: 3,
-      fixRounds: 2,
-      autoCommit: true,
-      twoTierHardGates: opts?.twoTierHardGates !== false,
-      dedupeCommands: true
+      maxConsecutiveFails: limits.maxConsecutiveFails ?? 3,
+      fixRounds: limits.fixRounds ?? 2,
+      autoCommit: limits.autoCommit ?? true,
+      twoTierHardGates: limits.twoTierHardGates ?? opts?.twoTierHardGates ?? true,
+      dedupeCommands: limits.dedupeCommands ?? true
     }
   };
 }
+
+export const SETUP_GIT = "- Verifikasi dan Git terpisah. Untuk auto-commit, klaim hanya file task yang seluruh perubahannya milik agen melalui `--file path/relatif` per file atau `files` di mark_done. Periksa hasil Git dan SHA. Tanpa klaim, hanya verifikasi.";
 
 export function buildPlanforgeBundleFiles(params: {
   bundle: PlanBundle;
@@ -796,16 +1037,31 @@ export function buildPlanforgeBundleFiles(params: {
     content: [
       `# Setup Cepat PlanForge — ${projectName}`,
       "",
-      "## Jika diekspor lewat ZIP (Cloud / Manual)",
+      "## Cara 1 — Paling Gampang (Tanpa Setting MCP, Jalan di Semua Agen)",
       "1. Ekstrak seluruh isi arsip ZIP ini ke dalam folder root proyekmu.",
-      `2. Jalankan 1 perintah ini di terminal folder proyek: \`node worker.mjs connect ${agentKey}\``,
-      "3. Opsional cek kelayakan rencana: `node worker.mjs audit` (harus 0 error).",
-      "4. Buka proyek di IDE agen coding pilihanmu, reload/aktifkan MCP server, lalu tempel prompt di `.planforge/KICKOFF.txt`.",
+      "2. Buka folder proyek di Codex CLI, Claude Code, Cursor, VS Code, Antigravity, atau terminal biasa.",
+      "3. Langsung jalankan perintah CLI tanpa setting MCP apa pun:",
+      "   - `node worker.mjs cli status`",
+      "   - `node worker.mjs cli audit`",
+      "   - `node worker.mjs cli next` -> kerjakan 1 task -> `node worker.mjs cli done T-001 --proof \"ringkasan bukti\"`",
+      "",
+      "## Cara 2 — Pakai MCP Langsung dari Folder Proyek",
+      `1. File konfigurasi MCP portabel untuk \`${CONNECT_AGENTS[agentKey]?.label || agentKey}\` sudah disertakan langsung di dalam folder proyek (tanpa path laptop/server siapa pun).`,
+      `2. Buka folder proyek di IDE/CLI pilihanmu (untuk Codex CLI: \`.codex/config.toml\`; Claude: \`.mcp.json\`; Cursor: \`.cursor/mcp.json\`; VS Code: \`.vscode/mcp.json\`), reload MCP bila diminta, lalu tempel prompt di \`.planforge/KICKOFF.txt\`.`,
+      "",
+      "## Cara 3 — Baca atau Tempel Dokumen Planning Saja",
+      "- Buka `PLANNING-LENGKAP.md` (atau file satuan di `.planforge/PRD.md`, `.planforge/SOP.md`, `.planforge/ROADMAP.md`, `.planforge/TASKS.md`) lalu berikan langsung ke AI coding pilihanmu.",
+      "",
+      "## Diagnostik MCP Mandiri & Catatan Windows (Codex CLI)",
+      "- Jalankan `node worker.mjs cli mcp-check` untuk memeriksa 3 lapis terpisah tanpa bergantung pada CLI host (`codex mcp list`): (1) konfigurasi lokal vs global & deteksi konflik, (2) startup + handshake JSON-RPC nyata + daftar tool yang diekspos, dan (3) status ketersediaan tool di sesi agent.",
+      "- **PowerShell ExecutionPolicy (`codex.ps1` diblokir)**: jalankan `codex.cmd` sebagai pengganti `codex`, atau gunakan `node worker.mjs cli mcp-check` langsung lewat Node.",
+      "- **Terminal sandbox tanpa `HOME` / `CODEX_HOME`**: jika `codex.cmd mcp list` gagal dengan error `Could not find home directory`, diagnostik `node worker.mjs cli mcp-check` tetap berjalan untuk mengecek server proyek.",
+      "- **Codex project trust**: Codex hanya memuat `.codex/config.toml` lokal bila folder ditandai `trust_level = \"trusted\"` di `~/.codex/config.toml`. Jika tool MCP belum muncul di sesi chat, agen bisa langsung beralih ke Cara 1 (`node worker.mjs cli status` -> `cli next` -> `cli done`) tanpa melewati gerbang kualitas.",
       "",
       "## Cara Kerja Eksekusi Otomatis (Ketat di Hasil, Luwes di Cara)",
       "- Agen menerima 1 task per giliran lewat `next_task` agar fokus dan akurat.",
       "- Kontrak publik (skema data/API/storage_mode), Acceptance Criteria, dan perintah verifikasi WAJIB terpenuhi. Untuk implementasi internal atau kualitas UI/UX, agen bebas menerapkan cara Y yang lebih bersih/unggul selama kontrak dan seluruh tes tetap hijau.",
-      "- Setiap selesai 1 task, `worker.mjs` menjalankan verifikasi nyata (build/test/browser behavior) + auto-commit Git.",
+      SETUP_GIT,
       "- Setelah lulus, agen otomatis lanjut ke task berikutnya sampai seluruh task selesai (atau berhenti aman jika ada blocker/budget).",
       ""
     ].join("\n")

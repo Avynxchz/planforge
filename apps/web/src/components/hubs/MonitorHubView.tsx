@@ -347,7 +347,7 @@ export const MonitorHubView = memo(function MonitorHubView({
     };
   }, [data?.kpi, fallbackTasks]);
 
-  const allCompleted = kpi.total > 0 && kpi.done === kpi.total && kpi.failed === 0;
+  const allCompleted = data?.source === "worker-ledger" && data.stoppage?.state === "completed";
   const workerProc = data?.workerProcess;
   const activityFeed = data?.activity || data?.history || [];
   const giliranCount = data?.giliranCount || 0;
@@ -1006,7 +1006,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                     }`}
                   >
                     {stoppage?.reasonText ||
-                      "Seluruh task yang sudah selesai aman tersimpan di Git & ledger. Kalau token/kuota di agen sekarang habis, pilih agen lain di bawah dan klik 1 tombol untuk lanjut tanpa mengulang dari awal."}
+                      "Task selesai tercatat di ledger. Periksa hasil Git secara terpisah. Kalau token/kuota di agen sekarang habis, pilih agen lain di bawah dan klik 1 tombol untuk lanjut tanpa mengulang dari awal."}
                   </p>
 
                   {stoppage?.rateLimitEvidence && (
@@ -1506,7 +1506,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                     },
                     {
                       step: "3. Checkpoint GILIRAN & Commit",
-                      meta: "git commit SHA tercatat otomatis di ledger"
+                      meta: "SHA ditampilkan jika commit terkonfirmasi"
                     }
                   ].map((item) => (
                     <div key={item.step} className="relative flex items-start gap-2.5">
@@ -1854,7 +1854,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                         isDay ? "text-emerald-700/80" : "text-emerald-300/75"
                       }`}
                     >
-                      {giliranCount > 0 ? "giliran lulus" : "100% selesai"}
+                      {giliranCount > 0 ? "giliran tercatat" : "100% selesai"}
                     </span>
                   </>
                 ) : (
@@ -1880,7 +1880,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                         isDay ? "text-[#64748b]" : "text-slate-500"
                       }`}
                     >
-                      {data?.activeTask ? data.activeTask.id : "Menunggu"}
+                      {data?.pendingGiliranId || data?.activeTask?.id || data?.stoppage?.headline || "Menunggu"}
                     </span>
                   </>
                 )}

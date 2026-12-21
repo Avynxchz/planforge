@@ -26,6 +26,7 @@ export interface ModelCatalogItem {
   name: string;
   contextLength: number | null;
   ownedBy?: string;
+  isCombo?: boolean;
   iconUrl?: string;
   pricing?: {
     prompt?: number;
@@ -241,6 +242,40 @@ export function formatNetworkError(err: unknown): string {
   return `${code}${err.message}${causeMsg}`.trim();
 }
 
+export type GenerationErrorKind =
+  | "auth"
+  | "balance"
+  | "rate_limit"
+  | "output_limit"
+  | "empty_response"
+  | "invalid_json"
+  | "wrong_section"
+  | "upstream_error";
+
+export interface GenerationErrorGuidance {
+  kind: GenerationErrorKind;
+  label: string;
+  recoverySteps: string[];
+  affordableTokens?: number | null;
+}
+
+export function parseAffordableTokens(detail: string): number | null {
+  const m = /(?:can\s+only\s+afford|only\s+afford|afford\s+up\s+to)\s+(\d{2,7})/i.exec(String(detail || ""));
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+export function isLocalLoopbackUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(String(rawUrl || "").trim());
+    const host = stripBrackets(parsed.hostname.toLowerCase().trim());
+    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
 export function diagnoseUpstreamError(status: number, detail: string, provider: ProviderId): string {
   const label = PROVIDERS[provider]?.label || provider;
   const snippet = detail ? ` (${detail.slice(0, 220)})` : "";
@@ -248,15 +283,137 @@ export function diagnoseUpstreamError(status: number, detail: string, provider: 
     return `HTTP ${status}: API key ${label} ditolak. Cek apakah key valid, belum expired, dan sesuai dengan provider yang dipilih.${snippet}`;
   }
   if (status === 402) {
-    return `HTTP 402: Saldo / kredit akun ${label} tidak mencukupi.${snippet}`;
+    const affordable = parseAffordableTokens(detail);
+    if (affordable) {
+      return `HTTP 402: Saldo / kredit akun ${label} hanya cukup untuk sekitar ${affordable} token, lebih kecil dari batas output yang diminta. Kecilkan Batas output ke <= ${affordable} token, ganti ke model gratis, atau isi saldo.${snippet}`;
+    }
+    return `HTTP 402: Saldo / kredit akun ${label} tidak mencukupi. Isi saldo, ganti ke model gratis/lebih murah, atau kecilkan Batas output per permintaan.${snippet}`;
   }
   if (status === 404) {
     return `HTTP 404: Model atau endpoint tidak ditemukan di ${label}. Klik "Test Key & Muat Model" lalu pilih model dari katalog aktif.${snippet}`;
   }
+  if (status === 413) {
+    return `HTTP 413: Permintaan melebihi batas ukuran atau kuota token per menit (TPM) di ${label}. Tunggu sebentar, kecilkan batas output, atau pilih model dengan kuota lebih besar.${snippet}`;
+  }
   if (status === 429) {
-    return `HTTP 429: Terkena batas rate-limit ${label}. Tunggu beberapa detik atau pilih model lain.${snippet}`;
+    return `HTTP 429: Terkena batas rate-limit ${label}. Tunggu beberapa detik sesuai batas provider, pakai koneksi cadangan, atau pilih model lain.${snippet}`;
   }
   return `HTTP ${status}: ${detail || `Permintaan ke ${label} gagal.`}`;
+}
+
+export function classifyGenerationError(input: {
+  status?: number;
+  message?: string;
+  detail?: string;
+  failureKind?: string;
+  affordableTokens?: number | null;
+  retryAfterSec?: number | null;
+  reasoningLength?: number;
+  reasoningTokens?: number;
+}): GenerationErrorGuidance {
+  const status = input.status;
+  const msg = String(input.message || "");
+  const detail = String(input.detail || msg);
+  const affordable = input.affordableTokens ?? parseAffordableTokens(detail);
+
+  if (status === 401 || status === 403 || /API key .*belum diisi|ditolak|invalid.*api.?key|unauthorized/i.test(msg)) {
+    return {
+      kind: "auth",
+      label: "API key ditolak",
+      recoverySteps: [
+        "Buka BYOK Studio lalu periksa ulang API key dan pastikan provider yang dipilih cocok.",
+        "Klik \"Test 1 Model\" pada satu model langsung sebelum melanjutkan planning."
+      ]
+    };
+  }
+  if (status === 402 || /HTTP 402|saldo|kredit.*tidak mencukupi|more credits|can only afford/i.test(msg)) {
+    return {
+      kind: "balance",
+      label: affordable ? `Saldo cukup <= ${affordable} token` : "Saldo tidak mencukupi",
+      affordableTokens: affordable,
+      recoverySteps: affordable
+        ? [
+            `Turunkan "Batas output per permintaan" di BYOK Studio menjadi <= ${affordable} token (atau klik tombol penyesuaian cepat di bawah).`,
+            "Atau ganti ke model gratis / isi saldo akun provider lalu klik lanjutkan (bagian yang sudah selesai tidak diulang)."
+          ]
+        : [
+            "Isi saldo akun provider atau ganti ke model gratis / berbiaya lebih rendah.",
+            "Cek kolom \"Batas output per permintaan\" di BYOK Studio agar tidak meminta token terlalu besar."
+          ]
+    };
+  }
+  if (status === 429 || status === 413 || /HTTP 429|HTTP 413|rate[- ]?limit|too many requests|tokens per minute|TPM|TPD/i.test(msg)) {
+    const waitHint = input.retryAfterSec ? `Tunggu sekitar ${input.retryAfterSec} detik lalu coba lanjutkan lagi.` : "Tunggu 15-60 detik lalu klik lanjutkan (progres yang sudah jadi tetap tersimpan).";
+    return {
+      kind: "rate_limit",
+      label: status === 413 ? "Batas ukuran / TPM" : "Rate limit provider",
+      recoverySteps: [
+        waitHint,
+        "Atau ganti ke satu model langsung dari provider lain, atau aktifkan koneksi cadangan di BYOK Studio."
+      ]
+    };
+  }
+  if (input.failureKind === "wrong_section" || /JSON ini untuk bagian \d+/i.test(msg)) {
+    return {
+      kind: "wrong_section",
+      label: "JSON bagian PRD tidak cocok",
+      recoverySteps: [
+        "Periksa nomor bagian aktif di panel Pemulihan PRD.",
+        "Klik \"Salin prompt bagian ini\" agar prompt yang disalin benar-benar untuk bagian aktif, lalu tempel JSON hasilnya."
+      ]
+    };
+  }
+  if (
+    input.failureKind === "output_limit" ||
+    input.failureKind === "empty_output_limit" ||
+    /batas panjang jawaban|finish_reason=length|terpotong/i.test(msg)
+  ) {
+    const confirmedReasoning = (input.reasoningLength || 0) > 0 || (input.reasoningTokens || 0) > 0;
+    return {
+      kind: "output_limit",
+      label: confirmedReasoning ? "Batas output habis saat berpikir" : "Batas output tercapai",
+      recoverySteps: confirmedReasoning
+        ? [
+            "Model menghabiskan kuota token untuk proses berpikir (provider mungkin mengabaikan Reasoning Effort).",
+            "Ganti tahap PRD ke satu model non-reasoning langsung, atau naikkan \"Batas output per permintaan\" (kosongkan untuk default 4.096 token/bagian).",
+            "Atau pakai panel Pemulihan PRD di bawah untuk menyalin prompt bagian ini dan menempel JSON-nya secara lokal."
+          ]
+        : [
+            "Periksa \"Batas output per permintaan\" di BYOK Studio — pastikan tidak tertahan di angka kecil dari sesi sebelumnya (kosongkan untuk default 4.096 token).",
+            "Coba satu model langsung (bukan combo round-robin) atau naikkan batas output, lalu klik lanjutkan.",
+            "Jika sebagian JSON muncul di panel Pemulihan PRD, kamu juga bisa melengkapinya dan klik \"Validasi dan simpan lokal\"."
+          ]
+    };
+  }
+  if (input.failureKind === "empty_response" || /respons kosong|tanpa hasil JSON akhir/i.test(msg)) {
+    return {
+      kind: "empty_response",
+      label: "Model tidak mengirim teks",
+      recoverySteps: [
+        "Ganti tahap PRD ke satu model langsung yang stabil dan uji lewat \"Test 1 Model\".",
+        "Jika memakai combo 9Router, uji satu model langsung dulu untuk memastikan model anggota combo mana yang bermasalah.",
+        "Atau klik \"Salin prompt bagian ini\" di panel Pemulihan PRD untuk melanjutkan secara lokal."
+      ]
+    };
+  }
+  if (input.failureKind === "invalid_json" || /bukan JSON valid|Expected ':'|Struktur JSON model|json_validate_failed/i.test(msg)) {
+    return {
+      kind: "invalid_json",
+      label: "JSON dari model rusak / tidak lengkap",
+      recoverySteps: [
+        "Periksa respons mentah di panel Pemulihan PRD — perbaiki JSON-nya lalu klik \"Validasi dan simpan lokal\".",
+        "Atau klik \"Lanjutkan planning dengan AI\" untuk mengulang HANYA bagian ini saja, atau ganti ke model langsung yang lebih patuh JSON."
+      ]
+    };
+  }
+  return {
+    kind: "upstream_error",
+    label: status ? `Error provider (HTTP ${status})` : "Gagal menghubungi model",
+    recoverySteps: [
+      "Pastikan koneksi internet atau gateway lokal (mis. 9Router) aktif dan merespons.",
+      "Buka BYOK Studio, pilih satu model langsung untuk tahap ini, lalu klik \"Test 1 Model\" sebelum mencoba lagi."
+    ]
+  };
 }
 
 function stripBrackets(host: string): string {
@@ -340,6 +497,7 @@ function classifyHostSafety(rawHost: string): "public" | "loopback" | "metadata"
 export function validateBaseUrl(rawUrl: string, provider: ProviderId): string {
   if (provider === "demo") return "demo";
   const trimmed = String(rawUrl || "").trim().replace(/\/+$/, "");
+  if (provider === "custom" && !trimmed) throw new Error("Isi Base URL gateway OpenAI-compatible.");
   const fallback = PROVIDERS[provider].baseUrl;
   const candidate = trimmed && trimmed !== "demo" ? trimmed : fallback;
   let parsed: URL;
