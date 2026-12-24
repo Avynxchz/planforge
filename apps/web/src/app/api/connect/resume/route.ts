@@ -1,8 +1,9 @@
+import { ProjectConflict, ProjectInstall } from "@/lib/plan-engine/project-install";
 import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { prepareSafeResumeAndHandoffOnDisk } from "@/lib/plan-engine/agent-handoff-server";
+import { prepareSafeResumeAndHandoffOnDisk, recoveryStatus } from "@/lib/plan-engine/agent-handoff-server";
 import {
   buildResumePromptV2,
   CONNECT_AGENTS,
@@ -61,35 +62,18 @@ export async function POST(req: Request) {
     }
 
     const projectDir = pathCheck.normalized;
+    const install = new ProjectInstall(projectDir);
+    install.worker();
     const pfDir = path.join(projectDir, ".planforge");
     const agentKey = CONNECT_AGENTS[parsed.data.agentKey] ? parsed.data.agentKey : "agy";
     const connectMode = inferConnectModeOnDisk(pfDir, parsed.data.connectMode);
 
-    let retriedTaskId = "";
-    if (parsed.data.retryTaskId) {
-      const stateFile = path.join(pfDir, "state.json");
-      if (fs.existsSync(stateFile)) {
-        try {
-          const stateObj = JSON.parse(fs.readFileSync(stateFile, "utf8")) as {
-            tasks?: Record<string, { status?: string; note?: string; tries?: number }>;
-            consecFails?: number;
-          };
-          const entry = stateObj.tasks?.[parsed.data.retryTaskId];
-          if (entry) {
-            entry.status = "dikerjakan";
-            entry.note = `${entry.note ? entry.note + " | " : ""}Dibuka ulang untuk retry (${new Date().toISOString()})`;
-            stateObj.consecFails = 0;
-            fs.writeFileSync(stateFile, JSON.stringify(stateObj, null, 2) + "\n", "utf8");
-            retriedTaskId = parsed.data.retryTaskId;
-          }
-        } catch {
-          // ignore if state.json cannot be parsed
-        }
-      }
-    }
+    const retriedTaskId = parsed.data.retryTaskId;
+    if (retriedTaskId) install.retry(retriedTaskId);
 
     const prepared = await prepareSafeResumeAndHandoffOnDisk({
       projectDir,
+      install,
       optimizeAntiTimeout: parsed.data.optimizeAntiTimeout
     });
     if (!prepared.ok) {
@@ -97,10 +81,21 @@ export async function POST(req: Request) {
     }
 
     const { progress, actionsApplied, workerProcess } = prepared;
+    const serverName =
+      connectMode === "global-mcp"
+        ? "planforge"
+        : connectMode === "cli-only"
+          ? "cli-terminal"
+          : mcpServerNameV2(projectDir);
+    const status = recoveryStatus(prepared);
+    if (status) return NextResponse.json({
+      ...status, projectDir, connectMode, serverName, resumePrompt: status.summary
+    }, { status: status.ok ? 200 : 409 });
     if (retriedTaskId) {
       actionsApplied.unshift(`Buka ulang task terkendala ${retriedTaskId} -> siap retry`);
     }
     const resumePrompt = buildResumePromptV2({
+      delivery: progress.delivery,
       projectDir,
       agentKey,
       connectMode,
@@ -113,18 +108,10 @@ export async function POST(req: Request) {
       pendingGiliranId: progress.pendingGiliranId
     });
 
-    try {
-      fs.writeFileSync(path.join(pfDir, "RESUME.txt"), resumePrompt + "\n", "utf8");
-    } catch {
-      // ignore optional file write error
-    }
+    install.document(".planforge/RESUME.txt", resumePrompt + "\n");
+    const installed = install.apply();
+    if (installed.includes("worker.mjs")) actionsApplied.push("Worker diperbarui. Mulai ulang connector MCP sebelum melanjutkan.");
 
-    const serverName =
-      connectMode === "global-mcp"
-        ? "planforge"
-        : connectMode === "cli-only"
-          ? "cli-terminal"
-          : mcpServerNameV2(projectDir);
     const needsIdeReload =
       connectMode === "cli-only"
         ? false
@@ -137,11 +124,13 @@ export async function POST(req: Request) {
       serverName,
       resumePrompt,
       actionsApplied,
+      recommendations: prepared.recommendations,
       workerProcess,
       needsIdeReload,
       progress
     });
   } catch (err) {
+    if (err instanceof ProjectConflict) return NextResponse.json({ ok: false, code: "ownership_conflict", file: err.file, error: err.message }, { status: 409 });
     return NextResponse.json(
       { ok: false, error: formatSafeServerError(err, "Gagal memulihkan sesi proyek lokal.") },
       { status: 500 }

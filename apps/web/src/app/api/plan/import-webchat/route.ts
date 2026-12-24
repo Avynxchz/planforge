@@ -1,4 +1,3 @@
-import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser, getGuestId, getOrCreateGuestId } from "@/lib/auth";
@@ -11,7 +10,7 @@ import {
   parseWebChatBundleText
 } from "@/lib/plan-engine/webchat-bridge";
 import {
-  buildPlanOwnerFilter,
+  commitPlan,
   seedInitialPlanHistoryAndSnapshot,
   verifyOwnedPlan
 } from "@/lib/plan-history";
@@ -133,6 +132,7 @@ export async function POST(req: Request) {
       .slice(0, 118);
 
     let savedPlanId = "";
+    let revision: string | null = null;
     let messages: Awaited<ReturnType<typeof seedInitialPlanHistoryAndSnapshot>>["messages"] = [];
     let revisions: Awaited<ReturnType<typeof seedInitialPlanHistoryAndSnapshot>>["revisions"] = [];
 
@@ -150,11 +150,10 @@ export async function POST(req: Request) {
         ? await verifyOwnedPlan(reqPlanId, user?.id || null, guestId)
         : null;
 
+      if (reqPlanId && !existing) return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
+      if (existing && existing.updatedAt.toISOString() !== raw.revision) return NextResponse.json({ ok: false, error: "Sesi berubah. Muat ulang sesi." }, { status: 409 });
       if (existing) {
-        const ownerFilter = buildPlanOwnerFilter(user?.id || null, guestId);
-        await db
-          .update(schema.plans)
-          .set({
+        revision = await commitPlan(existing, {
             title: resolvedTitle,
             idea: effectiveIdea,
             domainPack: effectiveDomain,
@@ -168,16 +167,12 @@ export async function POST(req: Request) {
             roadmapJson: bundle.roadmap ? JSON.stringify(bundle.roadmap) : existing.roadmapJson,
             tasksJson: bundle.tasks ? JSON.stringify(bundle.tasks) : existing.tasksJson,
             healthJson: result.health ? JSON.stringify(result.health) : existing.healthJson,
-            status: "ready",
-            updatedAt: now
-          })
-          .where(
-            ownerFilter
-              ? and(eq(schema.plans.id, existing.id), ownerFilter)
-              : eq(schema.plans.id, existing.id)
-          );
+            status: "ready"
+        });
+        if (!revision) return NextResponse.json({ ok: false, error: "Sesi berubah. Muat ulang sesi." }, { status: 409 });
         savedPlanId = existing.id;
       } else {
+        revision = now.toISOString();
         savedPlanId = generateId("pln");
         await db.insert(schema.plans).values({
           id: savedPlanId,
@@ -230,6 +225,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       ok: true,
       planId: savedPlanId || null,
+      revision,
       title: resolvedTitle,
       bundle,
       health: result.health,

@@ -1,0 +1,31 @@
+{
+  "version": "03.2",
+  "seed": "fd91d82c861b6ea3cb78",
+  "setup": {
+    "humanSeconds": null,
+    "agentCalls": null,
+    "inputTokens": null,
+    "outputTokens": null,
+    "usd": null,
+    "expertPreparation": {
+      "author": "agent",
+      "scope": "Both B additions together with their ordinary briefs, one drafting pass",
+      "wallSeconds": 16,
+      "humanSeconds": null,
+      "calls": null,
+      "inputTokens": null,
+      "outputTokens": null,
+      "usd": null
+    }
+  },
+  "configuration": null,
+  "access": "Local weights found but no usable local inference runtime and matched agent configuration verified. No cloud access or new spending used.",
+  "runs": [
+    { "id": "cli-B", "status": "blocked" },
+    { "id": "rental-C", "status": "blocked" },
+    { "id": "rental-B", "status": "blocked" },
+    { "id": "rental-A", "status": "blocked" },
+    { "id": "cli-C", "status": "blocked" },
+    { "id": "cli-A", "status": "blocked" }
+  ]
+}

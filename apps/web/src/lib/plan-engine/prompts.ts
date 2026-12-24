@@ -1,3 +1,4 @@
+import { PRD_SECTIONS } from "./prd-sections.ts";
 import { detectDomainPack, getDomainPack } from "./domains.ts";
 import { getStarterBlueprint } from "./starters.ts";
 import type {
@@ -5,7 +6,8 @@ import type {
   HealthIssue,
   PlanBundle,
   PlanConfig,
-  PlanStageKey
+  PlanStageKey,
+  PrdDoc
 } from "./schema.ts";
 
 export interface PromptMessage {
@@ -359,6 +361,89 @@ const COMPACT_SCHEMAS = {
   }
 };
 
+export function buildPrdSectionPrompt(cfg: PlanConfig, docs: PlanBundle, index: number, accepted: Partial<PrdDoc>, maxOutputTokens: number): PromptMessage[] {
+  const section = PRD_SECTIONS[index];
+  const domain = getDomainPack(detectDomainPack(cfg.idea, cfg.constraints, cfg.domainPack));
+  const scope = estimateScopeProfile(domain.id, cfg);
+  const starter = getStarterBlueprint(cfg.starterId);
+  const guidance = {
+    product: "Define the user's problem, first win, goals and MVP boundaries. Challenge the user's underlying job rather than merely the requested feature. Use applicable domain methods (e.g. operations research, human factors) to compare simpler workflows and a no-new-feature alternative when useful; treat five-second first value as a stretch hypothesis, not a universal target. Preserve user agency and accessibility; separate observations, assumptions and measurable success. Keep entries crisp and return ONLY the requested top-level keys.",
+    features: `Describe ${scope.featuresRange} MVP features using stable IDs F-001 onward and short 2-4 word names. Keep 1-3 concise sub_features and 2-4 observable done_when criteria per feature. Challenge unnecessary features and prefer a simpler mechanism within accepted scope. Do NOT output database tables, SQL, endpoints, requirements, flows, or tech stack in this section.`,
+    requirements: `Cover the agreed features with ${scope.requirementsRange} requirements (R-001 onward) and ${scope.nonFunctionalRange} measurable non-functional targets (N-001 onward). Include acceptance criteria for conflicts and boundary cases.`,
+    flows: "Give 2-4 end-to-end workflows with actors, happy paths and failure or recovery steps. Minimize unnecessary decisions without hiding critical states or removing control. Include concrete risks, mitigations and observable success metrics; distinguish proposed targets from evidence.",
+    design: `Choose a minimal stack and ${scope.folderTreeRange} key paths. Explain design direction for the actual product surface. Prefer authoritative ownership and simpler mechanisms that eliminate defect classes. Default baseline if consistent with the brief: ${domain.defaultStorageMode}, ${domain.defaultStackSummary}.`,
+    contracts: "Describe only contracts needed by the accepted features and storage mode. Use exact feature names in API references. Include applicable data integrity, authoritative invariant enforcement, error and concurrency rules. Keep request_body, response_sample, and sample_json as concise JSON strings. Use empty arrays for inapplicable contracts."
+  };
+  const schema = Object.fromEntries(section.fields.map(key => [key, COMPACT_SCHEMAS.prd[key]]));
+  const brief = docs.brief;
+  const userAnswers = brief
+    ? brief.user_answers.map(a => ({
+        question: a.question || [...brief.questions, ...brief.ai_questions].find(q => q.id === a.question_id)?.question || a.question_id,
+        answer: a.answer
+      }))
+    : [];
+  const compactDefaults = brief
+    ? brief.defaults_chosen.slice(0, 6).map(d => ({
+        question: d.question.slice(0, 120),
+        decision: d.decision.slice(0, 180)
+      }))
+    : [];
+  const discovery = brief && (
+    section.id === "product"
+      ? {
+          brief: brief.brief, first_win: brief.first_win, audience: brief.audience,
+          primary_workflows: brief.primary_workflows, cut_from_mvp: brief.cut_from_mvp,
+          success_signals: brief.success_signals, user_answers: userAnswers
+        }
+      : section.id === "features"
+        ? {
+            brief: brief.brief, first_win: brief.first_win, audience: brief.audience,
+            primary_workflows: brief.primary_workflows, cut_from_mvp: brief.cut_from_mvp,
+            user_answers: userAnswers
+          }
+        : section.id === "requirements"
+          ? {
+              brief: brief.brief, first_win: brief.first_win,
+              cut_from_mvp: brief.cut_from_mvp, user_answers: userAnswers
+            }
+          : section.id === "flows"
+            ? {
+                primary_workflows: brief.primary_workflows,
+                assumptions: brief.assumptions.slice(0, 6),
+                success_signals: brief.success_signals,
+                user_answers: userAnswers
+              }
+            : {
+                axes_profile: brief.axes_profile,
+                defaults_chosen: compactDefaults,
+                cut_from_mvp: brief.cut_from_mvp,
+                user_answers: userAnswers
+              }
+  );
+  const context = {
+    first_win: accepted.first_win, goals: accepted.goals, non_goals: accepted.non_goals,
+    features: accepted.features?.map(({ id, name, goal, done_when }) => ({ id, name, goal, done_when })),
+    requirements: accepted.requirements?.map(({ id, title, scope }) => ({ id, title, scope })),
+    storage_mode: accepted.storage_mode, tech_stack: accepted.tech_stack?.map(s => s.decision)
+  };
+  return [
+    { role: "system", content: [
+      `Write one PlanForge PRD section: ${section.label}. Reply with one complete JSON object whose only top-level keys are: ${section.fields.join(", ")}.`,
+      `Write user-facing values in ${cfg.language || "Bahasa Indonesia"} using Latin characters. Keep the exact schema keys and enum values. No markdown or surrounding prose.`,
+      "User answers take precedence over defaults. Use the supplied context as input only. Preserve agreed names and scope.",
+      `The response budget is ${maxOutputTokens} tokens. Prefer the low end of suggested counts and short entries. Cover the mandatory outcomes and close the object in this response.`
+    ].join("\n") },
+    { role: "user", content: [
+      buildBriefContext(cfg), `Domain: ${domain.label}. Scale: ${scope.label}.`,
+      "Discovery decisions: " + JSON.stringify(discovery || {}),
+      "Accepted product decisions: " + JSON.stringify(context),
+      ...(starter && (section.id === "design" || section.id === "contracts") ? [`Locked starter: ${starter.name}. ${starter.summary}`] : []),
+      ...(section.id === "contracts" ? ["Apply relevant domain rules within the requested fields:", ...domain.prdGuidance] : []),
+      guidance[section.id], "Return exactly this object shape:", JSON.stringify(schema)
+    ].join("\n") }
+  ];
+}
+
 export function buildStagePrompt(
   stage: PlanStageKey,
   cfg: PlanConfig,
@@ -381,6 +466,7 @@ export function buildStagePrompt(
       "1. Evaluate the idea on the 5 Universal Axes (`axes_profile`: runtime_target, state_persistence, concurrency_risk, ux_surface, scale_tier) so technology choices never land in the wrong category.",
       "2. Produce a sharp `brief`, tangible `first_win`, `primary_workflows`, `assumptions`, `cut_from_mvp`, and `success_signals`.",
       "3. CHALLENGER MINDSET: Inspect the raw idea for race conditions (double-booking/stock overlap), floating-point money bugs, weak auth, or clunky UX. Put explicit superior alternatives (Y > X) inside `defaults_chosen` with concrete engineering reasons.",
+      "Challenge the user's underlying job rather than merely the requested feature. Use applicable domain methods (e.g. operations research, human factors) to compare simpler workflows and a no-new-feature alternative when useful; treat five-second first value as a stretch hypothesis, not a universal target. Preserve user agency and accessibility; separate observations, assumptions and measurable success.",
       "4. Generate EXACTLY 5 domain-specific product discovery questions (`questions` Q-001..Q-005) — NEVER generic options; every option must reference the user's real business context:",
       "   - Q-001 slot 'persona' (type: text): primary user & current workflow.",
       "   - Q-002 slot 'aha' (type: single): first tangible moment of value.",
@@ -400,6 +486,7 @@ export function buildStagePrompt(
         JSON.stringify(docs.brief || {}, null, 1),
       "DOMAIN-SPECIFIC RULES:\n- " + domain.prdGuidance.join("\n- "),
       ...(starter ? [`LOCKED STARTER RULES (${starter.name}):\n- ` + starter.lockPromptLines.join("\n- ")] : []),
+      "Challenge the user's underlying job rather than merely the requested feature. Use applicable domain methods (e.g. operations research, human factors) to compare simpler workflows and a no-new-feature alternative when useful; treat five-second first value as a stretch hypothesis, not a universal target. Preserve user agency and accessibility; separate observations, assumptions and measurable success.",
       "Focus 100% of this stage on razor-sharp Product Definition, Acceptance Criteria, User Flows, Design Direction, and coherent baseline architecture (deep 7-pillar SOP will be generated in the next dedicated Blueprint stage):",
       `- requirements: ${scope.requirementsRange} items (R-001..), each with 2-4 concrete measurable Given/When/Then acceptance_criteria (never vague prose).`,
       `- non_functional: ${scope.nonFunctionalRange} items (N-001..) with measurable numeric targets (ms, FPS, MB, %, RPS, detik).`,
@@ -425,6 +512,8 @@ export function buildStagePrompt(
       "Discovery Brief:\n" + JSON.stringify(docs.brief || {}, null, 1),
       "Product PRD from Stage 2:\n" + JSON.stringify(docs.prd || {}, null, 1),
       ...(starter ? [`LOCKED STARTER (${starter.name}):\n- ` + starter.lockPromptLines.join("\n- ")] : []),
+      "Prefer mechanisms that prevent entire defect classes, not recurring symptom patches; compare a simpler alternative, define ownership, transitions, enforcement, detection and recovery. Preserve authorized contracts.",
+      "Extract material implicit invariants and authoritative enforcement points. Map each critical failure scenario to reproducible regression/property or stateful tests; specify bounded/formal verification only where suitable, and record missing evidence rather than claiming proof. For existing systems, use available historical bug evidence; for greenfield, never invent history.",
       "TASK A — HARDEN TECHNICAL CONTRACTS (preserve Design Direction hex palette & typography in `architecture_summary`):",
       "- `storage_mode`: confirm/lock exact persistence strategy consistent with 5 axes (Zero Desync Law).",
       "- `tech_stack`: sharpen domain-specific rationale and include 1-2 honest `alternatives_rejected` per major layer (Ponytail discipline: no unused dependencies).",
@@ -439,7 +528,7 @@ export function buildStagePrompt(
       "3. `state_machine_md`: Lifecycle statuses of core entities (e.g. DRAFT -> MENUNGGU_BAYAR -> DISEWA -> DIKEMBALIKAN / TERLAMBAT / BATAL), valid transition triggers, and forbidden transitions the server/app MUST reject.",
       "4. `ui_states_contract_md`: 5-State UX Contract for core screens (Loading truthful skeleton, Empty informative CTA, Populated clean hierarchy with zero orphan wrap, Error clear message + retry button, Offline / Double-Submit Guard disabling action while submitting). For pure CLI/API, define exit codes, structured error/log format, and idempotency.",
       "5. `pro_builder_sop_md`: 5 Mandatory Project Laws for executor agents: (1) Single Source of Truth, (2) Strict Server/Input Validation, (3) Atomic Transactions & Idempotency, (4) Zero Silent Catch / Swallowed Errors, (5) Ponytail Minimal-Code Discipline (zero unused packages).",
-      "6. `conflict_matrix_md`: 3-5 domain-specific hostile/race-condition scenarios (NEVER generic!) formatted as bullets: **Scenario** -> **Danger Impact** -> **Locked Technical Defense**.",
+      "6. `conflict_matrix_md`: 3-5 domain-specific hostile/race-condition scenarios (NEVER generic!) formatted as bullets: **Scenario** -> **Danger Impact** -> **Locked Technical Defense** -> **Executable Verification**. Generalize relevant known defects to properties; distinguish planned tests from executed proof.",
       "7. `rollback_plan_md`: Production/migration rollback steps, safe dev seed/reset strategy, and how to revert safely without corrupting user data.",
       "Target JSON schema:\n" + JSON.stringify(COMPACT_SCHEMAS.blueprint)
     );
@@ -459,7 +548,7 @@ export function buildStagePrompt(
       `Split MVP delivery into ${scope.milestonesRange} sequential milestones (M-001..) following Contract-First Vertical Slice order:`,
       "- M-001: Project Foundation, Core Data Schema + DB Constraints / State Schema, Shared Type Contracts, & Buildable Base Shell.",
       "- M-002 to M-(N-1): Core Vertical Feature Slices — wire API/Domain Contract + State Machine + 5-State UI + Anti-Conflict Validation end-to-end so `first_win` becomes real working software fast (not dead disconnected mocks).",
-      "- Final Milestone: End-to-End Integration, Hostile/Race-Condition Scenarios from `blueprint_sop.conflict_matrix_md`, A11y/Responsive Polish, & Full Automated Verification.",
+      "- Final Milestone: End-to-End Integration, Hostile/Race-Condition Scenarios from `blueprint_sop.conflict_matrix_md`, A11y/Responsive Polish, & Full Automated Verification. Schedule baseline/characterization protection before risky changes; avoid duplicate audit tasks already covered by GILIRAN.",
       "Every feature in `prd.features` and every requirement with scope 'mvp' MUST appear in at least one milestone.",
       "Target JSON schema:\n" + JSON.stringify(COMPACT_SCHEMAS.roadmap)
     );
@@ -512,6 +601,7 @@ export function buildStagePrompt(
       scaffoldRule,
       "- KETAT DI KONTRAK & HASIL: Lock exact tables/columns/constraints, endpoint paths/payloads/error codes, state transitions, and measurable acceptance criteria so even smaller executor models cannot drift.",
       "- LUWES DI CARA INTERNAL (Y > X): `files_or_areas` is an initial architectural map aligned with `folder_tree`, NOT a prison for internal helpers. Explicitly empower stronger agents to choose cleaner internal structure or UI craft (pendekatan Y > X) as long as public contracts, acceptance criteria, and verification pass.",
+      "For risky edits, include pre-change characterization or a failing regression, then the smallest durable mechanism and risk-relevant proof. For routine tasks stay concise; do not invent test tooling, results or dependencies.",
       "- ANTI-SHALLOW CONTENT STANDARD (CRITICAL):",
       "  * `description` (2-4 concrete sentences): explain the task's functional goal, exact scope boundary, and how it integrates into the system flow.",
       "  * `agent_prompt` (MANDATORY 4-8 dense sentences Surgical Execution Recipe — NEVER shallow 1-2 sentences!): (1) name exact target files/modules and public input/output contracts (exact table/column + constraint from `data_schema`, or endpoint + payload + status codes from `api_contracts`, or component props/state); (2) cite mandatory guards from `blueprint_sop` applicable to this task (atomic anti-double-booking transaction, state-machine transition check, integer money, or full 5-State UI: Loading/Empty/Populated/Error/Double-Submit Guard); (3) explicitly affirm 4-Quadrant freedom (`pendekatan Y > X`) for cleaner internal helpers or UI polish; (4) specify concrete test scenarios (including >=1 negative/boundary/conflict case) to prove via `verification`.",

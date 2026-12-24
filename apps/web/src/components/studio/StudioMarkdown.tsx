@@ -18,9 +18,9 @@ interface StudioMarkdownProps {
  */
 function renderInline(text: string, isDay: boolean): ReactNode[] {
   const nodes: ReactNode[] = [];
-  // Matches `inline code`, **bold** (allowing inner `code` and single *), or CommonMark-bounded *italic*
+  // Match inline formatting and Markdown links with absolute HTTP(S) destinations.
   const tokenRe =
-    /(`[^`\n]+`|\*\*(?:`[^`\n]+`|[^*\n]|\*(?!\*))+?\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
+    /(`[^`\n]+`|\*\*(?:`[^`\n]+`|[^*\n]|\*(?!\*))+?\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*|\[([^\]\n]+)\]\((https?:\/\/[^\s()]+)\))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let keyIdx = 0;
@@ -30,14 +30,20 @@ function renderInline(text: string, isDay: boolean): ReactNode[] {
       nodes.push(text.slice(lastIndex, match.index));
     }
     const token = match[0];
-    if (token.startsWith("`") && token.endsWith("`")) {
+    if (match[3]) {
+      nodes.push(
+        <a key={`link-${keyIdx++}`} href={match[3]} className="underline underline-offset-2">
+          {match[2]}
+        </a>
+      );
+    } else if (token.startsWith("`") && token.endsWith("`")) {
       nodes.push(
         <code
           key={`c-${keyIdx++}`}
           className={`rounded px-1.5 py-0.5 font-mono text-[0.9em] ${
             isDay
               ? "border border-[#0f172a]/10 bg-slate-100 text-[#0f172a]"
-              : "border border-white/12 bg-white/[0.08] text-sky-200"
+              : "border border-white/12 bg-white/[0.08] text-slate-200"
           }`}
         >
           {token.slice(1, -1)}
@@ -175,7 +181,7 @@ export const StudioMarkdown = memo(function StudioMarkdown({
           <h5
             key={`h-${blockKey++}`}
             className={`mt-2 first:mt-0 font-mono text-[11.5px] font-semibold uppercase tracking-wide ${
-              isDay ? "text-[#1d4ed8]" : "text-sky-300"
+              isDay ? "text-slate-700" : "text-slate-300"
             }`}
           >
             {renderInline(headingText, isDay)}
@@ -311,8 +317,8 @@ export const StudioMarkdown = memo(function StudioMarkdown({
                 <span
                   className={`mt-0.5 inline-flex h-4 min-w-[18px] shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold ${
                     isDay
-                      ? "bg-[#f1f5f9] text-[#1d4ed8]"
-                      : "bg-white/[0.08] text-sky-300"
+                      ? "bg-[#f1f5f9] text-slate-700"
+                      : "bg-white/[0.08] text-slate-300"
                   }`}
                 >
                   {idx + 1}

@@ -1,20 +1,10 @@
-import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser, getGuestId } from "@/lib/auth";
-import { getDb, schema } from "@/lib/db";
-import { evaluatePlanHealthV2 } from "@/lib/plan-engine/health";
-import {
-  extractJson,
-  parseBriefDoc,
-  parsePrdDoc,
-  parseRoadmapDoc,
-  parseTasksDoc
-} from "@/lib/plan-engine/normalize";
-import {
-  applyRefinementWithCascade,
-  RefinePatchResponseSchema
-} from "@/lib/plan-engine/refine";
+import { BehaviorContractError } from "@/lib/plan-engine/worker-contract";
+import { extractJson } from "@/lib/plan-engine/normalize";
+import { stripThinkingAndMarkers } from "@/lib/plan-engine/webchat-bridge";
+import { applyWebChatRevision } from "@/lib/plan-engine/webchat-revision";
 import type {
   BriefDoc,
   HealthReport,
@@ -26,11 +16,10 @@ import type {
 } from "@/lib/plan-engine/schema";
 import {
   appendChatMessage,
-  buildPlanOwnerFilter,
+  commitWithBackup,
   listPlanChatMessages,
   listPlanRevisions,
   seedInitialPlanHistoryAndSnapshot,
-  snapshotPlanRevision,
   verifyOwnedPlan
 } from "@/lib/plan-history";
 import { formatSafeServerError } from "@/lib/security";
@@ -104,6 +93,9 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       );
     }
 
+    if (parsed.data.action !== "seed" && raw.revision !== owned.updatedAt.toISOString()) {
+      return NextResponse.json({ ok: false, error: "Sesi berubah atau sedang disimpan. Muat ulang sesi." }, { status: 409 });
+    }
     const currentBrief = safeParse<BriefDoc>(owned.briefJson);
     const currentPrd = safeParse<PrdDoc>(owned.prdJson);
     const currentRoadmap = safeParse<RoadmapDoc>(owned.roadmapJson);
@@ -144,20 +136,9 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       );
     }
 
-    let cleaned = parsed.data.rawText
-      .replace(/<think>[\s\S]*?<\/think>/gi, "")
-      .replace(/<thinking>[\s\S]*?<\/thinking>/gi, "")
-      .trim();
-    const startIdx = cleaned.indexOf("<<<PLANFORGE_JSON_START>>>");
-    if (startIdx >= 0) {
-      cleaned = cleaned.slice(startIdx + "<<<PLANFORGE_JSON_START>>>".length);
-      const endIdx = cleaned.indexOf("<<<PLANFORGE_JSON_END>>>");
-      if (endIdx >= 0) cleaned = cleaned.slice(0, endIdx);
-    }
-
     let extracted: unknown;
     try {
-      extracted = extractJson(cleaned.trim());
+      extracted = extractJson(stripThinkingAndMarkers(parsed.data.rawText));
     } catch (err) {
       return NextResponse.json(
         {
@@ -176,89 +157,30 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       tasks: currentTasks || undefined
     };
 
-    const patchValidated = RefinePatchResponseSchema.safeParse(extracted);
-    let nextBundle: PlanBundle;
-    let nextHealth: HealthReport;
-    let replyText = "Revisi rencana dari Web Chat berhasil diterapkan.";
-    let appliedPatches = 0;
-    let syncLog: string[] = [];
-    let changedStages: string[] = ["prd", "roadmap", "tasks", "health"];
-    const beforeScore = currentHealth?.score ?? 100;
-    let effectiveStarterId = starterId;
-
-    if (patchValidated.success) {
-      const cascaded = applyRefinementWithCascade(baseBundle, patchValidated.data, starterId);
-      nextBundle = cascaded.bundle;
-      nextHealth = cascaded.health;
-      replyText = cascaded.reply;
-      appliedPatches = cascaded.appliedPatches;
-      syncLog = cascaded.syncLog;
-      changedStages = cascaded.changedStages;
-      effectiveStarterId = cascaded.effectiveStarterId;
-    } else if (
-      extracted &&
-      typeof extracted === "object" &&
-      !Array.isArray(extracted) &&
-      ("prd" in extracted || "tasks" in extracted || "roadmap" in extracted)
-    ) {
-      const rec = extracted as Record<string, unknown>;
-      nextBundle = {
-        brief: rec.brief ? parseBriefDoc(rec.brief) : baseBundle.brief,
-        prd: rec.prd ? parsePrdDoc(rec.prd) : baseBundle.prd,
-        roadmap: rec.roadmap ? parseRoadmapDoc(rec.roadmap) : baseBundle.roadmap,
-        tasks: rec.tasks
-          ? parseTasksDoc(Array.isArray(rec.tasks) ? { tasks: rec.tasks } : rec.tasks)
-          : baseBundle.tasks
-      };
-      nextHealth = evaluatePlanHealthV2(nextBundle, starterId);
-      appliedPatches = 1;
-      syncLog = ["Menerapkan pembaruan dokumen penuh dari Web Chat"];
-    } else {
+    const proposal = applyWebChatRevision(baseBundle, extracted, starterId);
+    if (!proposal) {
       return NextResponse.json(
-        {
-          ok: false,
-          error:
-            "JSON tidak cocok dengan format patch (`patches`) maupun dokumen PlanForge (`prd`/`roadmap`/`tasks`)."
-        },
+        { ok: false, error: "Revisi tidak valid atau tidak mengubah rencana. Kirim patch atau dokumen yang diperbarui." },
         { status: 422 }
       );
     }
+    const {
+      bundle: nextBundle, health: nextHealth, reply: replyText, appliedPatches,
+      syncLog, changedStages, effectiveStarterId
+    } = proposal;
+    const beforeScore = currentHealth?.score ?? 100;
 
-    const revisionId = await snapshotPlanRevision(
-      owned.id,
-      `Sebelum WebChat: ${parsed.data.instruction.slice(0, 70)}`,
-      {
-        title: owned.title,
-        domainPack: owned.domainPack,
-        starterId: owned.starterId,
-        brief: currentBrief,
-        prd: currentPrd,
-        roadmap: currentRoadmap,
-        tasks: currentTasks,
-        health: currentHealth
-      }
-    );
-
-    const ownerFilter = buildPlanOwnerFilter(user?.id || null, guestId);
-    const db = await getDb();
-    const nextTitle = (nextBundle.prd?.project_name || owned.title).trim().slice(0, 118);
-    await db
-      .update(schema.plans)
-      .set({
-        title: nextTitle,
+    const saved = await commitWithBackup(owned, {
+        title: (nextBundle.prd?.project_name || owned.title).trim().slice(0, 120),
         starterId: effectiveStarterId,
         briefJson: nextBundle.brief ? JSON.stringify(nextBundle.brief) : owned.briefJson,
         prdJson: nextBundle.prd ? JSON.stringify(nextBundle.prd) : owned.prdJson,
         roadmapJson: nextBundle.roadmap ? JSON.stringify(nextBundle.roadmap) : owned.roadmapJson,
         tasksJson: nextBundle.tasks ? JSON.stringify(nextBundle.tasks) : owned.tasksJson,
-        healthJson: JSON.stringify(nextHealth),
-        updatedAt: new Date()
-      })
-      .where(
-        ownerFilter
-          ? and(eq(schema.plans.id, owned.id), ownerFilter)
-          : eq(schema.plans.id, owned.id)
-      );
+        healthJson: JSON.stringify(nextHealth)
+    }, `Sebelum WebChat: ${parsed.data.instruction.slice(0, 70)}`);
+    if (!saved) return NextResponse.json({ ok: false, error: "Sesi berubah atau sedang disimpan. Muat ulang sesi." }, { status: 409 });
+    const { revision, revisionId } = saved;
 
     await appendChatMessage(owned.id, "user", `[Web Chat] ${parsed.data.instruction}`);
     await appendChatMessage(owned.id, "assistant", replyText, {
@@ -277,6 +199,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
 
     return NextResponse.json({
       ok: true,
+      revision,
       reply: replyText,
       bundle: nextBundle,
       health: nextHealth,
@@ -287,6 +210,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       revisions
     });
   } catch (err) {
+    if (err instanceof BehaviorContractError) return NextResponse.json({ ok: false, error: err.message }, { status: 422 });
     return NextResponse.json(
       { ok: false, error: formatSafeServerError(err, "Gagal memproses aksi riwayat chat.") },
       { status: 500 }

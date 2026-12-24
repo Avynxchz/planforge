@@ -20,20 +20,20 @@ import {
   Trash2,
   Wrench,
   X
-} from "lucide-react";
+} from "./StudioIcons";
 import type { BriefDoc, HealthIssue, HealthReport } from "@/lib/plan-engine/schema";
 import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
 
 const CONFIDENCE_STYLE_DARK: Record<string, string> = {
-  high: "border-emerald-400/30 bg-emerald-500/12 text-emerald-300",
-  medium: "border-amber-400/30 bg-amber-500/12 text-amber-300",
-  low: "border-rose-400/30 bg-rose-500/12 text-rose-300"
+  high: "border-emerald-400/30 bg-emerald-500/12 text-slate-300",
+  medium: "border-amber-400/30 bg-amber-500/12 text-slate-300",
+  low: "border-rose-400/30 bg-rose-500/12 text-slate-300"
 };
 
 const CONFIDENCE_STYLE_DAY: Record<string, string> = {
-  high: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  medium: "border-amber-200 bg-amber-50 text-amber-700",
-  low: "border-rose-200 bg-rose-50 text-rose-700"
+  high: "border-emerald-200 bg-emerald-50 text-slate-700",
+  medium: "border-amber-200 bg-amber-50 text-slate-700",
+  low: "border-rose-200 bg-rose-50 text-slate-700"
 };
 
 /**
@@ -141,7 +141,7 @@ export const BriefStudioView = memo(function BriefStudioView({
           }`}
         >
           <div className="flex items-center gap-2 text-xs">
-            <Pencil className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-white"}`} />
+            <Pencil className={`h-3.5 w-3.5 ${isDay ? "text-slate-700" : "text-white"}`} />
             <span>
               <strong>Mode Edit Manual</strong> — perubahan akan langsung disimpan ke database dan ikut diekspor ke
               file planning AI (<code className="font-mono">.planforge/</code>).
@@ -176,9 +176,9 @@ export const BriefStudioView = memo(function BriefStudioView({
       )}
 
       {/* Top Asymmetric Hero Bento (8/4 split — Kiln Editorial Ratio) */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4">
         {/* Left 8 cols: Executive Identity & Brief */}
-        <section className={`flex flex-col justify-between rounded-[22px] p-6 lg:col-span-8 ${cardCls}`}>
+        <section className={`flex flex-col justify-between rounded-[22px] p-6 ${cardCls}`}>
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-2">
@@ -186,7 +186,7 @@ export const BriefStudioView = memo(function BriefStudioView({
                   <span
                     className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
                       isDay
-                        ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
+                        ? "border-blue-200 bg-blue-50 text-slate-700"
                         : "border-white/14 bg-white/[0.06] text-slate-200"
                     }`}
                   >
@@ -208,8 +208,8 @@ export const BriefStudioView = memo(function BriefStudioView({
                   <span
                     className={`rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] uppercase ${
                       isDay
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                        : "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
+                        ? "border-emerald-200 bg-emerald-50 text-slate-700"
+                        : "border-emerald-400/25 bg-emerald-500/12 text-slate-300"
                     }`}
                   >
                     tier: {active.axes_profile.scale_tier}
@@ -224,7 +224,7 @@ export const BriefStudioView = memo(function BriefStudioView({
                     onClick={onReopenDiscovery}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${pillBtnCls}`}
                   >
-                    <HelpCircle className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
+                    <HelpCircle className={`h-3.5 w-3.5 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                     <span>Jawab / Ubah Discovery ({totalDiscoveryQ})</span>
                   </button>
                 )}
@@ -247,7 +247,7 @@ export const BriefStudioView = memo(function BriefStudioView({
 
             {editing ? (
               <div className="mt-4 space-y-3">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3">
                   <label className="block">
                     <span className={`mb-1 block font-mono text-[10px] uppercase tracking-wider ${subtleCls}`}>
                       Nama Proyek
@@ -335,7 +335,7 @@ export const BriefStudioView = memo(function BriefStudioView({
 
         {/* Right 4 cols: First Win Spotlight + Kiln 24-Tick Completeness Gauge */}
         <aside
-          className={`relative flex flex-col justify-between overflow-hidden rounded-[22px] p-6 lg:col-span-4 ${cardCls}`}
+          className={`relative flex flex-col justify-between overflow-hidden rounded-[22px] p-6 ${cardCls}`}
         >
           {/* Zero-blur pure radial top-right ambient spotlight sheen */}
           <div
@@ -351,7 +351,7 @@ export const BriefStudioView = memo(function BriefStudioView({
           <div className="relative z-10">
             <div
               className={`inline-flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] ${
-                isDay ? "text-[#2563eb]" : "text-slate-300"
+                isDay ? "text-slate-700" : "text-slate-300"
               }`}
             >
               <Sparkles className="h-3.5 w-3.5" />
@@ -430,14 +430,14 @@ export const BriefStudioView = memo(function BriefStudioView({
       </div>
 
       {/* Main Asymmetric 2-Column Kiln Bento Grid (7/5 Split with 1px Hairline Rows) */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4">
         {/* Left 7 cols: Primary Workflows + Default Decisions */}
-        <div className="space-y-4 lg:col-span-7">
+        <div className="space-y-4">
           {(active.primary_workflows.length > 0 || editing) && (
             <section className={`overflow-hidden rounded-[22px] ${cardCls}`}>
               <div className={`flex items-center justify-between border-b px-6 py-4 ${dividerCls}`}>
                 <div className={`flex items-center gap-2 text-[13px] font-semibold ${headingCls}`}>
-                  <Compass className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
+                  <Compass className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                   <span>Alur Utama (Primary Workflows)</span>
                 </div>
                 {editing ? (
@@ -485,7 +485,7 @@ export const BriefStudioView = memo(function BriefStudioView({
                           })
                         }
                         aria-label="Hapus alur"
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-slate-500"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -573,7 +573,7 @@ export const BriefStudioView = memo(function BriefStudioView({
                             })
                           }
                           aria-label="Hapus keputusan"
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-slate-500"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -630,12 +630,12 @@ export const BriefStudioView = memo(function BriefStudioView({
         </div>
 
         {/* Right 5 cols: Assumptions + Success Signals & MVP Cuts */}
-        <div className="space-y-4 lg:col-span-5">
+        <div className="space-y-4">
           {(active.assumptions.length > 0 || editing) && (
             <section className={`overflow-hidden rounded-[22px] ${cardCls}`}>
               <div className={`flex items-center justify-between border-b px-6 py-4 ${dividerCls}`}>
                 <div className={`flex items-center gap-2 text-[13px] font-semibold ${headingCls}`}>
-                  <ShieldCheck className={`h-4 w-4 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
+                  <ShieldCheck className={`h-4 w-4 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                   <span>Asumsi &amp; Validasi Cepat</span>
                 </div>
                 {editing ? (
@@ -707,7 +707,7 @@ export const BriefStudioView = memo(function BriefStudioView({
                             })
                           }
                           aria-label="Hapus asumsi"
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-slate-500"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -767,7 +767,7 @@ export const BriefStudioView = memo(function BriefStudioView({
                   <div className="mb-3.5 flex items-center justify-between">
                     <div
                       className={`flex items-center gap-2 text-[13px] font-semibold ${
-                        isDay ? "text-emerald-700" : "text-emerald-300"
+                        isDay ? "text-slate-700" : "text-slate-300"
                       }`}
                     >
                       <Target className="h-4 w-4" />
@@ -810,7 +810,7 @@ export const BriefStudioView = memo(function BriefStudioView({
                               })
                             }
                             aria-label="Hapus sinyal"
-                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-slate-500"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -823,7 +823,7 @@ export const BriefStudioView = memo(function BriefStudioView({
                         <li key={i} className="flex items-start gap-2.5">
                           <CheckCircle2
                             className={`mt-0.5 h-4 w-4 shrink-0 ${
-                              isDay ? "text-emerald-600" : "text-emerald-400"
+                              isDay ? "text-slate-600" : "text-slate-400"
                             }`}
                           />
                           <span className={isDay ? "text-[#1e293b]" : "text-slate-200"}>{sig}</span>
@@ -882,7 +882,7 @@ export const BriefStudioView = memo(function BriefStudioView({
                               })
                             }
                             aria-label="Hapus item"
-                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-slate-500"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -918,7 +918,7 @@ export const BriefStudioView = memo(function BriefStudioView({
           <div className={`flex items-center justify-between border-b px-6 py-4 ${dividerCls}`}>
             <h3
               className={`font-mono text-[11px] font-semibold uppercase tracking-[0.14em] ${
-                isDay ? "text-[#2563eb]" : "text-slate-300"
+                isDay ? "text-slate-700" : "text-slate-300"
               }`}
             >
               Jawaban Discovery Tersimpan
@@ -927,7 +927,7 @@ export const BriefStudioView = memo(function BriefStudioView({
               {active.user_answers.length} jawaban
             </span>
           </div>
-          <div className={`grid grid-cols-1 divide-y md:grid-cols-2 md:divide-y-0 ${divideYCls}`}>
+          <div className={`grid grid-cols-1 divide-y ${divideYCls}`}>
             {active.user_answers.map((ua, idx) => {
               const allQuestions = [...(active.questions || []), ...(active.ai_questions || [])];
               const q = allQuestions.find((item) => item.id === ua.question_id);
@@ -935,9 +935,7 @@ export const BriefStudioView = memo(function BriefStudioView({
               return (
                 <div
                   key={idx}
-                  className={`px-6 py-4 text-xs ${
-                    idx >= 2 ? `md:border-t ${dividerCls}` : ""
-                  } ${idx % 2 === 1 ? `md:border-l ${dividerCls}` : ""}`}
+                  className="px-6 py-4 text-xs"
                 >
                   <span className={`font-mono text-[10px] uppercase ${subtleCls}`}>{ua.question_id}</span>
                   {questionLabel && <p className={`mt-1 leading-relaxed ${mutedCls}`}>{questionLabel}</p>}
@@ -990,49 +988,49 @@ export const HealthStudioView = memo(function HealthStudioView({
   const tier = isFullMint
     ? {
         label: "OPTIMAL · SIAP EKSEKUSI",
-        scoreCls: isDay ? "text-emerald-700" : "text-[#b9f5df]",
+        scoreCls: isDay ? "text-slate-700" : "text-slate-100",
         strokeMain: isDay ? "#059669" : "#b9f5df",
         strokeGlow: isDay ? "rgba(16, 185, 129, 0.35)" : "rgba(110, 231, 183, 0.55)",
         ambientRadial: isDay ? "rgba(16, 185, 129, 0.14)" : "rgba(110, 231, 183, 0.18)",
         tickActive: isDay ? "bg-emerald-600" : "bg-[#b9f5df]",
         pillCls: isDay
-          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-          : "border-emerald-400/30 bg-emerald-500/12 text-[#b9f5df]"
+          ? "border-emerald-200 bg-emerald-50 text-slate-700"
+          : "border-emerald-400/30 bg-emerald-500/12 text-slate-100"
       }
     : isSky
       ? {
           label: "STABIL · HAMPIR SEMPURNA",
-          scoreCls: isDay ? "text-[#1d4ed8]" : "text-sky-300",
+          scoreCls: isDay ? "text-slate-700" : "text-slate-300",
           strokeMain: isDay ? "#2563eb" : "#7dd3fc",
           strokeGlow: isDay ? "rgba(37, 99, 235, 0.32)" : "rgba(96, 165, 250, 0.55)",
           ambientRadial: isDay ? "rgba(59, 130, 246, 0.13)" : "rgba(96, 165, 250, 0.18)",
           tickActive: isDay ? "bg-[#2563eb]" : "bg-sky-300",
           pillCls: isDay
-            ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
-            : "border-sky-400/30 bg-sky-500/12 text-sky-300"
+            ? "border-blue-200 bg-blue-50 text-slate-700"
+            : "border-sky-400/30 bg-sky-500/12 text-slate-300"
         }
       : isAmber
         ? {
             label: "PERLU OPTIMASI",
-            scoreCls: isDay ? "text-amber-700" : "text-amber-300",
+            scoreCls: isDay ? "text-slate-700" : "text-slate-300",
             strokeMain: isDay ? "#d97706" : "#fbbf24",
             strokeGlow: isDay ? "rgba(217, 119, 6, 0.32)" : "rgba(251, 191, 36, 0.5)",
             ambientRadial: isDay ? "rgba(245, 158, 11, 0.13)" : "rgba(251, 191, 36, 0.16)",
             tickActive: isDay ? "bg-amber-500" : "bg-amber-300",
             pillCls: isDay
-              ? "border-amber-200 bg-amber-50 text-amber-700"
-              : "border-amber-400/30 bg-amber-500/12 text-amber-300"
+              ? "border-amber-200 bg-amber-50 text-slate-700"
+              : "border-amber-400/30 bg-amber-500/12 text-slate-300"
           }
         : {
             label: "ADA BLOCKER KRITIS",
-            scoreCls: isDay ? "text-rose-700" : "text-rose-300",
+            scoreCls: isDay ? "text-slate-700" : "text-slate-300",
             strokeMain: isDay ? "#e11d48" : "#fb7185",
             strokeGlow: isDay ? "rgba(225, 29, 72, 0.32)" : "rgba(251, 113, 133, 0.5)",
             ambientRadial: isDay ? "rgba(244, 63, 94, 0.12)" : "rgba(244, 63, 94, 0.16)",
             tickActive: isDay ? "bg-rose-600" : "bg-rose-400",
             pillCls: isDay
-              ? "border-rose-200 bg-rose-50 text-rose-700"
-              : "border-rose-400/30 bg-rose-500/12 text-rose-300"
+              ? "border-rose-200 bg-rose-50 text-slate-700"
+              : "border-rose-400/30 bg-rose-500/12 text-slate-300"
           };
 
   const cardCls = isDay ? "pf-kiln-card-day text-[#0f172a]" : "pf-kiln-card-night text-white";
@@ -1110,17 +1108,17 @@ export const HealthStudioView = memo(function HealthStudioView({
                   className={
                     health.blockers.length
                       ? isDay
-                        ? "text-rose-700"
-                        : "text-rose-300"
+                        ? "text-slate-700"
+                        : "text-slate-300"
                       : isDay
-                        ? "text-emerald-700"
-                        : "text-emerald-300"
+                        ? "text-slate-700"
+                        : "text-slate-300"
                   }
                 >
                   {health.blockers.length} Blocker
                 </strong>{" "}
                 ·{" "}
-                <strong className={isDay ? "text-amber-700" : "text-amber-300"}>
+                <strong className={isDay ? "text-slate-700" : "text-slate-300"}>
                   {health.suggestions.length} Saran optimasi
                 </strong>{" "}
                 <span className={subtleCls}>(saran tidak menahan Connect)</span>
@@ -1142,7 +1140,7 @@ export const HealthStudioView = memo(function HealthStudioView({
                 onClick={onPickAuditModel}
                 className={`inline-flex h-8.5 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition ${btnCls}`}
               >
-                <KeyRound className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
+                <KeyRound className={`h-3.5 w-3.5 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                 <span>Model Audit</span>
               </button>
               {(health.blockers.length > 0 || health.suggestions.length > 0) && (
@@ -1312,18 +1310,18 @@ export const HealthStudioView = memo(function HealthStudioView({
         <div
           className={`flex items-center gap-3 rounded-2xl border px-5 py-4 text-xs ${
             isDay
-              ? "border-emerald-200 bg-emerald-50/90 text-emerald-900"
-              : "border-emerald-400/25 bg-emerald-500/[0.09] text-emerald-200"
+              ? "border-emerald-200 bg-emerald-50/90 text-slate-900"
+              : "border-emerald-400/25 bg-emerald-500/[0.09] text-slate-200"
           }`}
         >
           <CheckCircle2
-            className={`h-5 w-5 shrink-0 ${isDay ? "text-emerald-600" : "text-emerald-400"}`}
+            className={`h-5 w-5 shrink-0 ${isDay ? "text-slate-600" : "text-slate-400"}`}
           />
           <div>
-            <strong className={`block text-sm ${isDay ? "text-emerald-950" : "text-white"}`}>
+            <strong className={`block text-sm ${isDay ? "text-slate-950" : "text-white"}`}>
               0 Blocker — Rencana Siap Dieksekusi!
             </strong>
-            <span className={isDay ? "text-emerald-800" : "text-emerald-200/90"}>
+            <span className={isDay ? "text-slate-800" : "text-slate-200/90"}>
               Semua referensi fitur, requirement, milestone, task, dan storage mode sudah sinkron tanpa cacat struktural.
             </span>
           </div>
@@ -1336,7 +1334,7 @@ export const HealthStudioView = memo(function HealthStudioView({
           <div className={`flex items-center justify-between border-b px-6 py-4 ${dividerCls}`}>
             <h3
               className={`font-mono text-[11px] font-semibold uppercase tracking-[0.14em] ${
-                isDay ? "text-rose-700" : "text-rose-300"
+                isDay ? "text-slate-700" : "text-slate-300"
               }`}
             >
               Blocker Wajib Beres Sebelum Connect
@@ -1367,7 +1365,7 @@ export const HealthStudioView = memo(function HealthStudioView({
           <div className={`flex items-center justify-between border-b px-6 py-4 ${dividerCls}`}>
             <h3
               className={`font-mono text-[11px] font-semibold uppercase tracking-[0.14em] ${
-                isDay ? "text-amber-700" : "text-amber-300"
+                isDay ? "text-slate-700" : "text-slate-300"
               }`}
             >
               Saran Optimasi Opsional

@@ -1,0 +1,65 @@
+{
+  "version": "03.3",
+  "candidateHead": "82e0786a4346dd363b5cd31c4dde2693f436b6b5",
+  "candidate": "762ca81abcd14040922eab3282da9147dafdcdb2bc1607216df991229849d188",
+  "checks": {
+    "candidate": true,
+    "controls": true,
+    "executor": true,
+    "isolation": true,
+    "handoff": true,
+    "studio": true,
+    "access": true
+  },
+  "controls": "Verified 03.2, unchanged 0/6. Accounting, two references and seven mutations passed on Windows and inside a separate WSL grader.",
+  "access": {
+    "login": "ChatGPT Plus",
+    "credits": false,
+    "quotaUsedPercentAtFirstCheck": {
+      "fiveHours": 34,
+      "sevenDays": 71
+    },
+    "billing": "No API key, paid credits, purchase or fallback. Cost telemetry unavailable.",
+    "webChat": "Operator-assisted transfer per request. ZIP inspected. Actual planner model label must be recorded live for each C. No model inferred from smoke."
+  },
+  "setup": {
+    "humanSeconds": null,
+    "usd": null,
+    "probes": [
+      {
+        "id": "check1",
+        "status": "workspace MCP permission denied before command",
+        "wallSeconds": 34.39,
+        "inputTokens": 35626,
+        "cachedInputTokens": 34051,
+        "outputTokens": 382
+      },
+      {
+        "id": "check2",
+        "status": "passed empty project, loopback, write and readback, no visible mounts or evaluator",
+        "wallSeconds": 28.242,
+        "inputTokens": 45268,
+        "cachedInputTokens": 43478,
+        "outputTokens": 482
+      }
+    ]
+  },
+  "isolation": {
+    "nodeArchiveSHA256": "55aa7153f9d88f28d765fcdad5ae6945b5c0f98a36881703817e4c450fa76742",
+    "nodeBinarySHA256": "41a74efb34cbde5c7632cdac0cf8bd1a14d0b8d73dc1e82755014d9a9ce70f5c",
+    "project": "/project only, scratch in tmpfs, loopback only, fresh process and namespace for each command",
+    "probe": "check2 plus separate loopback listen test, Node and Git observed in guest"
+  },
+  "studio": {
+    "build": "Separate 02D Next dev loopback copy. Production build of copy failed on font loader. No change to application source.",
+    "control": "Non-pilot pos-fnb demo JSON split at tasks. WebChat import, health and export returned 200. ZIP had 14 expected entries, CRC valid. status 0/4, audit 0 errors and 3 warnings, next T-001.",
+    "zipSHA256": "4e1bfc96f157a7b5aa0213e67c962432795493f658dcab9bf21ba2143ffdc801",
+    "smoke": "SMOKE.md (excluded)"
+  },
+  "privateScripts": {
+    "executor.mjs": "59dee23844e4edf48da8435972d1f57ca7d2b1c32e3366712f31ac1f82886e02",
+    "guest.py": "429b4a0cd16cea2a2638983217543373ecd16b45830539dbaebef9aa9943fca9",
+    "staging.py": "b0890e41dd467cd9811ce8b2b01a438a6c353a482b9c2aa383f74b07d2f8f8fc",
+    "studio.mjs": "7232b91c52b6d56d8e443af3cf5eab32db15069bd9a9bde86cb7ceddf9e5ee83"
+  }
+}

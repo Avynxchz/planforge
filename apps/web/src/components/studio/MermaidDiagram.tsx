@@ -12,7 +12,7 @@ import {
   X,
   ZoomIn,
   ZoomOut
-} from "lucide-react";
+} from "./StudioIcons";
 import { sanitizeSvgMarkup } from "@/lib/svg-sanitize";
 import { useTransientFlag } from "@/lib/use-transient-flag";
 import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
@@ -237,7 +237,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
             {subtitle}
             {subtitle && interactiveHint ? " · " : ""}
             {interactiveHint && (
-              <span className={isDay ? "text-[#2563eb]" : "text-emerald-300"}>
+              <span className={isDay ? "text-slate-700" : "text-slate-300"}>
                 {interactiveHint}
               </span>
             )}
@@ -306,7 +306,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
         </button>
 
         <button type="button" onClick={() => void handleCopy()} className={pillBtnCls}>
-          {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+          {copied ? <Check className="h-3 w-3 text-slate-500" /> : <Copy className="h-3 w-3" />}
           <span>{copied ? "Tersalin" : "Salin"}</span>
         </button>
 
@@ -331,8 +331,8 @@ export const MermaidDiagram = memo(function MermaidDiagram({
           <p
             className={`mb-2 rounded-lg border px-3 py-1.5 text-[11px] ${
               isDay
-                ? "border-amber-200 bg-amber-50 text-amber-800"
-                : "border-amber-400/25 bg-amber-500/10 text-amber-200"
+                ? "border-amber-200 bg-amber-50 text-slate-800"
+                : "border-amber-400/25 bg-amber-500/10 text-slate-200"
             }`}
           >
             Pratinjau SVG dilewati ({error}). Kode Mermaid tetap siap disalin:

@@ -197,7 +197,7 @@ test("evaluatePlanHealthV2 detects stray non-Latin CJK tokens leaked in Brief", 
   );
 });
 
-test("anti-timeout optimizer detects Next.js SSR, recommends fullEvery=1, deduplicates UI npm run build, and builds resume prompt", () => {
+test("anti-timeout optimizer detects Next.js SSR, recommends fullEvery=1, preserves explicit UI npm run build, and builds resume prompt", () => {
   const nextDemo = getDemoPlanV2("pos-fnb");
   assert.equal(isHeavySsrProject(nextDemo.prd, nextDemo.tasks?.tasks), true);
   assert.equal(recommendedFullEvery(nextDemo), 1);
@@ -222,8 +222,8 @@ test("anti-timeout optimizer detects Next.js SSR, recommends fullEvery=1, dedupl
     hasExistingProject: true,
     packageScripts: ["dev", "build", "start", "test"]
   });
-  assert.equal(prepared.bundle.tasks!.tasks[1].verification, "npm test");
-  assert.ok(prepared.autoFixes.some((f) => /npm test/i.test(f)));
+  assert.equal(prepared.bundle.tasks!.tasks[1].verification, "npm run build");
+  assert.ok(!prepared.autoFixes.some((f) => /npm test/i.test(f)));
 
   const gatesOut = toWorkerGatesJson(defaultGatesConfig("agy"), {
     taskCount: 22,

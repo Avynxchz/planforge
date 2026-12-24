@@ -22,7 +22,7 @@ import {
   Terminal,
   Trash2,
   X
-} from "lucide-react";
+} from "./StudioIcons";
 import type { PrdDoc, TaskItem, TasksDoc } from "@/lib/plan-engine/schema";
 import { buildCopyableTaskPrompt } from "@/lib/plan-engine/studio-helpers";
 import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
@@ -37,19 +37,19 @@ const STATUS_META_DARK: Record<TaskStatus, { label: string; badge: string }> = {
   },
   dikerjakan: {
     label: "Dikerjakan",
-    badge: "border-sky-400/35 bg-sky-500/15 text-sky-200"
+    badge: "border-sky-400/35 bg-sky-500/15 text-slate-200"
   },
   selesai: {
     label: "Selesai",
-    badge: "border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
+    badge: "border-emerald-400/35 bg-emerald-500/15 text-slate-300"
   },
   terkendala: {
     label: "Terkendala",
-    badge: "border-amber-400/35 bg-amber-500/15 text-amber-300"
+    badge: "border-amber-400/35 bg-amber-500/15 text-slate-300"
   },
   gagal: {
     label: "Gagal",
-    badge: "border-rose-400/35 bg-rose-500/15 text-rose-300"
+    badge: "border-rose-400/35 bg-rose-500/15 text-slate-300"
   }
 };
 
@@ -60,52 +60,32 @@ const STATUS_META_DAY: Record<TaskStatus, { label: string; badge: string }> = {
   },
   dikerjakan: {
     label: "Dikerjakan",
-    badge: "border-blue-200 bg-blue-50 text-[#1d4ed8]"
+    badge: "border-blue-200 bg-blue-50 text-slate-700"
   },
   selesai: {
     label: "Selesai",
-    badge: "border-emerald-200 bg-emerald-50 text-emerald-700"
+    badge: "border-emerald-200 bg-emerald-50 text-slate-700"
   },
   terkendala: {
     label: "Terkendala",
-    badge: "border-amber-200 bg-amber-50 text-amber-700"
+    badge: "border-amber-200 bg-amber-50 text-slate-700"
   },
   gagal: {
     label: "Gagal",
-    badge: "border-rose-200 bg-rose-50 text-rose-700"
+    badge: "border-rose-200 bg-rose-50 text-slate-700"
   }
 };
 
 const PRIORITY_STYLE_DARK: Record<TaskItem["priority"], string> = {
-  utama: "border-rose-400/30 bg-rose-500/12 text-rose-300",
-  penting: "border-amber-400/30 bg-amber-500/12 text-amber-300",
+  utama: "border-rose-400/30 bg-rose-500/12 text-slate-300",
+  penting: "border-amber-400/30 bg-amber-500/12 text-slate-300",
   tambahan: "border-white/12 bg-white/[0.05] text-slate-300"
 };
 
 const PRIORITY_STYLE_DAY: Record<TaskItem["priority"], string> = {
-  utama: "border-rose-200 bg-rose-50 text-rose-700",
-  penting: "border-amber-200 bg-amber-50 text-amber-700",
+  utama: "border-rose-200 bg-rose-50 text-slate-700",
+  penting: "border-amber-200 bg-amber-50 text-slate-700",
   tambahan: "border-slate-200 bg-slate-50 text-slate-600"
-};
-
-const LAYER_STYLE_DARK: Record<string, string> = {
-  scaffold: "text-sky-300",
-  ui: "text-violet-300",
-  data: "text-teal-300",
-  api: "text-indigo-300",
-  integration: "text-amber-300",
-  test: "text-emerald-300",
-  polish: "text-pink-300"
-};
-
-const LAYER_STYLE_DAY: Record<string, string> = {
-  scaffold: "text-sky-700",
-  ui: "text-violet-700",
-  data: "text-teal-700",
-  api: "text-indigo-700",
-  integration: "text-amber-700",
-  test: "text-emerald-700",
-  polish: "text-pink-700"
 };
 
 const KANBAN_COLUMNS: Array<{
@@ -269,7 +249,7 @@ export const TasksBoardView = memo(function TasksBoardView({
   const mutedCls = isDay ? "text-[#475569]" : "text-slate-400";
   const subtleCls = isDay ? "text-[#64748b]" : "text-slate-500";
   const priorityMap = isDay ? PRIORITY_STYLE_DAY : PRIORITY_STYLE_DARK;
-  const layerMap = isDay ? LAYER_STYLE_DAY : LAYER_STYLE_DARK;
+  const layerText = isDay ? "text-slate-700" : "text-slate-300";
   const statusMap = isDay ? STATUS_META_DAY : STATUS_META_DARK;
 
   const inputCls = isDay
@@ -393,8 +373,8 @@ export const TasksBoardView = memo(function TasksBoardView({
               }
               className={`inline-flex h-8.5 items-center gap-1.5 rounded-full border px-3 font-mono text-[11px] font-medium transition disabled:opacity-50 ${
                 isDay
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                  : "border-emerald-400/25 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                  ? "border-emerald-200 bg-emerald-50 text-slate-700 hover:bg-emerald-100"
+                  : "border-emerald-400/25 bg-emerald-500/10 text-slate-300 hover:bg-emerald-500/20"
               }`}
             >
               <RefreshCw className={`h-3 w-3 ${ledgerSync?.syncing ? "animate-spin" : ""}`} />
@@ -406,9 +386,9 @@ export const TasksBoardView = memo(function TasksBoardView({
 
       {/* Mode 1 (Default): Kiln Asymmetric 2-Column List + Giant Progress Tick-Ruler */}
       {viewMode === "list" ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-4">
           {/* Left 8 cols: Kiln Minimalist Task List */}
-          <section className={`overflow-hidden rounded-[22px] lg:col-span-8 ${cardCls}`}>
+          <section className={`overflow-hidden rounded-[22px] ${cardCls}`}>
             <div className={`flex items-center justify-between border-b px-6 py-4 ${dividerCls}`}>
               <div>
                 <h3 className={`text-[13.5px] font-semibold ${headingCls}`}>Daftar Task Eksekusi</h3>
@@ -461,10 +441,10 @@ export const TasksBoardView = memo(function TasksBoardView({
                             ? "border-emerald-500 bg-emerald-500 text-white"
                             : isDoing
                               ? isDay
-                                ? "border-[#2563eb] bg-blue-50 text-[#2563eb]"
+                                ? "border-[#2563eb] bg-blue-50 text-slate-700"
                                 : "border-white bg-white/15 text-white"
                               : isBlocked
-                                ? "border-amber-400 bg-amber-500/15 text-amber-400"
+                                ? "border-amber-400 bg-amber-500/15 text-slate-400"
                                 : isDay
                                   ? "border-slate-300 hover:border-[#2563eb]"
                                   : "border-white/25 hover:border-white/60"
@@ -484,7 +464,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                         <div className="flex min-w-0 items-center gap-2">
                           <span
                             className={`shrink-0 font-mono text-[11px] font-semibold tabular-nums ${
-                              isDay ? "text-[#2563eb]" : "text-slate-300"
+                              isDay ? "text-slate-700" : "text-slate-300"
                             }`}
                           >
                             {t.id}
@@ -515,7 +495,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                             isDay
                               ? "border-slate-200 bg-slate-50"
                               : "border-white/10 bg-white/[0.04]"
-                          } ${layerMap[t.layer] || mutedCls}`}
+                          } ${layerText}`}
                         >
                           {t.layer}
                         </span>
@@ -576,7 +556,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                           }`}
                         >
                           {copiedId === t.id ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-500" />
+                            <Check className="h-3.5 w-3.5 text-slate-500" />
                           ) : (
                             <Copy className="h-3.5 w-3.5" />
                           )}
@@ -590,26 +570,26 @@ export const TasksBoardView = memo(function TasksBoardView({
           </section>
 
           {/* Right 4 cols: Kiln Sprint Progress Card with Giant % + 28-Tick Ruler Gauge */}
-          <aside className="space-y-4 lg:col-span-4">
+          <aside className="space-y-4">
             <section className={`rounded-[22px] p-6 ${cardCls}`}>
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <span className={`block font-mono text-[10.5px] uppercase tracking-[0.14em] ${subtleCls}`}>
-                    Progres Eksekusi
+                    Checklist Studio
                   </span>
                   <span className={`mt-0.5 block text-xs ${mutedCls}`}>
                     {doneCount} dari {tasks.length} task selesai
                   </span>
                 </div>
-                {pct === 100 && tasks.length > 0 && (
+                {doneCount === tasks.length && tasks.length > 0 && (
                   <span
                     className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
                       isDay
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                        : "border-emerald-400/30 bg-emerald-500/15 text-emerald-300"
+                        ? "border-emerald-200 bg-emerald-50 text-slate-700"
+                        : "border-emerald-400/30 bg-emerald-500/15 text-slate-300"
                     }`}
                   >
-                    TUNTAS
+                    Cek Worker di Monitor
                   </span>
                 )}
               </div>
@@ -661,7 +641,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                 <div className="relative mt-1 h-2.5 w-full" aria-hidden="true">
                   <span
                     className={`absolute top-0 -translate-x-1/2 text-[9px] leading-none transition-[left] duration-300 ${
-                      isDay ? "text-[#2563eb]" : "text-white"
+                      isDay ? "text-slate-700" : "text-white"
                     }`}
                     style={{ left: `${pointerLeftPct}%` }}
                   >
@@ -685,7 +665,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                   <span className={mutedCls}>Dikerjakan</span>
                   <strong
                     className={`font-mono tabular-nums ${
-                      isDay ? "text-[#2563eb]" : "text-sky-300"
+                      isDay ? "text-slate-700" : "text-slate-300"
                     }`}
                   >
                     {doingCount} task
@@ -695,7 +675,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                   <span className={mutedCls}>Selesai</span>
                   <strong
                     className={`font-mono tabular-nums ${
-                      isDay ? "text-emerald-700" : "text-emerald-300"
+                      isDay ? "text-slate-700" : "text-slate-300"
                     }`}
                   >
                     {doneCount} task
@@ -706,7 +686,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                     <span className={mutedCls}>Terkendala / Gagal</span>
                     <strong
                       className={`font-mono tabular-nums ${
-                        isDay ? "text-amber-700" : "text-amber-300"
+                        isDay ? "text-slate-700" : "text-slate-300"
                       }`}
                     >
                       {blockedCount} task
@@ -794,13 +774,13 @@ export const TasksBoardView = memo(function TasksBoardView({
                   <div className="flex items-center gap-2">
                     {col.key === "done" ? (
                       <CheckCircle2
-                        className={`h-3.5 w-3.5 ${isDay ? "text-emerald-600" : "text-emerald-400"}`}
+                        className={`h-3.5 w-3.5 ${isDay ? "text-slate-600" : "text-slate-400"}`}
                       />
                     ) : col.key === "doing" ? (
-                      <Clock3 className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-sky-300"}`} />
+                      <Clock3 className={`h-3.5 w-3.5 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                     ) : col.key === "blocked" ? (
                       <AlertCircle
-                        className={`h-3.5 w-3.5 ${isDay ? "text-amber-600" : "text-amber-400"}`}
+                        className={`h-3.5 w-3.5 ${isDay ? "text-slate-600" : "text-slate-400"}`}
                       />
                     ) : (
                       <Circle className={`h-3.5 w-3.5 ${subtleCls}`} />
@@ -841,7 +821,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                         <div className="flex items-center justify-between gap-1.5">
                           <span
                             className={`font-mono text-[11px] font-semibold ${
-                              isDay ? "text-[#2563eb]" : "text-slate-200"
+                              isDay ? "text-slate-700" : "text-slate-200"
                             }`}
                           >
                             {t.id}
@@ -883,7 +863,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                           <span
                             className={`rounded-md px-1.5 py-0.5 ${
                               isDay ? "bg-slate-200/60" : "bg-white/[0.05]"
-                            } ${layerMap[t.layer] || mutedCls}`}
+                            } ${layerText}`}
                           >
                             {t.layer}
                           </span>
@@ -914,7 +894,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                               }`}
                             >
                               {copiedId === t.id ? (
-                                <Check className="h-3 w-3 text-emerald-500" />
+                                <Check className="h-3 w-3 text-slate-500" />
                               ) : (
                                 <Copy className="h-3 w-3" />
                               )}
@@ -928,7 +908,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                               title="Ubah status cepat"
                               className={`rounded-lg border px-1.5 py-0.5 font-mono text-[10px] transition ${
                                 isDay
-                                  ? "border-slate-200 bg-white text-[#334155] hover:border-[#2563eb] hover:text-[#2563eb]"
+                                  ? "border-slate-200 bg-white text-[#334155] hover:border-[#2563eb] hover:text-slate-700"
                                   : "border-white/12 bg-white/[0.05] text-slate-200 hover:border-white/30 hover:text-white"
                               }`}
                             >
@@ -978,7 +958,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                   <span
                     className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ${
                       isDay
-                        ? "bg-blue-50 text-[#1d4ed8]"
+                        ? "bg-blue-50 text-slate-700"
                         : "bg-white/12 text-white"
                     }`}
                   >
@@ -1202,7 +1182,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                               })
                             }
                             aria-label="Hapus file"
-                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-slate-500"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1256,7 +1236,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                               })
                             }
                             aria-label="Hapus kriteria"
-                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-slate-500"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1343,7 +1323,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                     >
                       <h4
                         className={`mb-2 flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider ${
-                          isDay ? "text-[#1d4ed8]" : "text-sky-300"
+                          isDay ? "text-slate-700" : "text-slate-300"
                         }`}
                       >
                         <Sparkles className="h-3.5 w-3.5" />
@@ -1371,7 +1351,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                                 onClick={() => setSelectedTaskId(dep)}
                                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
                                   isDay
-                                    ? "border-blue-200 bg-blue-50 text-[#1d4ed8] hover:bg-blue-100"
+                                    ? "border-blue-200 bg-blue-50 text-slate-700 hover:bg-blue-100"
                                     : "border-white/16 bg-white/[0.07] text-white hover:bg-white/14"
                                 }`}
                               >
@@ -1415,7 +1395,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                       <h4
                         className={`mb-2 flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider ${subtleCls}`}
                       >
-                        <FileCode2 className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
+                        <FileCode2 className={`h-3.5 w-3.5 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                         <span>File / Area Kerja</span>
                       </h4>
                       <div className="flex flex-wrap gap-1.5">
@@ -1440,7 +1420,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                     <div>
                       <h4
                         className={`mb-2 font-mono text-[10.5px] uppercase tracking-wider ${
-                          isDay ? "text-emerald-700" : "text-emerald-300"
+                          isDay ? "text-slate-700" : "text-slate-300"
                         }`}
                       >
                         Acceptance Criteria
@@ -1457,7 +1437,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                           >
                             <CheckCircle2
                               className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
-                                isDay ? "text-emerald-600" : "text-emerald-400"
+                                isDay ? "text-slate-600" : "text-slate-400"
                               }`}
                             />
                             <span>{ac}</span>
@@ -1474,7 +1454,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                         <h4
                           className={`flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider ${subtleCls}`}
                         >
-                          <Terminal className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-slate-300"}`} />
+                          <Terminal className={`h-3.5 w-3.5 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                           <span>Perintah Verifikasi</span>
                         </h4>
                         <button
@@ -1486,7 +1466,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                           className={`inline-flex items-center gap-1 text-[11px] ${mutedCls} hover:${headingCls}`}
                         >
                           {copiedVerify ? (
-                            <Check className="h-3 w-3 text-emerald-500" />
+                            <Check className="h-3 w-3 text-slate-500" />
                           ) : (
                             <Copy className="h-3 w-3" />
                           )}
@@ -1496,8 +1476,8 @@ export const TasksBoardView = memo(function TasksBoardView({
                       <pre
                         className={`overflow-x-auto rounded-xl border p-3 font-mono text-[11px] ${
                           isDay
-                            ? "border-slate-200 bg-[#0f172a] text-emerald-300"
-                            : "border-white/10 bg-black/55 text-emerald-200"
+                            ? "border-slate-200 bg-[#0f172a] text-slate-300"
+                            : "border-white/10 bg-black/55 text-slate-200"
                         }`}
                       >
                         {selectedTask.verification}
@@ -1510,14 +1490,14 @@ export const TasksBoardView = memo(function TasksBoardView({
                     <div
                       className={`rounded-xl border p-3.5 ${
                         isDay
-                          ? "border-teal-200 bg-teal-50/80 text-teal-950"
+                          ? "border-teal-200 bg-teal-50/80 text-slate-950"
                           : "border-teal-400/25 bg-teal-500/[0.08] text-white"
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4
                           className={`font-mono text-[10.5px] uppercase tracking-wider ${
-                            isDay ? "text-teal-800" : "text-teal-300"
+                            isDay ? "text-slate-800" : "text-slate-300"
                           }`}
                         >
                           Browser Behavior Check (worker.mjs)
@@ -1526,8 +1506,8 @@ export const TasksBoardView = memo(function TasksBoardView({
                           <span
                             className={`rounded-md border px-2 py-0.5 font-mono text-[10px] ${
                               isDay
-                                ? "border-teal-200 bg-white text-teal-800"
-                                : "border-teal-400/25 bg-black/30 text-teal-200"
+                                ? "border-teal-200 bg-white text-slate-800"
+                                : "border-teal-400/25 bg-black/30 text-slate-200"
                             }`}
                           >
                             {selectedTask.behavior.viewport.width}x{selectedTask.behavior.viewport.height}
@@ -1536,7 +1516,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                       </div>
                       <p className="mt-1.5 font-mono text-[11px]">
                         URL:{" "}
-                        <span className={isDay ? "text-teal-800 font-semibold" : "text-teal-200"}>
+                        <span className={isDay ? "text-slate-800 font-semibold" : "text-slate-200"}>
                           {selectedTask.behavior.url}
                         </span>
                       </p>
@@ -1549,14 +1529,16 @@ export const TasksBoardView = memo(function TasksBoardView({
                         {selectedTask.behavior.checks.map((chk, idx) => (
                           <span
                             key={idx}
-                            className={`rounded-md border px-2 py-0.5 font-mono text-[10.5px] ${
+                            className={`max-w-full break-all rounded-md border px-2 py-0.5 font-mono text-[10.5px] ${
                               isDay
-                                ? "border-teal-200 bg-white text-teal-800"
-                                : "border-teal-400/25 bg-black/35 text-teal-200"
+                                ? "border-teal-200 bg-white text-slate-800"
+                                : "border-teal-400/25 bg-black/35 text-slate-200"
                             }`}
                           >
                             {chk.type}
                             {chk.selector ? `(${chk.selector})` : ""}
+                            {Object.entries(chk).filter(([key]) => key !== "type" && key !== "selector")
+                              .map(([key, value]) => " " + key + "=" + JSON.stringify(value)).join("")}
                           </span>
                         ))}
                       </div>
@@ -1574,7 +1556,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <div className={`flex items-center gap-1.5 text-xs font-semibold ${headingCls}`}>
                         <Sparkles
-                          className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-white"}`}
+                          className={`h-3.5 w-3.5 ${isDay ? "text-slate-700" : "text-white"}`}
                         />
                         <span>Prompt Siap Eksekusi ({targetAgent || "Agen Coding"})</span>
                       </div>
@@ -1588,7 +1570,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                         }`}
                       >
                         {copiedId === selectedTask.id ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-500" />
+                          <Check className="h-3.5 w-3.5 text-slate-500" />
                         ) : (
                           <Copy className="h-3.5 w-3.5" />
                         )}

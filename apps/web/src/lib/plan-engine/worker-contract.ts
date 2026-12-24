@@ -309,82 +309,69 @@ function inferRouteFromTask(task: TaskItem): string {
   return "/";
 }
 
-function trimUrlPunctuation(url: string): string {
-  return String(url || "").trim().replace(/[,.;:!?)'"\]]+$/, "");
-}
+export class BehaviorContractError extends Error {}
 
-function sanitizeSingleCheck(raw: unknown): TaskBehaviorCheck | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const rec = { ...(raw as Record<string, unknown>) };
+function readCheck(raw: unknown, index: number): TaskBehaviorCheck {
+  const fail = (field: string): never => {
+    throw new BehaviorContractError('behavior.checks[' + index + '] tidak didukung Worker: ' + field);
+  };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fail("check");
+  const rec = raw as Record<string, unknown>;
   const rawType = String(rec.type || "").trim();
-  const mappedType = CHECK_BROWSER.includes(rawType as BehaviorCheckType)
-    ? (rawType as BehaviorCheckType)
+  const type = CHECK_BROWSER.includes(rawType as BehaviorCheckType)
+    ? rawType as BehaviorCheckType
     : CHECK_TYPE_ALIASES[rawType] || CHECK_TYPE_ALIASES[rawType.toLowerCase()];
-  if (!mappedType) return null;
+  if (!CHECK_BROWSER.includes(type)) return fail(rawType);
 
-  const out: TaskBehaviorCheck = { type: mappedType };
-  if (typeof rec.selector === "string" && rec.selector.trim()) out.selector = rec.selector.trim();
-
-  if (mappedType === "text") {
-    const contains = rec.contains ?? rec.text ?? rec.expected;
-    if (typeof contains === "string" && contains.trim()) out.contains = contains.trim();
-    if (typeof rec.equals === "string" && rec.equals.trim()) {
-      const largeSel = /^(?:body|html|main|#app|#root|\.container)$/i;
-      if (out.selector && largeSel.test(out.selector)) out.contains = rec.equals.trim();
-      else out.equals = rec.equals.trim();
-    }
-    if (typeof rec.matches === "string" && rec.matches.trim()) out.matches = rec.matches.trim();
-    if (!out.selector) out.selector = "body";
-    if (!out.contains && !out.equals && !out.matches) return null;
-  } else if (mappedType === "count") {
-    if (!out.selector) return null;
-    if (rec.equals != null && Number.isFinite(Number(rec.equals)) && Number(rec.equals) >= 0) out.equals = Number(rec.equals);
-    if (rec.min != null && Number.isFinite(Number(rec.min)) && Number(rec.min) >= 0) out.min = Number(rec.min);
-    if (rec.max != null && Number.isFinite(Number(rec.max)) && Number(rec.max) >= 0) out.max = Number(rec.max);
-    if (out.equals == null && out.min == null && out.max == null) out.min = 1;
-  } else if (mappedType === "visible" || mappedType === "click") {
-    if (!out.selector) out.selector = "body";
-  } else if (mappedType === "attr") {
-    const attrName = String(rec.name || rec.property || "").trim();
-    if (!out.selector || !attrName) return null;
-    out.name = attrName;
-    if (typeof rec.equals === "string") out.equals = rec.equals;
-    else if (typeof rec.contains === "string" && rec.contains) out.contains = rec.contains;
-    else if (typeof rec.expected === "string" && rec.expected) out.contains = rec.expected;
-    else return null;
-  } else if (mappedType === "canvasNotBlank") {
-    if (!out.selector) out.selector = "canvas";
-    if (rec.minPixels != null && Number.isFinite(Number(rec.minPixels)) && Number(rec.minPixels) >= 0) {
-      out.minPixels = Number(rec.minPixels);
-    } else {
-      out.minPixels = 100;
-    }
-  } else if (mappedType === "request") {
-    if (typeof rec.urlContains === "string" && rec.urlContains.trim()) out.urlContains = rec.urlContains.trim();
-    if (typeof rec.urlMatches === "string" && rec.urlMatches.trim()) out.urlMatches = rec.urlMatches.trim();
-    if (rec.status != null && Number.isFinite(Number(rec.status))) out.status = Number(rec.status);
-    if (!out.urlContains && !out.urlMatches) return null;
-  } else if (mappedType === "url") {
-    if (typeof rec.contains === "string" && rec.contains.trim()) out.contains = rec.contains.trim();
-    if (typeof rec.equals === "string" && rec.equals.trim()) out.equals = rec.equals.trim();
-    if (typeof rec.matches === "string" && rec.matches.trim()) out.matches = rec.matches.trim();
-    if (!out.contains && !out.equals && !out.matches) return null;
-  } else if (mappedType === "wait") {
-    if (rec.ms != null && Number.isFinite(Number(rec.ms)) && Number(rec.ms) >= 0) {
-      out.ms = Math.min(10000, Number(rec.ms));
-    }
+  const fields: Record<BehaviorCheckType, string[]> = {
+    text: ["selector", "contains", "equals", "matches", "text", "expected"],
+    count: ["selector", "equals", "min", "max"],
+    attr: ["selector", "name", "property", "equals", "contains", "expected"],
+    visible: ["selector"], click: ["selector"], canvasNotBlank: ["selector", "minPixels"],
+    request: ["urlContains", "urlMatches"], url: ["equals", "contains", "matches"],
+    wait: ["ms"], noHorizontalOverflow: [], noConsoleError: []
+  };
+  for (const key of Object.keys(rec)) {
+    if (rec[key] != null && key !== "type" && !fields[type].includes(key)) fail(key);
   }
+  if (type === "request" && rec.urlContains && rec.urlMatches) fail("urlContains + urlMatches");
 
+  const out: TaskBehaviorCheck = { type };
+  if (PERLU_SELECTOR.has(type)) {
+    if (rec.selector != null && typeof rec.selector !== "string") fail("selector");
+    out.selector = rec.selector == null ?
+      (type === "canvasNotBlank" ? "canvas" : type === "attr" || type === "count" ? "" : "body") : String(rec.selector);
+  }
+  if (type === "attr") out.name = String(rec.name ?? rec.property ?? "");
+  if (type === "text" || type === "url" || type === "attr") {
+    const contains = rec.contains ?? rec.text ?? rec.expected;
+    if ([rec.text, rec.expected].some(v => v != null && v !== contains)) fail("contains / expected");
+    if (type === "attr" && rec.property != null && rec.property !== out.name) fail("name / property");
+    if (contains != null) out.contains = String(contains);
+    if (rec.equals != null) out.equals = String(rec.equals);
+    if (rec.matches != null) out.matches = String(rec.matches);
+  }
+  for (const key of ["urlContains", "urlMatches"] as const) {
+    if (rec[key] != null) out[key] = String(rec[key]);
+  }
+  for (const key of ["min", "max", "minPixels", "ms", "equals"] as const) {
+    if (rec[key] == null || (key === "equals" && type !== "count")) continue;
+    const value = Number(rec[key]);
+    if (!Number.isFinite(value) || value < 0) fail(key);
+    out[key] = value;
+  }
+  if (type === "count" && out.equals == null && out.min == null && out.max == null) out.min = 1;
+  if (type === "canvasNotBlank" && out.minPixels == null) out.minPixels = 100;
   return out;
 }
 
 export function normalizeRawBehavior(raw: unknown): TaskBehavior | undefined {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  if (raw == null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new BehaviorContractError("behavior tidak valid");
   const rec = raw as Record<string, unknown>;
-  const url = trimUrlPunctuation(String(rec.url || ""));
-  const checks = Array.isArray(rec.checks)
-    ? rec.checks.map(sanitizeSingleCheck).filter((c): c is TaskBehaviorCheck => Boolean(c))
-    : [];
+  const url = String(rec.url || "").trim();
+  if (rec.checks != null && !Array.isArray(rec.checks)) throw new BehaviorContractError("behavior.checks harus berupa array");
+  const checks = (rec.checks ?? []).map(readCheck);
 
   let viewport: TaskBehavior["viewport"];
   if (rec.viewport && typeof rec.viewport === "object" && !Array.isArray(rec.viewport)) {
@@ -403,10 +390,10 @@ export function normalizeRawBehavior(raw: unknown): TaskBehavior | undefined {
     if (cmd) {
       server = {
         cmd,
-        ready: sv.ready ? trimUrlPunctuation(String(sv.ready)) : url || undefined,
+        ready: sv.ready ? String(sv.ready).trim() : url || undefined,
         timeoutSec:
           sv.timeoutSec != null && Number.isFinite(Number(sv.timeoutSec)) && Number(sv.timeoutSec) > 0
-            ? Math.min(180, Math.round(Number(sv.timeoutSec)))
+            ? Number(sv.timeoutSec)
             : 60
       };
     }
@@ -416,10 +403,10 @@ export function normalizeRawBehavior(raw: unknown): TaskBehavior | undefined {
   if (viewport) out.viewport = viewport;
   if (server) out.server = server;
   if (rec.settleMs != null && Number.isFinite(Number(rec.settleMs)) && Number(rec.settleMs) >= 0) {
-    out.settleMs = Math.min(5000, Math.round(Number(rec.settleMs)));
+    out.settleMs = Number(rec.settleMs);
   }
-  if (rec.timeoutSec != null && Number.isFinite(Number(rec.timeoutSec)) && Number(rec.timeoutSec) >= 10) {
-    out.timeoutSec = Math.min(600, Math.round(Number(rec.timeoutSec)));
+  if (rec.timeoutSec != null && Number.isFinite(Number(rec.timeoutSec)) && Number(rec.timeoutSec) > 0) {
+    out.timeoutSec = Number(rec.timeoutSec);
   }
   return out;
 }
@@ -432,20 +419,14 @@ export function synthesizeBehaviorForUiTask(task: TaskItem, prd?: PrdDoc | null)
   const runtime = inferProjectRuntime(prd);
   const existing = task.behavior ? normalizeRawBehavior(task.behavior) : undefined;
   const route = inferRouteFromTask(task);
-  const url =
-    existing?.url && /^https?:\/\/\S+/.test(existing.url)
-      ? existing.url
-      : `${runtime.baseUrl}${route === "/" ? "/" : route}`;
+  const url = existing?.url || `${runtime.baseUrl}${route === "/" ? "/" : route}`;
 
   const taskText = `${task.title} ${task.description} ${(task.acceptance_criteria || []).join(" ")}`.toLowerCase();
   const isCanvasTask = /\b(canvas|webgl|three\.js|threejs|3d|grafik|chart)\b/i.test(taskText);
   const isMobileTask = /\b(mobile|360px|390px|hp|smartphone|android)\b/i.test(taskText);
 
-  const validExistingChecks = (existing?.checks || []).filter((c) => ASSERT_CHECK_TYPES.has(c.type));
-  let checks: TaskBehaviorCheck[];
-  if (existing && validExistingChecks.length > 0 && validateTaskBehavior({ ...task, behavior: { ...existing, url } }).length === 0) {
-    checks = existing.checks;
-  } else {
+  let checks = existing?.checks || [];
+  if (!checks.length) {
     const primaryCheck: TaskBehaviorCheck = isCanvasTask
       ? { type: "canvasNotBlank", selector: "canvas", minPixels: 100 }
       : { type: "visible", selector: "body" };
@@ -558,19 +539,6 @@ export function detectVerificationIssues(verification: string): string[] {
   return issues;
 }
 
-/**
- * Strips always-succeeding suffixes (`|| true`, `|| echo ...`, `; echo ...`) so generated verification
- * commands cannot fail audit_plan for vacuous success.
- */
-export function sanitizeVerificationTail(verification: string): string {
-  const raw = String(verification || "").trim().replace(AWAL_PERINTAH_RE, "");
-  if (!raw) return raw;
-  return raw
-    .replace(/\s*\|\|\s*(?:true|exit\s+0|:|echo\b[^\r\n]*)$/i, "")
-    .replace(/\s*;\s*(?:true|exit\s+0|:|echo\b[^\r\n]*)$/i, "")
-    .trim();
-}
-
 function isNpmScriptDeclaredInGraph(
   task: TaskItem | undefined,
   scriptName: string,
@@ -633,75 +601,6 @@ export function findUndeclaredNpmScripts(
   return out;
 }
 
-function pickFallbackNpmScript(missingScript: string, available: string[]): string | null {
-  if (!available.length) return null;
-  const has = (name: string) => available.includes(name);
-  if (/^(dev|serve|start)/i.test(missingScript)) {
-    if (has("dev")) return "dev";
-    if (has("start")) return "start";
-    if (has("preview")) return "preview";
-  }
-  if (/(test|spec|e2e|unit|integration|lighthouse|a11y|audit|verify)/i.test(missingScript)) {
-    if (has("test")) return "test";
-    if (has("build")) return "build";
-  }
-  if (/(typecheck|tsc|lint|format|check|build|compile)/i.test(missingScript)) {
-    if (has("typecheck") && /typecheck|tsc/i.test(missingScript)) return "typecheck";
-    if (has("lint") && /lint/i.test(missingScript)) return "lint";
-    if (has("build")) return "build";
-    if (has("test")) return "test";
-  }
-  if (has("build")) return "build";
-  if (has("test")) return "test";
-  return available[0] || null;
-}
-
-function dedupeAndChainCommands(cmd: string): string {
-  const parts = cmd
-    .split(/\s*&&\s*/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const unique: string[] = [];
-  for (const p of parts) {
-    if (!unique.includes(p)) unique.push(p);
-  }
-  return unique.join(" && ");
-}
-
-/**
- * Rewrites undeclared/imaginary `npm run <script>` invocations inside a command string
- * to real available scripts so worker.mjs `audit_plan` never rejects hallucinated scripts.
- */
-export function reconcileCommandNpmScripts(
-  command: string,
-  task: TaskItem,
-  byId: Map<string, TaskItem>,
-  availableScripts: string[]
-): { command: string; replacements: Array<{ from: string; to: string }> } {
-  const allowedSet = new Set(availableScripts);
-  const replacements: Array<{ from: string; to: string }> = [];
-
-  // Rewrite only outside quotes by splitting string into quoted vs unquoted chunks
-  const parts = String(command || "").split(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g);
-  const rewritten = parts
-    .map((part, idx) => {
-      if (idx % 2 === 1) return part; // inside quotes: keep verbatim
-      return part.replace(NPM_RUN_SCRIPT_RE, (full, sep: string, prefix: string, scriptName: string) => {
-        if (allowedSet.has(scriptName) || isNpmScriptDeclaredInGraph(task, scriptName, byId)) {
-          return full;
-        }
-        const target = pickFallbackNpmScript(scriptName, availableScripts);
-        if (!target || target === scriptName) return full;
-        replacements.push({ from: scriptName, to: target });
-        return `${sep}${prefix}${target}`;
-      });
-    })
-    .join("");
-
-  const cleaned = replacements.length ? dedupeAndChainCommands(rewritten) : command;
-  return { command: cleaned, replacements };
-}
-
 /**
  * Detects heavy SSR frameworks (Next.js / Nuxt / SvelteKit / Remix) whose `dev` server
  * compiles routes on-demand (~25-35s per route), so GILIRAN gates need smaller batches
@@ -717,13 +616,7 @@ export function isHeavySsrProject(prd?: PrdDoc | null, tasks?: TaskItem[] | null
   return /\b(next\.?js|next\.config|nuxt|sveltekit|remix)\b/i.test(`${stack} ${tree} ${files}`);
 }
 
-/**
- * Prepares a PlanBundle to be 100% compliant with `worker.mjs audit_plan`:
- * 1) Ensures `T-001` is a valid scaffold task when connecting to a fresh/empty project.
- * 2) Ensures every UI task (`isUiTask(t) && t.ui !== false`) has a valid `behavior` (`url`, `server`, `viewport`, `checks`).
- * 3) Removes vacuous verification tails (`|| true`, `; echo ok`).
- * 4) Reconciles hallucinated/missing `npm run <script>` names against real `package.json` scripts (or standard baseline scripts).
- */
+// Fill absent scaffold and browser defaults. Explicit failures remain visible to Health and audit.
 export function ensureWorkerReadyPlan(
   bundle: PlanBundle,
   opts?: {
@@ -749,6 +642,13 @@ export function ensureWorkerReadyPlan(
     tasks.forEach((t, idx) => {
       idMap.set(t.id.toUpperCase(), `T-${String(idx + 2).padStart(3, "0")}`);
     });
+
+    // Renumbering must not silently bind an unresolved edge to a different task.
+    const shiftedIds = new Set(["T-001", ...idMap.values()]);
+    for (const t of tasks) {
+      const collision = t.depends_on?.find(dep => !idMap.has(dep.toUpperCase()) && shiftedIds.has(dep.toUpperCase()));
+      if (collision) throw new BehaviorContractError(t.id + ": periksa depends_on " + collision + " sebelum menambah scaffold.");
+    }
 
     const cleanStarterAssumption = (text: string): string =>
       text
@@ -808,29 +708,20 @@ export function ensureWorkerReadyPlan(
     autoFixes.push("Menambahkan T-001 scaffold dasar proyek (package.json, .gitignore, konfigurasi build)");
   }
 
-  // 2. Sanitize verification tails & ensure every UI task has valid worker `behavior`
   let behaviorFixedCount = 0;
   for (const t of next.tasks!.tasks) {
-    if (t.verification) {
-      const cleanedVer = sanitizeVerificationTail(t.verification);
-      if (cleanedVer && cleanedVer !== t.verification) {
-        t.verification = cleanedVer;
-        autoFixes.push(`${t.id}: menghapus akhiran verification yang selalu exit 0`);
-      }
-    }
-
     if (t.behavior) {
       t.behavior = normalizeRawBehavior(t.behavior);
     }
 
     if (isUiTask(t) && t.ui !== false) {
-      const problems = validateTaskBehavior(t);
+      const missing = !t.behavior?.url || !t.behavior.checks.length;
       const missingLocalServer =
         t.behavior &&
         /localhost:|127\.0\.0\.1:/.test(t.behavior.url || "") &&
         !(t.behavior.server && t.behavior.server.cmd);
 
-      if (problems.length > 0 || missingLocalServer) {
+      if (missing || missingLocalServer) {
         t.behavior = synthesizeBehaviorForUiTask(t, next.prd);
         behaviorFixedCount++;
       }
@@ -839,56 +730,6 @@ export function ensureWorkerReadyPlan(
 
   if (behaviorFixedCount > 0) {
     autoFixes.push(`Melengkapi spesifikasi browser behavior (url, server, checks) untuk ${behaviorFixedCount} task UI`);
-  }
-
-  // 3. Reconcile missing/hallucinated `npm run <script>` against disk package.json scripts (or standard scripts)
-  const finalTasks = next.tasks!.tasks;
-  const byId = new Map(finalTasks.map((t) => [t.id, t]));
-  const availableScripts = Array.isArray(opts?.packageScripts)
-    ? opts!.packageScripts.filter(Boolean)
-    : opts?.packageScripts && typeof opts.packageScripts === "object"
-      ? Object.keys(opts.packageScripts)
-      : [...STANDARD_NPM_SCRIPTS];
-
-  if (availableScripts.length > 0) {
-    for (const t of finalTasks) {
-      if (t.verification) {
-        const res = reconcileCommandNpmScripts(t.verification, t, byId, availableScripts);
-        if (res.replacements.length > 0) {
-          t.verification = res.command;
-          const desc = res.replacements.map((r) => `${r.from} -> ${r.to}`).join(", ");
-          autoFixes.push(`${t.id}: menyesuaikan skrip npm tidak ditemukan (${desc})`);
-        }
-      }
-      if (t.behavior?.server?.cmd) {
-        const res = reconcileCommandNpmScripts(t.behavior.server.cmd, t, byId, availableScripts);
-        if (res.replacements.length > 0) {
-          t.behavior.server.cmd = res.command;
-          const desc = res.replacements.map((r) => `${r.from} -> ${r.to}`).join(", ");
-          autoFixes.push(`${t.id}: menyesuaikan skrip server behavior (${desc})`);
-        }
-      }
-    }
-  }
-
-  // 4. Anti-3m-MCP-timeout optimization: avoid duplicating `npm run build` on non-scaffold UI tasks
-  // that already trigger Hard Gate `build` + browser behavior server during GILIRAN.
-  const canUseNpmTest = availableScripts.includes("test");
-  let dedupBuildCount = 0;
-  if (canUseNpmTest) {
-    finalTasks.forEach((t, idx) => {
-      if (idx === 0 || isScaffoldTask(t)) return;
-      const ver = String(t.verification || "").trim();
-      if (/^npm\s+run\s+build$/i.test(ver) && t.behavior) {
-        t.verification = "npm test";
-        dedupBuildCount++;
-      }
-    });
-  }
-  if (dedupBuildCount > 0) {
-    autoFixes.push(
-      `Mengoptimalkan ${dedupBuildCount} task UI dari verifikasi dobel 'npm run build' ke 'npm test' agar GILIRAN bebas timeout MCP 3 menit`
-    );
   }
 
   return { bundle: next, autoFixes };

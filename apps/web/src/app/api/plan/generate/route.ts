@@ -1,9 +1,15 @@
-import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { PlanConfigSchema, PlanDocsSchema, providerFields } from "@/app/api/plan-request";
+import { classifyGenerationError } from "@/lib/ai/providers";
 import { getCurrentUser, getGuestId, resolveServerSavedKey } from "@/lib/auth";
-import { getDb, schema } from "@/lib/db";
-import { runAiJsonStage } from "@/lib/plan-engine/ai-runner";
+import { PRD_SECTIONS, readPrdPrefix, readPrdSection } from "@/lib/plan-engine/prd-sections";
+import {
+  IncompleteJsonError,
+  ProviderQuotaError,
+  runAiJsonStage,
+  UpstreamHttpError
+} from "@/lib/plan-engine/ai-runner";
 import { getDemoPlanV2 } from "@/lib/plan-engine/demo";
 import { detectDomainPack } from "@/lib/plan-engine/domains";
 import { evaluatePlanHealthV2, sanitizeStrayCjkDeep } from "@/lib/plan-engine/health";
@@ -12,23 +18,18 @@ import {
   formatValidationError,
   mergeBlueprintIntoPrd,
   mergeTaskChunksV2,
+  nextTaskNumber,
   normalizePlanV2,
   parseBriefDoc,
+  parsePlanBundle,
   parsePrdDoc,
   parseRoadmapDoc,
   parseTasksDoc
 } from "@/lib/plan-engine/normalize";
-import { buildStagePrompt, type TaskChunkFocus } from "@/lib/plan-engine/prompts";
-import type {
-  DomainSelection,
-  HealthReport,
-  PlanBundle,
-  PlanConfig,
-  StarterBlueprintId,
-  TaskItem
-} from "@/lib/plan-engine/schema";
+import { buildPrdSectionPrompt, buildStagePrompt, type TaskChunkFocus } from "@/lib/plan-engine/prompts";
+import type { HealthReport, PlanBundle, TaskItem } from "@/lib/plan-engine/schema";
 import { ensureWorkerReadyPlan } from "@/lib/plan-engine/worker-contract";
-import { buildPlanOwnerFilter, verifyOwnedPlan } from "@/lib/plan-history";
+import { commitPlan, extendsPrdDraft, verifyOwnedPlan } from "@/lib/plan-history";
 import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
 import { getClientIp } from "@/lib/security";
 
@@ -39,75 +40,29 @@ const DEFAULT_GENERATION_MAX_TOKENS = 12288;
 
 const GenerateRequestSchema = z.object({
   stage: z.enum(["clarify", "prd", "blueprint", "roadmap", "tasks"]),
+  revision: z.string().optional(),
+  replaceTasks: z.boolean().optional(),
   sessionId: z.string().optional().default(""),
-  provider: z.string().min(1),
-  baseUrl: z.string().optional().default(""),
-  apiKey: z.string().optional().default(""),
-  model: z.string().optional().default(""),
-  reasoningEffort: z.enum(["low", "balance", "high", "xhigh", "max"]).optional(),
+  ...providerFields,
   temperature: z.number().min(0).max(2).nullable().optional(),
+  enforceTokenLimit: z.boolean().optional(),
   maxTokens: z.number().int().positive().nullable().optional(),
   jsonMode: z.boolean().optional().default(false),
+  prdParts: z.array(z.unknown()).max(PRD_SECTIONS.length).optional(),
+  prdDraftContext: z.string().optional().default(""),
   milestoneIndex: z.number().int().min(0).optional(),
-  config: z.object({
-    idea: z.string().min(1),
-    projectName: z.string().optional(),
-    audience: z.string().optional(),
-    constraints: z.string().optional(),
-    language: z.string().optional(),
-    targetAgent: z.string().optional(),
-    domainPack: z.string().optional(),
-    starterId: z.string().optional()
-  }),
-  docs: z
-    .object({
-      brief: z.unknown().optional(),
-      prd: z.unknown().optional(),
-      roadmap: z.unknown().optional(),
-      tasks: z.unknown().optional()
-    })
-    .optional()
-    .default({})
+  config: PlanConfigSchema,
+  docs: PlanDocsSchema.default({})
 });
 
-async function persistStageBundleIfOwned(params: {
-  sessionId: string;
-  userId: string | null;
-  guestId: string | null;
-  bundle: PlanBundle;
-  health: HealthReport;
-  domainPack: string;
-}) {
-  const cleanId = params.sessionId.trim();
-  if (!cleanId) return;
-  const existing = await verifyOwnedPlan(cleanId, params.userId, params.guestId);
-  if (!existing) return;
-  const ownerFilter = buildPlanOwnerFilter(params.userId, params.guestId);
-  const db = await getDb();
-  const nextTitle =
-    params.bundle.prd?.project_name ||
-    params.bundle.brief?.project_name ||
-    existing.title;
-  await db
-    .update(schema.plans)
-    .set({
-      title: nextTitle.trim().slice(0, 118) || existing.title,
-      domainPack: existing.domainPack === "auto" ? params.domainPack || "auto" : existing.domainPack,
-      briefJson: params.bundle.brief ? JSON.stringify(params.bundle.brief) : existing.briefJson,
-      prdJson: params.bundle.prd ? JSON.stringify(params.bundle.prd) : existing.prdJson,
-      roadmapJson: params.bundle.roadmap ? JSON.stringify(params.bundle.roadmap) : existing.roadmapJson,
-      tasksJson: params.bundle.tasks ? JSON.stringify(params.bundle.tasks) : existing.tasksJson,
-      healthJson: JSON.stringify(params.health),
-      updatedAt: new Date()
-    })
-    .where(
-      ownerFilter
-        ? and(eq(schema.plans.id, existing.id), ownerFilter)
-        : eq(schema.plans.id, existing.id)
-    );
+function staleCheckpoint() {
+  return NextResponse.json({ ok: false, error: "Progres sesi berubah. Muat ulang sesi sebelum melanjutkan." }, { status: 409 });
 }
 
 export async function POST(req: Request) {
+  let diagModelRequested = "";
+  let diagMaxTokensSent: number | null = null;
+  let diagReasoningEffort: string | null = null;
   try {
     const rl = await checkRateLimitPersistent(`plan-generate:${getClientIp(req)}`, 40, 60_000);
     if (!rl.allowed) {
@@ -126,64 +81,69 @@ export async function POST(req: Request) {
     }
 
     const input = parsed.data;
-    const cfg: PlanConfig = {
-      idea: input.config.idea,
-      projectName: input.config.projectName,
-      audience: input.config.audience,
-      constraints: input.config.constraints,
-      language: input.config.language || "Bahasa Indonesia",
-      targetAgent: input.config.targetAgent || "Antigravity",
-      domainPack: (input.config.domainPack || "auto") as DomainSelection,
-      starterId: (input.config.starterId || "") as StarterBlueprintId
-    };
+    const cfg = input.config;
     const resolvedDomain = detectDomainPack(cfg.idea, cfg.constraints, cfg.domainPack);
-    const docs: PlanBundle = {
-      brief: input.docs.brief ? parseBriefDoc(input.docs.brief) : undefined,
-      prd: input.docs.prd ? parsePrdDoc(input.docs.prd) : undefined,
-      roadmap: input.docs.roadmap ? parseRoadmapDoc(input.docs.roadmap) : undefined,
-      tasks: input.docs.tasks ? parseTasksDoc(input.docs.tasks) : undefined
-    };
+    const docs = parsePlanBundle(input.docs);
+    const milestones = docs.roadmap?.milestones ?? [];
+    const singleIndex = input.milestoneIndex;
+    if (input.stage === "tasks" && singleIndex !== undefined && singleIndex >= milestones.length) {
+      return NextResponse.json({ ok: false, error: "Milestone tidak ditemukan dalam roadmap." }, { status: 400 });
+    }
+
+    const stageKey = input.stage === "clarify" ? "brief" : input.stage === "blueprint" ? "prd" : input.stage;
+
+    const user = await getCurrentUser();
+    const sessionId = input.sessionId.trim();
+    const existing = sessionId ? await verifyOwnedPlan(sessionId, user?.id || null, user ? null : await getGuestId()) : null;
+    if (sessionId && !existing) return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
+    if (existing && existing.updatedAt.toISOString() !== input.revision) return staleCheckpoint();
+    const chunked = input.stage === "tasks" && input.provider !== "demo" && milestones.length > 1 && singleIndex !== undefined;
+    if (existing && input.stage === "tasks") {
+      const prior = existing.tasksJson ? parseTasksDoc(JSON.parse(existing.tasksJson)).tasks : [];
+      if (chunked && singleIndex) {
+        if (existing.status.startsWith("tasks:") && existing.status !== "tasks:" + singleIndex) return staleCheckpoint();
+        // Never reconstruct the accepted prefix from a partial or stale request.
+        docs.tasks = { tasks: prior };
+      } else if (prior.length && !input.replaceTasks) {
+        return NextResponse.json({ ok: false, error: "Konfirmasi sebelum mengganti task tersimpan." }, { status: 409 });
+      }
+    }
+
+    async function persist(bundle: PlanBundle, health: HealthReport) {
+      if (!existing) return {};
+      const name = input.stage === "prd" ? bundle.prd?.project_name : input.stage === "clarify" ? bundle.brief?.project_name : null;
+      const title = name?.trim().slice(0, 120) || existing.title;
+      const nextIndex = (singleIndex ?? 0) + 1;
+      const status = input.stage !== "tasks" ? (existing.tasksJson ? existing.status : "in_progress")
+        : chunked && nextIndex < milestones.length ? "tasks:" + nextIndex : "ready";
+      const revision = await commitPlan(existing, {
+        title, status,
+        domainPack: existing.domainPack === "auto" ? resolvedDomain : existing.domainPack,
+        briefJson: bundle.brief ? JSON.stringify(bundle.brief) : existing.briefJson,
+        prdJson: bundle.prd ? JSON.stringify(bundle.prd) : existing.prdJson,
+        ...(input.stage === "prd" ? { prdDraftJson: null } : {}),
+        roadmapJson: bundle.roadmap ? JSON.stringify(bundle.roadmap) : existing.roadmapJson,
+        tasksJson: bundle.tasks ? JSON.stringify(bundle.tasks) : existing.tasksJson,
+        healthJson: JSON.stringify(health)
+      });
+      return revision ? { revision, status, title } : null;
+    }
 
     if (input.provider === "demo") {
       const demo = getDemoPlanV2(resolvedDomain);
-      const mergedDemoPrd =
-        input.stage === "blueprint" && docs.prd && demo.prd
-          ? mergeBlueprintIntoPrd(docs.prd, demo.prd)
-          : demo.prd;
-      const stageMap = {
-        clarify: demo.brief,
-        prd: demo.prd,
-        blueprint: mergedDemoPrd,
-        roadmap: demo.roadmap,
-        tasks: demo.tasks
-      };
-      const updated: PlanBundle = {
-        ...docs,
-        ...(input.stage === "clarify" ? { brief: demo.brief } : {}),
-        ...(input.stage === "prd" ? { prd: demo.prd } : {}),
-        ...(input.stage === "blueprint" ? { prd: mergedDemoPrd } : {}),
-        ...(input.stage === "roadmap" ? { roadmap: demo.roadmap } : {}),
-        ...(input.stage === "tasks" ? { tasks: demo.tasks } : {})
-      };
-      const normalized = normalizePlanV2(updated);
+      const data = input.stage === "blueprint" && docs.prd && demo.prd
+        ? mergeBlueprintIntoPrd(docs.prd, demo.prd)
+        : demo[stageKey];
+      const normalized = normalizePlanV2({ ...docs, [stageKey]: data });
       const health = evaluatePlanHealthV2(normalized.bundle, cfg.starterId);
-      if (input.sessionId.trim()) {
-        const demoUser = await getCurrentUser();
-        const demoGuestId = demoUser ? null : await getGuestId();
-        await persistStageBundleIfOwned({
-          sessionId: input.sessionId,
-          userId: demoUser?.id || null,
-          guestId: demoGuestId,
-          bundle: normalized.bundle,
-          health,
-          domainPack: resolvedDomain
-        });
-      }
+      const saved = await persist(normalized.bundle, health);
+      if (!saved) return staleCheckpoint();
       return NextResponse.json({
+        ...saved,
         ok: true,
         stage: input.stage,
         domainPack: resolvedDomain,
-        data: stageMap[input.stage],
+        data,
         ...(input.stage === "blueprint" ? { prd: normalized.bundle.prd } : {}),
         bundle: normalized.bundle,
         fixes: normalized.fixes,
@@ -201,7 +161,6 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: `Model untuk tahap ${input.stage} belum dipilih.` }, { status: 400 });
     }
 
-    const user = await getCurrentUser();
     const resolvedKey = await resolveServerSavedKey(user?.id || null, input.provider, input.apiKey);
     const aiOpts = {
       provider: input.provider,
@@ -210,110 +169,96 @@ export async function POST(req: Request) {
       model: input.model,
       reasoningEffort: input.reasoningEffort,
       temperature: input.temperature,
+      enforceTokenLimit: input.enforceTokenLimit,
       maxTokens: input.maxTokens ?? DEFAULT_GENERATION_MAX_TOKENS,
       jsonMode: input.jsonMode,
       signal: req.signal
     };
+    diagModelRequested = input.model;
+    diagMaxTokensSent = aiOpts.maxTokens;
+    diagReasoningEffort =
+      input.reasoningEffort && input.reasoningEffort !== "balance" ? input.reasoningEffort : null;
 
-    let stageData: unknown;
-    let totalPrompt = 0;
-    let totalCompletion = 0;
+    const usage = { prompt_tokens: 0, completion_tokens: 0 };
     let totalLatency = 0;
+    let lastModelUsed = input.model;
 
-    if (input.stage === "tasks" && docs.roadmap && docs.roadmap.milestones.length > 1) {
-      const milestones = docs.roadmap.milestones;
-      if (typeof input.milestoneIndex === "number" && input.milestoneIndex < milestones.length) {
-        const i = input.milestoneIndex;
-        const m = milestones[i];
-        const existingTasks: TaskItem[] = i === 0 ? [] : [...(docs.tasks?.tasks || [])];
-        const focus: TaskChunkFocus = {
-          milestone_ref: m.id,
-          title: m.title,
-          feature_refs: m.feature_refs,
-          requirement_refs: m.requirement_refs,
-          existingIds: existingTasks.map((t) => t.id),
-          startId: `T-${String(existingTasks.length + 1).padStart(3, "0")}`,
+    async function generateDocument<T>(validate: (raw: unknown) => T, focus?: TaskChunkFocus): Promise<T> {
+      const messages = buildStagePrompt(input.stage, cfg, docs, focus);
+      const result = await runAiJsonStage(messages, aiOpts, validate);
+      usage.prompt_tokens += result.usage.prompt_tokens;
+      usage.completion_tokens += result.usage.completion_tokens;
+      totalLatency += result.latencyMs;
+      // Multi-request batches report the requested model across all chunks.
+      if ((!focus || singleIndex !== undefined) && result.responseModel) lastModelUsed = result.responseModel;
+      return result.parsed;
+    }
+
+    if (input.stage === "prd" && input.prdParts) {
+      const index = input.prdParts.length;
+      const accepted = readPrdPrefix(input.prdParts);
+      const context = input.prdDraftContext;
+      if (existing && (!context.trim() || !extendsPrdDraft(existing, { context, parts: input.prdParts }))) return staleCheckpoint();
+      if (index < PRD_SECTIONS.length) {
+        const maxTokens = input.maxTokens ?? 4096;
+        diagMaxTokensSent = maxTokens;
+        const msgs = buildPrdSectionPrompt(cfg, docs, index, accepted, maxTokens);
+        const result = await runAiJsonStage(msgs, {
+          ...aiOpts, recoverInvalidJson: true, jsonMode: true,
+          maxTokens
+        }, raw => readPrdSection(index, raw));
+        const revision = existing ? await commitPlan(existing, {
+          prdDraftJson: JSON.stringify({ context, parts: [...input.prdParts, result.parsed] })
+        }) : undefined;
+        if (existing && !revision) return staleCheckpoint();
+        return NextResponse.json({
+          revision,
+          ok: true,
+          part: result.parsed,
+          sectionIndex: index,
+          sectionId: PRD_SECTIONS[index].id,
+          modelRequested: input.model,
+          modelUsed: result.responseModel || input.model,
+          maxTokensSent: result.maxTokensSent ?? maxTokens,
+          reasoningEffortSent: result.reasoningEffortSent ?? diagReasoningEffort,
+          usage: result.usage,
+          latencyMs: result.latencyMs
+        });
+      }
+      docs.prd = parsePrdDoc(accepted);
+    } else if (input.stage === "tasks" && milestones.length > 1) {
+      const start = singleIndex ?? 0;
+      const end = singleIndex === undefined ? milestones.length : start + 1;
+      let tasks: TaskItem[] = start === 0 ? [] : docs.tasks?.tasks ?? [];
+      for (let i = start; i < end; i++) {
+        const milestone = milestones[i];
+        const chunk = await generateDocument(parseTasksDoc, {
+          milestone_ref: milestone.id,
+          title: milestone.title,
+          feature_refs: milestone.feature_refs,
+          requirement_refs: milestone.requirement_refs,
+          existingIds: tasks.map((task) => task.id),
+          startId: `T-${String(nextTaskNumber(tasks)).padStart(3, "0")}`,
           isFirst: i === 0,
           isLast: i === milestones.length - 1
-        };
-        const msgs = buildStagePrompt("tasks", cfg, docs, focus);
-        const res = await runAiJsonStage(msgs, aiOpts, parseTasksDoc);
-        totalPrompt = res.usage.prompt_tokens;
-        totalCompletion = res.usage.completion_tokens;
-        totalLatency = res.latencyMs;
-        const merged = mergeTaskChunksV2(existingTasks, res.parsed.tasks);
-        stageData = { tasks: merged };
-        docs.tasks = { tasks: merged };
-      } else {
-        let acc: TaskItem[] = [];
-        for (let i = 0; i < milestones.length; i++) {
-          const m = milestones[i];
-          const focus: TaskChunkFocus = {
-            milestone_ref: m.id,
-            title: m.title,
-            feature_refs: m.feature_refs,
-            requirement_refs: m.requirement_refs,
-            existingIds: acc.map((t) => t.id),
-            startId: `T-${String(acc.length + 1).padStart(3, "0")}`,
-            isFirst: i === 0,
-            isLast: i === milestones.length - 1
-          };
-          const msgs = buildStagePrompt("tasks", cfg, docs, focus);
-          const res = await runAiJsonStage(msgs, aiOpts, parseTasksDoc);
-          totalPrompt += res.usage.prompt_tokens;
-          totalCompletion += res.usage.completion_tokens;
-          totalLatency += res.latencyMs;
-          acc = mergeTaskChunksV2(acc, res.parsed.tasks);
-        }
-        stageData = { tasks: acc };
-        docs.tasks = { tasks: acc };
+        });
+        tasks = mergeTaskChunksV2(tasks, chunk.tasks);
       }
+      docs.tasks = { tasks };
+    } else if (input.stage === "clarify") {
+      docs.brief = await generateDocument(parseBriefDoc);
+    } else if (input.stage === "prd") {
+      docs.prd = await generateDocument(parsePrdDoc);
+    } else if (input.stage === "blueprint") {
+      const basePrd = docs.prd ?? parsePrdDoc({
+        project_name: docs.brief?.project_name || cfg.projectName || "Proyek Baru",
+        one_liner: docs.brief?.one_liner || ""
+      });
+      docs.prd = await generateDocument((raw) => mergeBlueprintIntoPrd(basePrd, raw));
+    } else if (input.stage === "roadmap") {
+      docs.roadmap = await generateDocument(parseRoadmapDoc);
     } else {
-      const msgs = buildStagePrompt(input.stage, cfg, docs, null);
-      if (input.stage === "clarify") {
-        const res = await runAiJsonStage(msgs, aiOpts, parseBriefDoc);
-        totalPrompt = res.usage.prompt_tokens;
-        totalCompletion = res.usage.completion_tokens;
-        totalLatency = res.latencyMs;
-        docs.brief = res.parsed;
-        stageData = docs.brief;
-      } else if (input.stage === "prd") {
-        const res = await runAiJsonStage(msgs, aiOpts, parsePrdDoc);
-        totalPrompt = res.usage.prompt_tokens;
-        totalCompletion = res.usage.completion_tokens;
-        totalLatency = res.latencyMs;
-        docs.prd = res.parsed;
-        stageData = docs.prd;
-      } else if (input.stage === "blueprint") {
-        const basePrd =
-          docs.prd ||
-          parsePrdDoc({
-            project_name: docs.brief?.project_name || cfg.projectName || "Proyek Baru",
-            one_liner: docs.brief?.one_liner || ""
-          });
-        const res = await runAiJsonStage(msgs, aiOpts, (rawBlueprint) =>
-          mergeBlueprintIntoPrd(basePrd, rawBlueprint)
-        );
-        totalPrompt = res.usage.prompt_tokens;
-        totalCompletion = res.usage.completion_tokens;
-        totalLatency = res.latencyMs;
-        docs.prd = res.parsed;
-        stageData = docs.prd;
-      } else if (input.stage === "roadmap") {
-        const res = await runAiJsonStage(msgs, aiOpts, parseRoadmapDoc);
-        totalPrompt = res.usage.prompt_tokens;
-        totalCompletion = res.usage.completion_tokens;
-        totalLatency = res.latencyMs;
-        docs.roadmap = res.parsed;
-        stageData = docs.roadmap;
-      } else {
-        const res = await runAiJsonStage(msgs, aiOpts, parseTasksDoc);
-        totalPrompt = res.usage.prompt_tokens;
-        totalCompletion = res.usage.completion_tokens;
-        totalLatency = res.latencyMs;
-        docs.tasks = res.parsed;
-        stageData = docs.tasks;
-      }
+      docs.tasks = await generateDocument(parseTasksDoc);
     }
 
     // Auto-sanitize stray CJK tokens/punctuation leaked by Chinese-pretrained models (e.g. MiniMax/Qwen/DeepSeek)
@@ -322,37 +267,20 @@ export async function POST(req: Request) {
     const normalized = normalizePlanV2(cleanedDocs);
     const shouldEnsureScaffold =
       input.stage === "tasks" &&
-      (typeof input.milestoneIndex !== "number" || input.milestoneIndex === 0);
+      (singleIndex === undefined || singleIndex === 0);
     const workerPrepared = shouldEnsureScaffold
       ? ensureWorkerReadyPlan(normalized.bundle, { starterId: cfg.starterId })
       : { bundle: normalized.bundle, autoFixes: [] as string[] };
     const finalBundle = workerPrepared.bundle;
     const health = evaluatePlanHealthV2(finalBundle, cfg.starterId);
-    if (input.sessionId.trim()) {
-      const guestId = user ? null : await getGuestId();
-      await persistStageBundleIfOwned({
-        sessionId: input.sessionId,
-        userId: user?.id || null,
-        guestId,
-        bundle: finalBundle,
-        health,
-        domainPack: resolvedDomain
-      });
-    }
-    const finalStageData =
-      input.stage === "clarify"
-        ? finalBundle.brief
-        : input.stage === "prd" || input.stage === "blueprint"
-          ? finalBundle.prd
-          : input.stage === "roadmap"
-            ? finalBundle.roadmap
-            : finalBundle.tasks;
-
+    const saved = await persist(finalBundle, health);
+    if (!saved) return staleCheckpoint();
     return NextResponse.json({
+      ...saved,
       ok: true,
       stage: input.stage,
       domainPack: resolvedDomain,
-      data: finalStageData ?? stageData,
+      data: finalBundle[stageKey] ?? docs[stageKey],
       ...(input.stage === "blueprint" ? { prd: finalBundle.prd } : {}),
       bundle: finalBundle,
       fixes: [
@@ -367,14 +295,111 @@ export async function POST(req: Request) {
         sequence: buildSequenceMermaid(finalBundle.prd),
         erd: buildErdMermaid(finalBundle.prd)
       },
-      usage: { prompt_tokens: totalPrompt, completion_tokens: totalCompletion },
-      latencyMs: totalLatency
+      usage,
+      latencyMs: totalLatency,
+      modelRequested: diagModelRequested || undefined,
+      modelUsed: lastModelUsed || diagModelRequested || undefined,
+      maxTokensSent: diagMaxTokensSent
     });
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {
       return NextResponse.json({ ok: false, error: "Permintaan dihentikan oleh pengguna." }, { status: 499 });
     }
+    if (err instanceof IncompleteJsonError) {
+      const guidance = classifyGenerationError({
+        status: 422,
+        message: err.message,
+        failureKind: err.failureKind,
+        reasoningLength: err.reasoningLength,
+        reasoningTokens: err.reasoningTokens
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          raw: err.raw,
+          error: err.message,
+          errorKind: guidance.kind,
+          errorLabel: guidance.label,
+          recoverySteps: guidance.recoverySteps,
+          failureKind: err.failureKind,
+          finishReason: err.finishReason,
+          modelRequested: err.requestedModel || diagModelRequested || undefined,
+          modelUsed: err.responseModel || err.requestedModel || diagModelRequested || undefined,
+          maxTokensSent: err.requestedMaxTokens ?? diagMaxTokensSent,
+          reasoningEffortSent: err.reasoningEffortSent ?? diagReasoningEffort,
+          reasoningLength: err.reasoningLength || 0,
+          reasoningTokens: err.reasoningTokens || 0
+        },
+        { status: 422 }
+      );
+    }
+    if (err instanceof ProviderQuotaError) {
+      const retrySec = err.retryAfter && !Number.isNaN(Number(err.retryAfter)) ? Number(err.retryAfter) : null;
+      const guidance = classifyGenerationError({
+        status: err.status,
+        message: err.message,
+        detail: err.detail,
+        affordableTokens: err.affordableTokens,
+        retryAfterSec: retrySec
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          upstreamStatus: err.status,
+          error: err.message,
+          errorKind: guidance.kind,
+          errorLabel: guidance.label,
+          recoverySteps: guidance.recoverySteps,
+          affordableTokens: guidance.affordableTokens ?? err.affordableTokens ?? null,
+          retryAfterSec: retrySec,
+          modelRequested: err.requestedModel || diagModelRequested || undefined,
+          modelUsed: err.responseModel || err.requestedModel || diagModelRequested || undefined,
+          maxTokensSent: err.requestedMaxTokens ?? diagMaxTokensSent,
+          reasoningEffortSent: diagReasoningEffort
+        },
+        {
+          status: err.status,
+          headers: err.retryAfter ? { "Retry-After": err.retryAfter } : {}
+        }
+      );
+    }
+    if (err instanceof UpstreamHttpError) {
+      const guidance = classifyGenerationError({
+        status: err.status,
+        message: err.message,
+        detail: err.detail
+      });
+      const httpStatus = err.status >= 400 && err.status < 500 ? err.status : 502;
+      return NextResponse.json(
+        {
+          ok: false,
+          upstreamStatus: err.status,
+          error: err.message,
+          errorKind: guidance.kind,
+          errorLabel: guidance.label,
+          recoverySteps: guidance.recoverySteps,
+          modelRequested: err.requestedModel || diagModelRequested || undefined,
+          modelUsed: err.responseModel || err.requestedModel || diagModelRequested || undefined,
+          maxTokensSent: err.requestedMaxTokens ?? diagMaxTokensSent,
+          reasoningEffortSent: diagReasoningEffort
+        },
+        { status: httpStatus }
+      );
+    }
     const message = formatValidationError(err);
-    return NextResponse.json({ ok: false, error: message }, { status: 502 });
+    const guidance = classifyGenerationError({ message });
+    return NextResponse.json(
+      {
+        ok: false,
+        error: message,
+        errorKind: guidance.kind,
+        errorLabel: guidance.label,
+        recoverySteps: guidance.recoverySteps,
+        modelRequested: diagModelRequested || undefined,
+        maxTokensSent: diagMaxTokensSent,
+        reasoningEffortSent: diagReasoningEffort
+      },
+      { status: 502 }
+    );
   }
 }

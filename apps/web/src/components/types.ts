@@ -63,6 +63,12 @@ export interface SessionSummary {
   updatedAt: string;
 }
 
+export interface PrdDraftSnapshot {
+  context: string;
+  parts: unknown[];
+  raw?: string;
+}
+
 export interface ActivePlanRecord {
   id: string;
   title: string;
@@ -76,6 +82,7 @@ export interface ActivePlanRecord {
   status: string;
   brief: BriefDoc | null;
   prd: PrdDoc | null;
+  prdDraft?: PrdDraftSnapshot | null;
   roadmap: RoadmapDoc | null;
   tasks: TasksDoc | null;
   health: HealthReport | null;
@@ -84,6 +91,9 @@ export interface ActivePlanRecord {
 }
 
 export interface ByokConfig {
+  routingMode?: import("../lib/plan-engine/connection-pool").RoutingMode;
+  backups?: import("../lib/plan-engine/connection-pool").BackupConnection[];
+  outputLimit?: number;
   provider: ProviderId;
   baseUrl: string;
   apiKey: string;

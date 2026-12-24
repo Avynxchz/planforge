@@ -9,6 +9,7 @@ import {
   validateTaskBehavior
 } from "./worker-contract.ts";
 import type {
+  TaskItem,
   HealthIssue,
   HealthReport,
   PlanBundle,
@@ -77,7 +78,7 @@ export function sanitizeStrayCjkDeep<T>(value: T): { value: T; cleanedCount: num
     if (node && typeof node === "object") {
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-        out[k] = walk(v);
+        out[k] = ["verification", "behavior", "depends_on"].includes(k) ? v : walk(v);
       }
       return out;
     }
@@ -513,7 +514,7 @@ export function evaluatePlanHealthV2(
         "missing-ui-behavior",
         "tasks",
         `${tid}: ${behaviorIssues[0]}`,
-        "Tambahkan field behavior (url, server, checks) pada task UI atau klik Connect agar otomatis dilengkapi.",
+        "Periksa url, server, dan checks. Worker memerlukan assertion yang valid.",
         tid
       );
     }
@@ -659,6 +660,18 @@ function applyRawPatches(bundle: PlanBundle, patchBundle: RepairPatchBundle): { 
       );
     });
 
+    if (patch.document === "tasks" && matchIndex >= 0) {
+      const original = coll[matchIndex] as TaskItem;
+      const changes = patch.object as Partial<TaskItem> | undefined;
+      const changed = (["id", "verification", "behavior", "depends_on", "acceptance_criteria"] as const).some(key =>
+        changes && key in changes && original[key] && JSON.stringify(original[key]) !== JSON.stringify(changes[key])
+      );
+      if (patch.action === "remove" || changed) {
+        skipped.push(original.id + ": tinjau perubahan kontrak secara manual di Tasks.");
+        continue;
+      }
+    }
+
     if (patch.action === "remove") {
       if (matchIndex >= 0) {
         coll.splice(matchIndex, 1);
@@ -706,15 +719,14 @@ export function applyRepairPatchesV2(
 } {
   const baseNormalized = normalizePlanV2(bundle).bundle;
   const before = evaluatePlanHealthV2(baseNormalized, starterId);
-  const beforeCodes = new Set(before.blockers.map((b) => `${b.code}:${b.targetId || ""}`));
   const targetKey = options?.targetIssue
     ? `${options.targetIssue.code}:${options.targetIssue.targetId || ""}`
     : "";
 
   const isImproved = (cur: HealthReport, next: HealthReport): boolean => {
     const curCodes = new Set(cur.blockers.map((b) => `${b.code}:${b.targetId || ""}`));
-    const introduced = next.blockers.filter((b) => !curCodes.has(`${b.code}:${b.targetId || ""}`));
-    if (introduced.length > 0 || next.blockers.length > cur.blockers.length) return false;
+    if (next.blockers.length > cur.blockers.length) return false;
+    if (next.blockers.some((b) => !curCodes.has(`${b.code}:${b.targetId || ""}`))) return false;
     if (next.blockers.length < cur.blockers.length) return true;
     if (targetKey) {
       const allNext = [...next.blockers, ...next.suggestions].map(
@@ -730,9 +742,8 @@ export function applyRepairPatchesV2(
 
   const batchResult = applyRawPatches(baseNormalized, patchBundle);
   const batchHealth = evaluatePlanHealthV2(batchResult.bundle, starterId);
-  const batchNewBlockers = batchHealth.blockers.filter((b) => !beforeCodes.has(`${b.code}:${b.targetId || ""}`));
 
-  if (batchResult.applied > 0 && batchNewBlockers.length === 0 && isImproved(before, batchHealth)) {
+  if (batchResult.applied > 0 && isImproved(before, batchHealth)) {
     return {
       bundle: batchResult.bundle,
       health: batchHealth,

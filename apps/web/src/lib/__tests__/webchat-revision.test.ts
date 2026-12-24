@@ -1,11 +1,58 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { RefinePatchResponseSchema } from "../plan-engine/refine.ts";
+import { getDemoPlanV2 } from "../plan-engine/demo.ts";
+import { applyWebChatRevision } from "../plan-engine/webchat-revision.ts";
 import {
   buildWebChatRevisionPrompt,
   WEBCHAT_END_MARKER,
   WEBCHAT_START_MARKER
 } from "../plan-engine/webchat-bridge.ts";
 import type { PlanBundle } from "../plan-engine/schema.ts";
+
+test("Web Chat discriminates documents, metadata, old operations and invalid edits", () => {
+  const base = getDemoPlanV2("pos-fnb");
+  const revise = (input: unknown) => applyWebChatRevision(base, input, "")?.bundle;
+  const legacy = (op: string, payload: unknown) => revise({ patches: [{ op, payload }] });
+  assert.equal(revise({ prd_meta_updates: { summary: "Updated" } })?.prd?.summary, "Updated");
+  assert.equal(legacy("switch_storage", { storage_mode: "local_storage" })?.prd?.storage_mode, "local_storage");
+  assert.equal(legacy("add_feature", { name: "New export" })?.prd?.features.at(-1)?.name, "New export");
+  const stack = [{ layer: "UI", decision: "React" }];
+  assert.equal(legacy("set_tech_stack", { tech_stack: stack })?.prd?.tech_stack[0].decision, "React");
+  const tasks = [{ ...base.tasks!.tasks[0], title: "Revised task" }];
+  assert.equal(legacy("regenerate_tasks", { tasks })?.tasks?.tasks[0].title, "Revised task");
+  assert.equal(revise({ tasks })?.tasks?.tasks[0].title, "Revised task");
+  assert.equal(revise({ prd: { summary: "Short edit" } })?.prd?.features.length, base.prd!.features.length);
+  assert.equal(legacy("update_feature", { id: "missing", name: "Never append" }), undefined);
+  assert.equal(legacy("remove_feature", { id: "missing" }), undefined);
+  assert.equal(revise({ prd_meta_updates: { summary: base.prd!.summary } }), undefined);
+  assert.equal(revise({ prd: base.prd, prd_meta_updates: { summary: "Ambiguous" } }), undefined);
+  assert.equal(revise({ tasks: { tasks: "invalid" } }), undefined);
+  assert.equal(revise({ prd: { problem: {} } }), undefined);
+  assert.deepEqual(revise({ prd: { problem: { statement: "Changed" } } })?.prd?.problem, {
+    ...base.prd!.problem, statement: "Changed"
+  });
+  const game = getDemoPlanV2("game-3d");
+  assert.equal(applyWebChatRevision(game, { prd_meta_updates: { summary: game.prd!.summary } }, ""), null);
+  assert.equal(applyWebChatRevision(game, {
+    patches: [{ op: "update_feature", payload: { id: game.prd!.features[0].id, irrelevant: true } }]
+  }, ""), null);
+});
+
+test("Web Chat reserves unique feature IDs for edits after removal and full replacements", () => {
+  const demo = getDemoPlanV2("pos-fnb");
+  const base = applyWebChatRevision(demo, { patches: [{ op: "remove_feature", payload: { id: "F-002" } }] }, "")!.bundle;
+  const features = base.prd!.features;
+  const add = (id?: string) => ({ op: "add_feature", payload: { name: "Export", id } });
+  for (const edit of [{ patches: [add()] }, { prd: { features: [...features, { name: "Export" }] } }]) {
+    const result = applyWebChatRevision(base, edit, "")!.bundle;
+    const ids = result.prd!.features.map(f => f.id);
+    assert.ok(ids.every(Boolean));
+    assert.equal(new Set(ids).size, features.length + 1);
+  }
+  assert.equal(applyWebChatRevision(base, { patches: [add("f-3")] }, ""), null);
+  assert.equal(applyWebChatRevision(base, { prd: { features: [...features, features[0]] } }, ""), null);
+});
 
 /* ------------------------------------------------------------------ */
 /* buildWebChatRevisionPrompt                                          */
@@ -99,7 +146,14 @@ test("buildWebChatRevisionPrompt includes JSON format instructions", () => {
     bundle: makeDemoBundle()
   });
   assert.match(prompt, /patches/i, "Should mention patches format");
-  assert.match(prompt, /add_feature|update_feature|remove_feature/i, "Should list patch operations");
+  const example = prompt.split("\n").find(line => line.startsWith('{"reply"'));
+  assert.ok(example);
+  const { patches } = RefinePatchResponseSchema.parse(JSON.parse(example));
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].collection, "features");
+  assert.equal(patches[0].action, "add");
+  assert.ok(patches[0].object?.name);
+  assert.match(prompt, /add\/update\/remove/);
 });
 
 test("buildWebChatRevisionPrompt handles bundle with no features gracefully", () => {

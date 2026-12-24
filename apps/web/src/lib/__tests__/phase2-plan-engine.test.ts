@@ -10,6 +10,7 @@ import {
   extractJson,
   mergeTaskChunksV2,
   normalizePlanV2,
+  parsePlanBundle,
   parsePrdDoc,
   parseRoadmapDoc,
   parseTasksDoc
@@ -141,10 +142,12 @@ test("auto-repair cherry-pick rescue: keeps valid patch and skips broken sibling
   const repairMsgs = buildRepairPrompt({ idea: "Game 3D" }, game, beforeHealth.blockers);
   assert.match(repairMsgs[1].content, /storage-desync/);
 
-  // Batch contains 1 GOOD patch (removes stale API task T-003) + 1 BAD patch (turns T-001 verification into manual check!)
+  // Fix the stale storage description without deleting the task or substituting its verification.
   const res = applyRepairPatchesV2(game, {
     patches: [
       { document: "tasks", collection: "tasks", action: "remove", target_id: "T-003" },
+      { document: "tasks", collection: "tasks", action: "update", target_id: "T-003",
+        object: { layer: "integration", title: "Simpan posisi pesawat", description: "Simpan posisi di localStorage." } },
       {
         document: "tasks",
         collection: "tasks",
@@ -159,7 +162,59 @@ test("auto-repair cherry-pick rescue: keeps valid patch and skips broken sibling
   assert.equal(res.beforeBlockers, 1);
   assert.equal(res.afterBlockers, 0);
   assert.equal(res.health.ready, true);
-  assert.equal(res.bundle.tasks?.tasks.length, 2);
+  assert.equal(res.bundle.tasks?.tasks.length, 3);
+  assert.equal(res.bundle.tasks?.tasks[0].verification, game.tasks!.tasks[0].verification);
+  assert.equal(res.skipped.length, 2);
+});
+
+test("repair rejects a new blocker even when the same patch removes two old ones", () => {
+  const plan = getDemoPlanV2("pos-fnb");
+  const task = plan.tasks!.tasks[0];
+  const requirement_refs = task.requirement_refs;
+  task.verification = "";
+  task.requirement_refs = ["R-999"];
+  const before = evaluatePlanHealthV2(normalizePlanV2(plan).bundle);
+  assert.ok(before.blockers.some(b => b.code === "unknown-task-req"));
+  assert.ok(before.blockers.some(b => b.code === "empty-verification"));
+  const result = applyRepairPatchesV2(plan, {
+    patches: [{
+      document: "tasks", collection: "tasks", action: "update", target_id: task.id,
+      object: { verification: "buka browser", requirement_refs }
+    }]
+  });
+  assert.equal(result.applied, 0);
+  assert.deepEqual(result.health.blockers, before.blockers);
+  assert.equal(result.bundle.tasks!.tasks[0].verification, "");
+});
+
+test("partial chat updates preserve missing documents and distinguish empty tasks from absent tasks", () => {
+  const saved = getDemoPlanV2("pos-fnb");
+  const update = { brief: false, prd: null, tasks: [] };
+  const revised = parsePlanBundle(update, saved);
+  assert.equal(revised.brief, saved.brief);
+  assert.equal(revised.prd, saved.prd);
+  assert.equal(revised.roadmap, saved.roadmap);
+  assert.deepEqual(revised.tasks, { tasks: [] });
+  assert.equal(parsePlanBundle({ tasks: null }, saved).tasks, saved.tasks);
+  assert.equal(parsePlanBundle(update).prd, undefined);
+  assert.deepEqual(parsePlanBundle({ tasks: saved.tasks!.tasks }), parsePlanBundle({ tasks: saved.tasks }));
+});
+
+test("chunk merge retains external and invalid references through normalization and never edits the source", () => {
+  const first = parseTasksDoc([{ id: "t1" }]).tasks;
+  const chunk = parseTasksDoc({ tasks: [{ id: "t8", depends_on: ["t1", "t99", "t8", "t1"] }] });
+  const tasks = mergeTaskChunksV2(first, chunk.tasks);
+  assert.deepEqual(tasks[1].depends_on, ["T-001", "T-099", "T-002"]);
+  const { bundle } = normalizePlanV2({ brief: null, tasks: { tasks } });
+  assert.equal(bundle.brief, null);
+  assert.deepEqual(bundle.tasks!.tasks[1].depends_on, ["T-001", "T-099", "T-002"]);
+  assert.ok(evaluatePlanHealthV2(bundle).blockers.some(b => b.code === "invalid-dependency"));
+  assert.deepEqual(tasks[1].depends_on, ["T-001", "T-099", "T-002"]);
+  assert.equal(chunk.tasks[0].id, "T-008");
+  const sparse = parseTasksDoc([{ id: "t1" }, { id: "t3" }]).tasks;
+  const resumed = mergeTaskChunksV2(sparse, parseTasksDoc([{ id: "t4", depends_on: ["t3"] }]).tasks);
+  assert.equal(resumed[2].id, "T-004");
+  assert.deepEqual(resumed[2].depends_on, ["T-003"]);
 });
 
 test("normalize: extractJson strips fences/trailing commas, merges task chunks, applies discovery answers", () => {
@@ -292,4 +347,48 @@ test("ai-runner SSE stream: handles keep-alive comments, reasoning tokens, and c
   assert.equal(res.reasoningLength, "thinking...".length);
   assert.equal(res.finishReason, "stop");
   assert.deepEqual(res.usage, { prompt_tokens: 120, completion_tokens: 45 });
+});
+
+test("legacy assertion aliases, numeric equality, defaults and explicit whitespace survive repeated preparation", () => {
+  const demo = getDemoPlanV2("pos-fnb");
+  const raw = {
+    ...demo.tasks!.tasks[1],
+    behavior: { url: "https://example.org/q?", checks: [
+      { type: "textContains", expected: " Paid " },
+      { type: "text", selector: "main", equals: 0 },
+      { type: "attribute", selector: "main", property: "data-paid", equals: 0, contains: "0" },
+      { type: "count", selector: "li", equals: "0", max: 1 },
+      { type: "canvasNotBlank" }
+    ] }
+  };
+  const once = normalizePlanV2({ tasks: parseTasksDoc([raw]) }).bundle;
+  const twice = normalizePlanV2(once).bundle;
+  assert.deepEqual(twice, once);
+  assert.deepEqual(twice.tasks!.tasks[0].behavior?.checks, [
+    { type: "text", selector: "body", contains: " Paid " },
+    { type: "text", selector: "main", equals: "0" },
+    { type: "attr", selector: "main", name: "data-paid", equals: "0", contains: "0" },
+    { type: "count", selector: "li", equals: 0, max: 1 },
+    { type: "canvasNotBlank", selector: "canvas", minPixels: 100 }
+  ]);
+});
+
+test("a better Health score cannot authorize an AI patch to remove a gate or prerequisite", () => {
+  const demo = getDemoPlanV2("pos-fnb");
+  const task = demo.tasks!.tasks[1];
+  task.depends_on = ["T-001", "T-099"];
+  task.verification = "npm run test:e2e";
+  task.behavior = { url: "https://example.org/", checks: [{ type: "text", selector: "main", equals: "Paid" }] };
+  const result = applyRepairPatchesV2(demo, { patches: [{
+    document: "tasks", collection: "tasks", action: "update", target_id: task.id,
+    object: {
+      depends_on: [], verification: "npm test",
+      behavior: { url: task.behavior.url, checks: [{ type: "text", selector: "main", contains: "Paid" }] }
+    }
+  }] });
+  assert.equal(result.applied, 0);
+  assert.deepEqual(result.bundle.tasks!.tasks[1].behavior, task.behavior);
+  assert.deepEqual(result.bundle.tasks!.tasks[1].depends_on, task.depends_on);
+  assert.equal(result.bundle.tasks!.tasks[1].verification, task.verification);
+  assert.equal(result.health.ready, false);
 });

@@ -402,7 +402,7 @@ export function cascadeSyncPlanV2(
           m.feature_refs.some((fr) => normText(fr) === normText(feat.name))
         );
         const newId = nextSequenceId(
-          tasksDoc.tasks.map((t) => t.id),
+          tasksDoc.tasks.flatMap(t => [t.id, ...t.depends_on]),
           "T"
         );
         const lastTaskId = tasksDoc.tasks[tasksDoc.tasks.length - 1]?.id;
@@ -434,25 +434,6 @@ export function cascadeSyncPlanV2(
         syncLog.push(`Tasks: membuat task ${newId} otomatis untuk fitur baru "${feat.name}".`);
         stageSet.add("tasks");
       }
-    }
-
-    // Prune broken depends_on references after any removals
-    const validTaskIds = new Set(tasksDoc.tasks.map((t) => normId(t.id, "T")));
-    let prunedDeps = 0;
-    for (const t of tasksDoc.tasks) {
-      const ownId = normId(t.id, "T");
-      const cleanDeps = t.depends_on.filter((d) => {
-        const nd = normId(d, "T");
-        return nd !== ownId && validTaskIds.has(nd);
-      });
-      if (cleanDeps.length !== t.depends_on.length) {
-        prunedDeps += t.depends_on.length - cleanDeps.length;
-        t.depends_on = cleanDeps;
-      }
-    }
-    if (prunedDeps > 0) {
-      syncLog.push(`Tasks: membersihkan ${prunedDeps} referensi dependensi putus agar grafik DAG tetap bersih.`);
-      stageSet.add("tasks");
     }
 
     // Prune deleted API feature_refs
@@ -575,6 +556,17 @@ function applyPrdMetaUpdates(
   return { applied, changedPrd };
 }
 
+export function findRefineTarget(collection: unknown[], target: string): number {
+  const key = normText(target);
+  if (!key) return -1;
+  return collection.findIndex(item => {
+    if (!item || typeof item !== "object") return false;
+    const rec = item as Record<string, unknown>;
+    return ["id", "name", "entity", "key", "path", "layer"]
+      .some(field => normText(String(rec[field] || "")) === key);
+  });
+}
+
 function applySingleRefinePatch(
   target: PlanBundle,
   patch: RefinePatchResponse["patches"][number]
@@ -588,21 +580,7 @@ function applySingleRefinePatch(
     return { ok: false, skipReason: `Koleksi ${patch.document}.${patch.collection} tidak ditemukan.` };
   }
 
-  const targetKey = normText(patch.target_id || "");
-  const matchIdx = targetKey
-    ? coll.findIndex((item) => {
-        if (!item || typeof item !== "object") return false;
-        const rec = item as Record<string, unknown>;
-        return (
-          normText(String(rec.id || "")) === targetKey ||
-          normText(String(rec.name || "")) === targetKey ||
-          normText(String(rec.entity || "")) === targetKey ||
-          normText(String(rec.key || "")) === targetKey ||
-          normText(String(rec.path || "")) === targetKey ||
-          normText(String(rec.layer || "")) === targetKey
-        );
-      })
-    : -1;
+  const matchIdx = findRefineTarget(coll, patch.target_id);
 
   if (patch.action === "remove") {
     if (matchIdx >= 0) {
@@ -641,7 +619,16 @@ export function applyRefinementWithCascade(
   bundle: PlanBundle,
   response: RefinePatchResponse,
   starterId?: StarterBlueprintId | string
-): CascadeRefineResult {
+): CascadeRefineResult;
+export function applyRefinementWithCascade(
+  bundle: PlanBundle, response: RefinePatchResponse, starterId: string, requireDirectChange: true
+): CascadeRefineResult | null;
+export function applyRefinementWithCascade(
+  bundle: PlanBundle,
+  response: RefinePatchResponse,
+  starterId?: StarterBlueprintId | string,
+  requireDirectChange = false
+): CascadeRefineResult | null {
   const beforeHealth = evaluatePlanHealthV2(bundle, starterId);
   const safeResponse = sanitizeStrayCjkDeep(response).value;
   const cjkBundle = sanitizeStrayCjkDeep(bundle);
@@ -674,6 +661,9 @@ export function applyRefinementWithCascade(
   }
 
   // 3. Run deterministic Cascade Auto-Sync across PRD <-> Roadmap <-> Tasks
+  // A pasted revision must change a recognized field before any incidental cascade repairs.
+  if (requireDirectChange && (!appliedPatches ||
+      JSON.stringify(normalizePlanV2(next).bundle) === JSON.stringify(baseNormalized))) return null;
   const cascaded = cascadeSyncPlanV2(next, starterId);
   const beforeBlockerKeys = new Set(beforeHealth.blockers.map((b) => `${b.code}:${b.targetId || ""}`));
   const introducedBlockers = cascaded.health.blockers.filter(
@@ -682,8 +672,13 @@ export function applyRefinementWithCascade(
 
   // 4. Safety Regression Guard: if the full AI batch introduces NEW blockers AND degrades health,
   //    fall back to per-patch Cherry-Pick Rescue so bad patches never wreck a healthy plan!
+  // An explicitly pasted feature removal can leave a prerequisite unresolved.
+  // Preserve the edge and expose the blocker instead of silently deleting it.
+  const removedFeature = requireDirectChange && safeResponse.patches.length === 1 &&
+    safeResponse.patches[0].document === "prd" && safeResponse.patches[0].collection === "features" &&
+    safeResponse.patches[0].action === "remove";
   const isDestructiveRegression =
-    introducedBlockers.length > 0 &&
+    introducedBlockers.some(b => !removedFeature || b.code !== "invalid-dependency") &&
     (cascaded.health.blockers.length > beforeHealth.blockers.length ||
       cascaded.health.score < beforeHealth.score);
 

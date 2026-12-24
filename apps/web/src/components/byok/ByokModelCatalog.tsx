@@ -37,6 +37,8 @@ interface ByokModelCatalogProps {
   statusFilter: "all" | "active" | "failed";
   manualModel: string;
   displayedModels: ModelCatalogItem[];
+  gatewayCombos: ModelCatalogItem[];
+  gatewayLoaded: boolean;
   totalMatched: number;
   probes: Record<string, ProbeEntry>;
   probeStats: { ok: number; err: number; fastestModel: string; fastestMs: number };
@@ -72,6 +74,8 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
   statusFilter,
   manualModel,
   displayedModels,
+  gatewayCombos,
+  gatewayLoaded,
   totalMatched,
   probes,
   probeStats,
@@ -112,6 +116,36 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
 
   return (
     <div className="space-y-3">
+      {gatewayLoaded && (
+        <div className="grid gap-2 rounded-xl border border-current/15 p-3">
+          {gatewayCombos.length ? (
+            <div className="grid gap-2">
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="grid min-w-[200px] flex-1 gap-1.5 text-xs font-semibold">
+                  Combo 9Router (tahap aktif: {activeStage.toUpperCase()})
+                  <select aria-label="Combo 9Router" className={`h-9 w-full px-2 font-mono text-xs ${inputCls}`}
+                    value={gatewayCombos.some(combo => combo.id === activeModel) ? activeModel : ""}
+                    onChange={e => onAssignModel(e.target.value, false)}>
+                    <option value="" disabled>Pilih combo untuk tahap {activeStage}</option>
+                    {gatewayCombos.map(combo => <option key={combo.id} value={combo.id}>{combo.id}</option>)}
+                  </select>
+                </label>
+                {gatewayCombos.some(combo => combo.id === activeModel) && (
+                  <button type="button" onClick={() => onAssignModel(activeModel, true)}
+                    className={`h-9 rounded-full border px-3 text-xs font-semibold transition ${secondaryBtnCls}`}>
+                    Pasang combo ke semua tahap
+                  </button>
+                )}
+              </div>
+              <p className={`text-[11px] ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
+                Tips: jika PRD gagal saat memakai combo round-robin, uji satu model langsung dari daftar di bawah dulu agar penyebabnya mudah dilacak.
+              </p>
+            </div>
+          ) : (
+            <p className="text-xs">Gateway belum mencantumkan combo di katalog. Masukkan nama combo di kolom ID manual jika tersedia.</p>
+          )}
+        </div>
+      )}
       {/* Radar Availability Bar (Image 1 streamlined horizontal bar) */}
       {provider !== "demo" && (
         <div
@@ -525,6 +559,17 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
                           >
                             {m.name}
                           </span>
+                          {m.isCombo && (
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+                                isDay
+                                  ? "bg-blue-100 text-blue-800"
+                                  : "bg-sky-400/15 text-sky-300"
+                              }`}
+                            >
+                              COMBO
+                            </span>
+                          )}
                           {m.free && (
                             <span
                               className={`rounded-md px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
@@ -670,7 +715,7 @@ export const ByokModelCatalog = memo(function ByokModelCatalog({
                   onAssignModel(manualModel, false);
                 }
               }}
-              placeholder="Atau tempel ID model manual, mis. nvidia/llama-3.3-nemotron-super-49b-v1"
+              placeholder={provider === "custom" ? "ID model atau nama combo 9Router" : "Atau tempel ID model manual, mis. nvidia/llama-3.3-nemotron-super-49b-v1"}
               className={`h-9 w-full pl-8 pr-3 font-mono text-xs ${inputCls}`}
             />
           </div>

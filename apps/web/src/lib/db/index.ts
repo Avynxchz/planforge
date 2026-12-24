@@ -44,6 +44,7 @@ const SCHEMA_STATEMENTS = [
     constraints TEXT NOT NULL DEFAULT '',
     brief_json TEXT,
     prd_json TEXT,
+    prd_draft_json TEXT,
     roadmap_json TEXT,
     tasks_json TEXT,
     health_json TEXT,
@@ -121,9 +122,12 @@ function createHolder(): DbHolder {
       await client.execute(stmt);
     }
     const cols = await client.execute(`PRAGMA table_info(plans)`);
-    const hasGuestId = cols.rows.some((r) => String(r.name ?? r[1] ?? "") === "guest_id");
-    if (!hasGuestId) {
+    const colNames = new Set(cols.rows.map((r) => String(r.name ?? r[1] ?? "")));
+    if (!colNames.has("guest_id")) {
       await client.execute(`ALTER TABLE plans ADD COLUMN guest_id TEXT`);
+    }
+    if (!colNames.has("prd_draft_json")) {
+      await client.execute(`ALTER TABLE plans ADD COLUMN prd_draft_json TEXT`);
     }
     await client.execute(`CREATE INDEX IF NOT EXISTS idx_plans_guest_updated ON plans(guest_id, updated_at DESC)`);
   })();

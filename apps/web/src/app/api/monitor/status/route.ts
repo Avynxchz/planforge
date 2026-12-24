@@ -4,10 +4,11 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
   analyzeDiskExecutionStoppage,
+  diskDelivery,
   type DiskStateWithGiliran,
-  type DiskVerifyJob
 } from "@/lib/plan-engine/agent-handoff-server";
 import { planFingerprintV2 } from "@/lib/plan-engine/connect-bundle";
+import { projectEvidence } from "@/lib/plan-engine/worker-evidence";
 import {
   buildMonitorActivityLog,
   extractGateSummary,
@@ -54,7 +55,8 @@ export async function POST(req: Request) {
         const diskPlan = safeReadJsonFile<PlanBundle | null>(planFile, null);
         if (diskPlan) {
         const diskState = safeReadJsonFile<DiskStateWithGiliran>(stateFile, {});
-        const verifyJob = safeReadJsonFile<DiskVerifyJob | null>(path.join(pfDir, "verify-job.json"), null);
+        const evidence = projectEvidence(safePath.normalized, diskPlan, diskState);
+        const delivery = diskDelivery(diskState, evidence);
         const runLogText = fs.existsSync(runLogFile) ? fs.readFileSync(runLogFile, "utf8") : "";
 
         const tasks = Array.isArray(diskPlan?.tasks?.tasks) ? diskPlan.tasks!.tasks : [];
@@ -66,7 +68,7 @@ export async function POST(req: Request) {
 
         const merged = tasks.map((t) => {
           const entry = ledgerTasks[t.id] || {};
-          const status = normalizeLedgerStatus(entry.status || t.status, "belum mulai");
+          const status = normalizeLedgerStatus(entry.status);
           const gateSummary = extractGateSummary(entry);
           return {
             id: t.id,
@@ -75,6 +77,8 @@ export async function POST(req: Request) {
             milestone_ref: t.milestone_ref,
             layer: t.layer,
             priority: t.priority,
+            planningStatus: t.status,
+            evidence: entry.evidence?.status || "missing",
             status,
             tries: resolveTaskAttempts(status, entry.tries),
             rawTries: Math.max(0, Number(entry.tries) || 0),
@@ -88,7 +92,7 @@ export async function POST(req: Request) {
         const done = merged.filter((t) => t.status === "selesai").length;
         const inProgress = merged.filter((t) => t.status === "dikerjakan").length;
         const failed = merged.filter((t) => t.status === "gagal" || t.status === "terkendala").length;
-        const activeTask =
+        const activeTask = !delivery.canResume || delivery.retryTaskId || diskState.giliran ? null :
           merged.find((t) => t.status === "dikerjakan") ||
           merged.find((t) => t.status === "belum mulai") ||
           null;
@@ -104,9 +108,10 @@ export async function POST(req: Request) {
           bypassCache: parsed.data.forceProbe
         });
         const stoppage = analyzeDiskExecutionStoppage({
+          delivery,
           projectDir: safePath.normalized,
           diskState,
-          verifyJob,
+          verifyJob: evidence.last,
           runLogText,
           done,
           inProgress,
@@ -122,6 +127,7 @@ export async function POST(req: Request) {
           projectDir: safePath.normalized,
           detectedAgentKey: stoppage.detectedAgentKey,
           pendingGiliranId: stoppage.pendingGiliranId,
+          delivery,
           stoppage,
           rev: diskState.rev || 0,
           calls: callMetrics.totalCalls,

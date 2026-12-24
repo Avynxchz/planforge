@@ -28,7 +28,7 @@ import {
   Sparkles,
   Trash2,
   X
-} from "lucide-react";
+} from "./StudioIcons";
 import type { PrdDoc, RoadmapDoc, TaskItem, TasksDoc } from "@/lib/plan-engine/schema";
 import {
   buildRoadmapGraphData,
@@ -83,14 +83,14 @@ const PlanFlowNode = memo(function PlanFlowNode({ data, selected }: NodeProps<Pl
 
   const iconTileCls = isDay
     ? allDone
-      ? "border-emerald-200 bg-emerald-50 text-emerald-600"
+      ? "border-emerald-200 bg-emerald-50 text-slate-600"
       : data.kind === "root"
-        ? "border-blue-200 bg-blue-50 text-[#2563eb]"
+        ? "border-blue-200 bg-blue-50 text-slate-700"
         : data.kind === "milestone"
-          ? "border-indigo-200 bg-indigo-50 text-indigo-600"
+          ? "border-indigo-200 bg-indigo-50 text-slate-600"
           : "border-slate-200 bg-slate-50 text-[#475569]"
     : allDone || data.kind === "root"
-      ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
+      ? "border-emerald-400/35 bg-emerald-500/15 text-slate-300"
       : data.kind === "milestone"
         ? "border-white/14 bg-white/[0.06] text-slate-200"
         : "border-white/10 bg-white/[0.04] text-slate-300";
@@ -143,12 +143,12 @@ const PlanFlowNode = memo(function PlanFlowNode({ data, selected }: NodeProps<Pl
               className={`font-mono text-[10px] font-semibold uppercase tracking-wider ${
                 isDay
                   ? data.kind === "root"
-                    ? "text-[#2563eb]"
+                    ? "text-slate-700"
                     : data.kind === "milestone"
-                      ? "text-indigo-600"
+                      ? "text-slate-600"
                       : "text-[#64748b]"
                   : data.kind === "root" || allDone
-                    ? "text-emerald-300"
+                    ? "text-slate-300"
                     : "text-slate-400"
               }`}
             >
@@ -182,8 +182,8 @@ const PlanFlowNode = memo(function PlanFlowNode({ data, selected }: NodeProps<Pl
                 className={`rounded-full px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums ${
                   allDone
                     ? isDay
-                      ? "bg-emerald-50 text-emerald-700"
-                      : "bg-emerald-500/20 text-emerald-300"
+                      ? "bg-emerald-50 text-slate-700"
+                      : "bg-emerald-500/20 text-slate-300"
                     : isDay
                       ? "bg-slate-100 text-[#334155]"
                       : "bg-white/[0.08] text-slate-200"
@@ -482,8 +482,8 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
           <span
             className={`rounded-full border px-2.5 py-0.5 font-medium ${
               isDay
-                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                : "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
+                ? "border-emerald-200 bg-emerald-50 text-slate-700"
+                : "border-emerald-400/25 bg-emerald-500/12 text-slate-300"
             }`}
           >
             {totalDone}/{tasks.length} Task selesai
@@ -590,8 +590,8 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                       <span
                         className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
                           isDay
-                            ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
-                            : "border-emerald-400/30 bg-emerald-500/12 text-emerald-300"
+                            ? "border-blue-200 bg-blue-50 text-slate-700"
+                            : "border-emerald-400/30 bg-emerald-500/12 text-slate-300"
                         }`}
                       >
                         {m.id}
@@ -612,8 +612,8 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                         className={`rounded-full px-2.5 py-0.5 font-semibold ${
                           mAllDone
                             ? isDay
-                              ? "bg-emerald-50 text-emerald-700"
-                              : "bg-emerald-500/20 text-emerald-300"
+                              ? "bg-emerald-50 text-slate-700"
+                              : "bg-emerald-500/20 text-slate-300"
                             : isDay
                               ? "bg-slate-100 text-[#0f172a]"
                               : "bg-white/[0.08] text-white"
@@ -638,8 +638,8 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                           }}
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
                             isDay
-                              ? "border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100"
-                              : "border-emerald-400/25 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+                              ? "border-teal-200 bg-teal-50 text-slate-800 hover:bg-teal-100"
+                              : "border-emerald-400/25 bg-emerald-500/10 text-slate-200 hover:bg-emerald-500/20"
                           }`}
                         >
                           <Sparkles className="h-2.5 w-2.5" />
@@ -655,7 +655,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                         <li key={i} className="flex items-start gap-2">
                           <CheckCircle2
                             className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
-                              isDay ? "text-emerald-600" : "text-emerald-400"
+                              isDay ? "text-slate-600" : "text-slate-400"
                             }`}
                           />
                           <span className={isDay ? "text-[#334155]" : "text-slate-200"}>{ec}</span>
@@ -671,12 +671,12 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
 
       {/* Sequencing Notes & Release Plan (100% Zero Content Loss, Dual-Theme Kiln Cards) */}
       {(roadmap.sequencing_notes.length > 0 || roadmap.release_plan.length > 0) && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4">
           {roadmap.sequencing_notes.length > 0 && (
             <section className={`overflow-hidden rounded-[22px] ${cardCls}`}>
               <div className={`flex items-center justify-between border-b px-5 py-3.5 ${dividerCls}`}>
                 <div className={`flex items-center gap-2 text-xs font-semibold ${headingCls}`}>
-                  <GitBranch className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-emerald-300"}`} />
+                  <GitBranch className={`h-3.5 w-3.5 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                   <span>Catatan Urutan Eksekusi</span>
                 </div>
                 <span className={`font-mono text-[10.5px] ${subtleCls}`}>
@@ -702,7 +702,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
             <section className={`overflow-hidden rounded-[22px] ${cardCls}`}>
               <div className={`flex items-center justify-between border-b px-5 py-3.5 ${dividerCls}`}>
                 <div className={`flex items-center gap-2 text-xs font-semibold ${headingCls}`}>
-                  <Flag className={`h-3.5 w-3.5 ${isDay ? "text-[#2563eb]" : "text-emerald-300"}`} />
+                  <Flag className={`h-3.5 w-3.5 ${isDay ? "text-slate-700" : "text-slate-300"}`} />
                   <span>Rencana Rilis Bertahap</span>
                 </div>
                 <span className={`font-mono text-[10.5px] ${subtleCls}`}>
@@ -715,8 +715,8 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                     <span
                       className={`shrink-0 rounded-md px-2 py-0.5 font-mono text-[10.5px] font-semibold ${
                         isDay
-                          ? "bg-blue-50 text-[#1d4ed8]"
-                          : "bg-emerald-500/12 text-emerald-300"
+                          ? "bg-blue-50 text-slate-700"
+                          : "bg-emerald-500/12 text-slate-300"
                       }`}
                     >
                       {rp.milestone_ref}
@@ -758,8 +758,8 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                   <span
                     className={`rounded-md px-2 py-0.5 font-mono text-[10.5px] font-semibold ${
                       isDay
-                        ? "bg-blue-50 text-[#1d4ed8]"
-                        : "bg-emerald-500/15 text-emerald-300"
+                        ? "bg-blue-50 text-slate-700"
+                        : "bg-emerald-500/15 text-slate-300"
                     }`}
                   >
                     {selectedFeature ? selectedFeature.id || "FITUR" : selectedMilestone?.id}
@@ -846,7 +846,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                         >
                           <span
                             className={`block font-mono text-[10px] uppercase ${
-                              isDay ? "text-[#1d4ed8]" : "text-emerald-300"
+                              isDay ? "text-slate-700" : "text-slate-300"
                             }`}
                           >
                             Tujuan Fitur
@@ -861,7 +861,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                     <div>
                       <h4
                         className={`mb-2 font-mono text-[10.5px] uppercase tracking-wider ${
-                          isDay ? "text-emerald-700" : "text-emerald-300"
+                          isDay ? "text-slate-700" : "text-slate-300"
                         }`}
                       >
                         Selesai Bila (Done When)
@@ -878,7 +878,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                           >
                             <CheckCircle2
                               className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
-                                isDay ? "text-emerald-600" : "text-emerald-400"
+                                isDay ? "text-slate-600" : "text-slate-400"
                               }`}
                             />
                             <span>{dw}</span>
@@ -930,7 +930,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                           >
                             <span
                               className={`font-semibold ${
-                                isDay ? "text-[#2563eb]" : "text-emerald-300"
+                                isDay ? "text-slate-700" : "text-slate-300"
                               }`}
                             >
                               {api.method}
@@ -1071,7 +1071,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                               })
                             }
                             aria-label="Hapus exit criteria"
-                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-slate-500"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1123,7 +1123,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                               })
                             }
                             aria-label="Hapus fitur"
-                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-slate-500"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1145,7 +1145,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                       >
                         <span
                           className={`block font-mono text-[10px] uppercase ${
-                            isDay ? "text-[#1d4ed8]" : "text-emerald-300"
+                            isDay ? "text-slate-700" : "text-slate-300"
                           }`}
                         >
                           Outcome Milestone
@@ -1158,7 +1158,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                       <div>
                         <h4
                           className={`mb-2 font-mono text-[10.5px] uppercase tracking-wider ${
-                            isDay ? "text-emerald-700" : "text-emerald-300"
+                            isDay ? "text-slate-700" : "text-slate-300"
                           }`}
                         >
                           Exit Criteria
@@ -1175,7 +1175,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                             >
                               <CheckCircle2
                                 className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
-                                  isDay ? "text-emerald-600" : "text-emerald-400"
+                                  isDay ? "text-slate-600" : "text-slate-400"
                                 }`}
                               />
                               <span>{ec}</span>
@@ -1198,8 +1198,8 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                               onClick={() => setSelection({ kind: "feature", featureName: fr })}
                               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
                                 isDay
-                                  ? "border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100"
-                                  : "border-emerald-400/30 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/25"
+                                  ? "border-teal-200 bg-teal-50 text-slate-800 hover:bg-teal-100"
+                                  : "border-emerald-400/30 bg-emerald-500/12 text-slate-200 hover:bg-emerald-500/25"
                               }`}
                             >
                               <Layers className="h-3 w-3" />
@@ -1248,7 +1248,7 @@ export const RoadmapFlowView = memo(function RoadmapFlowView({
                           <div className="flex items-center gap-1.5">
                             <span
                               className={`font-mono text-[11px] font-semibold ${
-                                isDay ? "text-[#2563eb]" : "text-emerald-300"
+                                isDay ? "text-slate-700" : "text-slate-300"
                               }`}
                             >
                               {t.id}

@@ -42,6 +42,7 @@ import type { PlanForgeTheme } from "@/lib/theme-context";
 import type { ActivePlanRecord, ChatMessageItem, RevisionItem } from "./types";
 
 export interface WebChatImportedPayload {
+  revision?: string;
   planId?: string | null;
   title?: string;
   bundle: PlanBundle;
@@ -61,6 +62,7 @@ export interface WebChatImportedPayload {
 }
 
 interface WebChatModalProps {
+  revision?: string;
   open: boolean;
   theme?: PlanForgeTheme;
   plan: ActivePlanRecord;
@@ -78,6 +80,7 @@ export const WebChatModal = memo(function WebChatModal({
   plan,
   includeDiscoveryDefault,
   onClose,
+  revision,
   onImported,
   onToast
 }: WebChatModalProps) {
@@ -310,6 +313,7 @@ export const WebChatModal = memo(function WebChatModal({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          revision,
           planId: plan.id || "",
           sourceLabel: effectiveSource,
           persistSession: true,
@@ -343,6 +347,7 @@ export const WebChatModal = memo(function WebChatModal({
       setDroppedFileName2("");
       setInfoNotice(null);
       onImported({
+        revision: json.revision,
         planId: json.planId || null,
         title: json.title,
         bundle: json.bundle as PlanBundle,

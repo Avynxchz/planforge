@@ -8,7 +8,7 @@ import {
   Pencil,
   Search,
   Workflow
-} from "lucide-react";
+} from "../StudioIcons";
 import type { PrdDoc } from "@/lib/plan-engine/schema";
 import type { StudioSurfaceTone } from "../../workspace/WorkspaceHeader";
 import { MermaidDiagram } from "../MermaidDiagram";
@@ -94,13 +94,13 @@ export const PrdRequirementsSection = memo(function PrdRequirementsSection({
   function prioBadge(p: string) {
     if (p === "must") {
       return isDay
-        ? "border-rose-200 bg-rose-50 text-rose-700"
-        : "border-rose-400/30 bg-rose-500/14 text-rose-300";
+        ? "border-rose-200 bg-rose-50 text-slate-700"
+        : "border-rose-400/30 bg-rose-500/14 text-slate-300";
     }
     if (p === "should") {
       return isDay
-        ? "border-amber-200 bg-amber-50 text-amber-700"
-        : "border-amber-400/30 bg-amber-500/14 text-amber-300";
+        ? "border-amber-200 bg-amber-50 text-slate-700"
+        : "border-amber-400/30 bg-amber-500/14 text-slate-300";
     }
     return isDay
       ? "border-[#0f172a]/[0.09] bg-[#f1f5f9] text-[#475569]"
@@ -177,8 +177,8 @@ export const PrdRequirementsSection = memo(function PrdRequirementsSection({
         </div>
 
         {/* Explorer List (Left 7/12) -> Detail Inspector (Right 5/12) */}
-        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="space-y-2 lg:col-span-7">
+        <div className="mt-4 grid grid-cols-1 gap-4">
+          <div className="space-y-2">
             {filteredReqs.map((r) => {
               const active = activeReq?.id === r.id;
               return (
@@ -202,7 +202,7 @@ export const PrdRequirementsSection = memo(function PrdRequirementsSection({
                   <div className="flex w-full flex-wrap items-center gap-2">
                     <span
                       className={`font-mono text-[11px] font-semibold ${
-                        isDay ? "text-[#1d4ed8]" : "text-sky-300"
+                        isDay ? "text-slate-700" : "text-slate-300"
                       }`}
                     >
                       {r.id}
@@ -218,8 +218,8 @@ export const PrdRequirementsSection = memo(function PrdRequirementsSection({
                       <span
                         className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] uppercase ${
                           isDay
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                            : "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
+                            ? "border-emerald-200 bg-emerald-50 text-slate-700"
+                            : "border-emerald-400/25 bg-emerald-500/12 text-slate-300"
                         }`}
                       >
                         {r.scope}
@@ -264,7 +264,7 @@ export const PrdRequirementsSection = memo(function PrdRequirementsSection({
           </div>
 
           {/* Right Detail Inspector */}
-          <aside className="lg:col-span-5">
+          <aside>
             {activeReq ? (
               <div
                 className={`rounded-2xl border p-4 sm:p-5 ${
@@ -278,7 +278,7 @@ export const PrdRequirementsSection = memo(function PrdRequirementsSection({
                     <div className="flex items-center gap-1.5">
                       <span
                         className={`font-mono text-xs font-semibold ${
-                          isDay ? "text-[#1d4ed8]" : "text-sky-300"
+                          isDay ? "text-slate-700" : "text-slate-300"
                         }`}
                       >
                         {activeReq.id}
@@ -402,7 +402,7 @@ export const PrdRequirementsSection = memo(function PrdRequirementsSection({
                       >
                         <span
                           className={`font-mono text-[10px] font-semibold uppercase tracking-[0.1em] ${
-                            isDay ? "text-emerald-700" : "text-emerald-300"
+                            isDay ? "text-slate-700" : "text-slate-300"
                           }`}
                         >
                           Acceptance Criteria
@@ -416,7 +416,7 @@ export const PrdRequirementsSection = memo(function PrdRequirementsSection({
                             <li key={i} className="flex items-start gap-2">
                               <ListChecks
                                 className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
-                                  isDay ? "text-emerald-600" : "text-emerald-400"
+                                  isDay ? "text-slate-600" : "text-slate-400"
                                 }`}
                               />
                               <span>{ac}</span>
@@ -443,7 +443,7 @@ export const PrdRequirementsSection = memo(function PrdRequirementsSection({
           >
             Non-Functional Targets (NFR · {prd.non_functional.length})
           </h4>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3">
             {prd.non_functional.map((nfr) => (
               <div
                 key={nfr.id}
@@ -456,7 +456,7 @@ export const PrdRequirementsSection = memo(function PrdRequirementsSection({
                 <div className="flex items-center justify-between gap-2">
                   <span
                     className={`font-mono text-[11px] font-semibold ${
-                      isDay ? "text-[#1d4ed8]" : "text-emerald-300"
+                      isDay ? "text-slate-700" : "text-slate-300"
                     }`}
                   >
                     {nfr.id}
@@ -560,8 +560,8 @@ export const PrdFlowsSection = memo(function PrdFlowsSection({
                   <span
                     className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] ${
                       isDay
-                        ? "border-blue-200 bg-blue-50 text-[#1d4ed8]"
-                        : "border-sky-400/25 bg-sky-500/12 text-sky-300"
+                        ? "border-blue-200 bg-blue-50 text-slate-700"
+                        : "border-sky-400/25 bg-sky-500/12 text-slate-300"
                     }`}
                   >
                     {activeFlow.actor} · {activeFlow.phase_ref}
@@ -615,7 +615,7 @@ export const PrdFlowsSection = memo(function PrdFlowsSection({
 
         {/* Complete All-Flows Reference Grid (Zero Content Loss) */}
         {prd.flows.length > 1 && (
-          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-3">
             {prd.flows.map((flow, idx) => (
               <div
                 key={idx}

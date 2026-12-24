@@ -91,14 +91,14 @@ export const GatesHubView = memo(function GatesHubView({
   const budgetRec = recommendedCallBudget(taskCount, draft.fullEvery);
   const belowRecommended =
     taskCount > 0 &&
-    (draft.limits.maxCallsPerRun < budgetRec.maxCallsPerRun ||
-      draft.limits.maxCalls < budgetRec.maxCalls);
+    ((draft.limits.maxCallsPerRun ?? Infinity) < budgetRec.maxCallsPerRun ||
+      (draft.limits.maxCalls ?? Infinity) < budgetRec.maxCalls);
   const enabledFullGateCount = draft.fullGates.filter((g) => g.enabled).length;
 
   function commit(next: GatesConfigV2, silent = false) {
     setDraft(next);
     onSaveGates(next);
-    if (!silent) onToast("Pengaturan Gates & Watchlist tersimpan ke sesi");
+    if (!silent) onToast("Pengaturan Gates & Watchlist diperbarui di editor");
   }
 
   function addWatchItem(text: string) {
@@ -501,11 +501,11 @@ export const GatesHubView = memo(function GatesHubView({
                       ...draft,
                       limits: {
                         ...draft.limits,
-                        maxCallsPerRun: Math.max(
+                        maxCallsPerRun: draft.limits.maxCallsPerRun === null ? null : Math.max(
                           draft.limits.maxCallsPerRun,
                           budgetRec.maxCallsPerRun
                         ),
-                        maxCalls: Math.max(draft.limits.maxCalls, budgetRec.maxCalls)
+                        maxCalls: draft.limits.maxCalls === null ? null : Math.max(draft.limits.maxCalls, budgetRec.maxCalls)
                       }
                     })
                   }
@@ -653,7 +653,8 @@ export const GatesHubView = memo(function GatesHubView({
                     min={field.min}
                     max={field.max}
                     step={field.step}
-                    value={field.value}
+                    value={field.value ?? ""}
+                    placeholder={field.value === null ? "Tanpa batas" : undefined}
                     onChange={(e) => field.onChange(Number(e.target.value))}
                     className={`mt-1.5 h-8 w-full px-2.5 font-mono text-xs font-semibold ${inputCls}`}
                   />

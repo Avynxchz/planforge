@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { projectEvidence } from "@/lib/plan-engine/worker-evidence";
 import path from "node:path";
 import { and, desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -9,21 +10,16 @@ import { getDb, schema } from "@/lib/db";
 import { detectCurrentAgentOnDisk } from "@/lib/plan-engine/agent-handoff-server";
 import {
   CONNECT_AGENTS,
-  defaultGatesConfig,
   mcpServerNameV2,
   planFingerprintV2,
   type ConnectMetaV2,
   type ConnectMode
 } from "@/lib/plan-engine/connect-bundle";
 import { evaluatePlanHealthV2 } from "@/lib/plan-engine/health";
+import { readGatesConfig } from "@/lib/plan-engine/gates-config";
 import { mergeDiskStatusesIntoTasks, type WorkerStateDisk } from "@/lib/plan-engine/monitor-helpers";
-import {
-  parseBriefDoc,
-  parsePrdDoc,
-  parseRoadmapDoc,
-  parseTasksDoc
-} from "@/lib/plan-engine/normalize";
-import type { PlanBundle, StarterBlueprintId } from "@/lib/plan-engine/schema";
+import { parsePlanBundle } from "@/lib/plan-engine/normalize";
+import type { StarterBlueprintId } from "@/lib/plan-engine/schema";
 import {
   buildPlanOwnerFilter,
   seedInitialPlanHistoryAndSnapshot
@@ -38,6 +34,8 @@ import {
 export const runtime = "nodejs";
 
 const OpenFolderSchema = z.object({
+  replaceId: z.string().optional(),
+  revision: z.string().optional(),
   projectDir: z.string().trim().min(3, "Pilih folder proyek lokal terlebih dahulu.")
 });
 
@@ -98,23 +96,22 @@ export async function POST(req: Request) {
     const starterId = (diskMeta.starterId || "") as StarterBlueprintId;
     const domainPack = diskMeta.domainPack || "auto";
 
-    const brief = diskRaw.brief ? parseBriefDoc(diskRaw.brief) : undefined;
-    const prd = diskRaw.prd ? parsePrdDoc(diskRaw.prd) : undefined;
-    const roadmap = diskRaw.roadmap ? parseRoadmapDoc(diskRaw.roadmap) : undefined;
-    let tasks = diskRaw.tasks ? parseTasksDoc(diskRaw.tasks) : undefined;
+    const bundle = parsePlanBundle(diskRaw);
 
     // Sync live disk task statuses from state.json if present
     const stateFile = path.join(pfDir, "state.json");
     const diskState = safeReadJsonFile<WorkerStateDisk>(stateFile, {});
-    if (tasks?.tasks.length && diskState.tasks) {
+    if (bundle.tasks?.tasks.length && diskState.tasks) {
+      projectEvidence(projectDir, diskRaw, diskState);
       const statusRows = Object.entries(diskState.tasks).map(([id, entry]) => ({
         id,
+        evidence: entry?.evidence?.status || "missing",
         status: String(entry?.status || "belum mulai")
       }));
-      tasks = mergeDiskStatusesIntoTasks(tasks, statusRows).updated;
+      bundle.tasks = mergeDiskStatusesIntoTasks(bundle.tasks, statusRows).updated;
     }
 
-    const bundle: PlanBundle = { brief, prd, roadmap, tasks };
+    const { brief, prd, roadmap, tasks } = bundle;
     const health = evaluatePlanHealthV2(bundle, starterId);
     const title = (
       prd?.project_name ||
@@ -153,8 +150,12 @@ export async function POST(req: Request) {
       connectMode
     };
 
-    const diskGates = safeReadJsonFile(path.join(pfDir, "gates.json"), null);
-    const gates = diskGates || defaultGatesConfig(agentKey);
+    const gatesPath = path.join(pfDir, "gates.json");
+    const diskGates = fs.existsSync(gatesPath) ? safeReadJsonFile<unknown>(gatesPath, null) : {};
+    const gates = diskGates !== null && readGatesConfig(diskGates, agentKey);
+    if (!gates) {
+      return NextResponse.json({ ok: false, error: "File .planforge/gates.json tidak valid." }, { status: 422 });
+    }
 
     const user = await getCurrentUser();
     const guestId = user ? null : await getOrCreateGuestId();
@@ -164,10 +165,12 @@ export async function POST(req: Request) {
     // Check if the current owner already has a session tied to this same folder to avoid duplicates
     const targetNorm = normPathKey(projectDir);
     let existingId = "";
+    let previous: Date | undefined;
     if (ownerFilter) {
       const existingRows = await db
         .select({
           id: schema.plans.id,
+          updatedAt: schema.plans.updatedAt,
           connectMetaJson: schema.plans.connectMetaJson
         })
         .from(schema.plans)
@@ -180,6 +183,7 @@ export async function POST(req: Request) {
           const cm = JSON.parse(r.connectMetaJson) as { projectDir?: string };
           if (cm.projectDir && normPathKey(cm.projectDir) === targetNorm) {
             existingId = r.id;
+            previous = r.updatedAt;
             break;
           }
         } catch {
@@ -188,19 +192,29 @@ export async function POST(req: Request) {
       }
     }
 
-    const now = new Date();
+    const now = new Date(Math.max(Date.now(), (previous?.getTime() || 0) + 1));
     const idea =
       prd?.one_liner || brief?.one_liner || brief?.brief || `Proyek PlanForge di ${projectDir}`;
     const doneCount = (tasks?.tasks || []).filter((t) => t.status === "selesai").length;
     const totalCount = tasks?.tasks.length || 0;
 
     let planId = existingId;
-    if (planId) {
-      await db
+    if (planId && previous && ownerFilter) {
+      if (parsed.data.replaceId !== planId || parsed.data.revision !== previous.toISOString()) {
+        return NextResponse.json({
+          ok: false, error: "Folder sudah terhubung. Sesi Studio tetap utuh.",
+          code: "folder_connected", planId, revision: previous.toISOString()
+        }, { status: 409 });
+      }
+      const result = await db
         .update(schema.plans)
         .set({
           title,
           idea,
+          language: "Bahasa Indonesia",
+          audience: brief?.audience || "",
+          constraints: "",
+          prdDraftJson: null,
           domainPack,
           starterId,
           targetAgent: agentInfo.label,
@@ -214,11 +228,8 @@ export async function POST(req: Request) {
           status: "ready",
           updatedAt: now
         })
-        .where(
-          ownerFilter
-            ? and(eq(schema.plans.id, planId), ownerFilter)
-            : eq(schema.plans.id, planId)
-        );
+        .where(and(eq(schema.plans.id, planId), ownerFilter, eq(schema.plans.updatedAt, previous)));
+      if (!result.rowsAffected) return NextResponse.json({ ok: false, error: "Sesi berubah. Muat ulang sesi." }, { status: 409 });
     } else {
       planId = generateId("pln");
       await db.insert(schema.plans).values({
@@ -271,6 +282,7 @@ export async function POST(req: Request) {
       reusedExisting: Boolean(existingId),
       plan: {
         id: planId,
+        updatedAt: now.toISOString(),
         title,
         idea,
         domainPack,

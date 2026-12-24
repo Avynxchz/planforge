@@ -1,43 +1,37 @@
+import { BehaviorContractError } from "@/lib/plan-engine/worker-contract";
 import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { PlanDocsSchema } from "@/app/api/plan-request";
 import {
   buildGlobalKickoffPrompt,
   buildLeanMcpRulesMarkdown,
   buildPlanforgeBundleFiles,
+  buildProjectMcpConfigFile,
   buildZeroMcpCliKickoffPrompt,
   CONNECT_AGENTS,
   createZipBuffer,
-  defaultGatesConfig,
-  type ConnectMode,
-  type GatesConfigV2
+  type ConnectMode
 } from "@/lib/plan-engine/connect-bundle";
+import { readGatesConfig } from "@/lib/plan-engine/gates-config";
+import { exportFullPlanMarkdown, slugifyProjectName } from "@/lib/plan-engine/studio-helpers";
 import { buildWorkerV2SupervisorScript } from "@/lib/plan-engine/worker-v2";
-import {
-  parseBriefDoc,
-  parsePrdDoc,
-  parseRoadmapDoc,
-  parseTasksDoc
-} from "@/lib/plan-engine/normalize";
-import type { PlanBundle } from "@/lib/plan-engine/schema";
+import { parsePlanBundle } from "@/lib/plan-engine/normalize";
 import { formatSafeServerError } from "@/lib/security";
 
 export const runtime = "nodejs";
 
 const ExportRequestSchema = z.object({
+  title: z.string().optional().default(""),
+  idea: z.string().optional().default(""),
   starterId: z.string().optional().default(""),
   domainPack: z.string().optional().default("auto"),
   agentKey: z.string().optional().default("agy"),
-  connectMode: z.enum(["global-mcp", "cli-only", "project-mcp"]).optional().default("global-mcp"),
+  connectMode: z.enum(["global-mcp", "cli-only", "project-mcp"]).optional().default("cli-only"),
   projectDir: z.string().optional().default(""),
   gates: z.unknown().optional(),
-  docs: z.object({
-    brief: z.unknown().optional(),
-    prd: z.unknown().optional(),
-    roadmap: z.unknown().optional(),
-    tasks: z.unknown().optional()
-  })
+  docs: PlanDocsSchema
 });
 
 function findRootWorkerFile(): string | null {
@@ -57,50 +51,71 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Payload ekspor ZIP tidak valid." }, { status: 400 });
     }
     const input = parsed.data;
-    const bundle: PlanBundle = {
-      brief: input.docs.brief ? parseBriefDoc(input.docs.brief) : undefined,
-      prd: input.docs.prd ? parsePrdDoc(input.docs.prd) : undefined,
-      roadmap: input.docs.roadmap ? parseRoadmapDoc(input.docs.roadmap) : undefined,
-      tasks: input.docs.tasks ? parseTasksDoc(input.docs.tasks) : undefined
-    };
+    const bundle = parsePlanBundle(input.docs);
 
-    const gates: GatesConfigV2 =
-      input.gates && typeof input.gates === "object"
-        ? { ...defaultGatesConfig(input.agentKey), ...(input.gates as Partial<GatesConfigV2>) }
-        : defaultGatesConfig(input.agentKey);
+    if (!bundle.brief && !bundle.prd && !bundle.roadmap && !bundle.tasks?.tasks.length) {
+      return NextResponse.json(
+        { ok: false, error: "Belum ada dokumen planning untuk diunduh. Buat minimal Brief atau PRD terlebih dahulu." },
+        { status: 400 }
+      );
+    }
 
+    const gates = readGatesConfig(input.gates, input.agentKey);
+    if (!gates) return NextResponse.json({ ok: false, error: "Konfigurasi gates tidak valid." }, { status: 400 });
+
+    const hasTasks = Boolean(bundle.tasks?.tasks.length);
     const files = buildPlanforgeBundleFiles({
       bundle,
       gates,
       starterId: input.starterId,
       domainPack: input.domainPack,
-      projectDir: input.projectDir,
+      projectDir: "",
       agentKey: input.agentKey
     });
 
-    const connectMode: ConnectMode = input.connectMode || "global-mcp";
-    const agentInfo = CONNECT_AGENTS[input.agentKey];
+    const connectMode: ConnectMode = input.connectMode || "cli-only";
+    const agentInfo = CONNECT_AGENTS[input.agentKey] || CONNECT_AGENTS.generic;
     const rulesFileName = agentInfo?.rules || "AGENTS.md";
 
-    const zipEntries: Array<{ name: string; content: string | Uint8Array }> = files.map((f) => {
-      if (f.path === ".planforge/KICKOFF.txt" && connectMode !== "project-mcp") {
-        const targetDir = input.projectDir || "<folder-proyek>";
-        return {
-          name: f.path,
-          content:
-            (connectMode === "cli-only"
-              ? buildZeroMcpCliKickoffPrompt(targetDir, rulesFileName)
-              : buildGlobalKickoffPrompt(targetDir, rulesFileName)) + "\n"
-        };
-      }
-      return {
-        name: f.path,
-        content: f.content
-      };
+    const fullMarkdown = exportFullPlanMarkdown(bundle, {
+      title: input.title,
+      idea: input.idea,
+      domainPack: input.domainPack,
+      starterId: input.starterId
     });
 
+    const zipEntries: Array<{ name: string; content: string | Uint8Array }> = [
+      { name: "PLANNING-LENGKAP.md", content: fullMarkdown },
+      ...files.map((f) => {
+        if (f.path === ".planforge/KICKOFF.txt") {
+          const targetDir = ".";
+          return {
+            name: f.path,
+            content:
+              (connectMode === "global-mcp"
+                ? buildGlobalKickoffPrompt(targetDir, rulesFileName)
+                : buildZeroMcpCliKickoffPrompt(targetDir, rulesFileName)) + "\n"
+          };
+        }
+        return {
+          name: f.path,
+          content: f.content
+        };
+      })
+    ];
+
+    if (!files.some((f) => f.path === ".planforge/KICKOFF.txt") && hasTasks) {
+      zipEntries.push({
+        name: ".planforge/KICKOFF.txt",
+        content:
+          (connectMode === "global-mcp"
+            ? buildGlobalKickoffPrompt(".", rulesFileName)
+            : buildZeroMcpCliKickoffPrompt(".", rulesFileName)) + "\n"
+      });
+    }
+
     const workerPath = findRootWorkerFile();
-    if (workerPath) {
+    if (workerPath && hasTasks) {
       zipEntries.push({
         name: ".planforge/worker-core.mjs",
         content: fs.readFileSync(workerPath)
@@ -111,24 +126,37 @@ export async function POST(req: Request) {
       });
     }
 
-    if (agentInfo?.rules) {
+    if (agentInfo?.rules && hasTasks) {
       zipEntries.push({
         name: agentInfo.rules,
         content: buildLeanMcpRulesMarkdown({
-          projectDir: input.projectDir || "<folder-proyek>",
+          projectDir: ".",
           agentKey: input.agentKey,
           connectMode,
-          projectName: bundle.prd?.project_name || bundle.brief?.project_name
+          projectName: bundle.prd?.project_name || bundle.brief?.project_name || input.title
         })
       });
     }
 
+    // Always embed 100% portable project-level MCP config (relative `worker.mjs mcp`, zero machine/user paths!)
+    if (hasTasks) {
+      const portableMcp = buildProjectMcpConfigFile({
+        agentKey: input.agentKey,
+        serverName: "planforge",
+        portable: true
+      });
+      if (portableMcp && !zipEntries.some((e) => e.name === portableMcp.path)) {
+        zipEntries.push({
+          name: portableMcp.path,
+          content: portableMcp.content
+        });
+      }
+    }
+
     const zipBytes = createZipBuffer(zipEntries);
-    const slug = (bundle.prd?.project_name || bundle.brief?.project_name || "planforge")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 32) || "planforge";
+    const slug = slugifyProjectName(
+      bundle.prd?.project_name || bundle.brief?.project_name || input.title || "planforge"
+    );
 
     return new Response(Buffer.from(zipBytes), {
       status: 200,
@@ -139,6 +167,7 @@ export async function POST(req: Request) {
       }
     });
   } catch (err) {
+    if (err instanceof BehaviorContractError) return NextResponse.json({ ok: false, error: err.message }, { status: 422 });
     return NextResponse.json(
       { ok: false, error: formatSafeServerError(err, "Gagal membuat arsip ZIP bundel.") },
       { status: 500 }

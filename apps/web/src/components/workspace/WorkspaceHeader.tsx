@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { ArrowRight, Check, HelpCircle, Moon, PanelLeftOpen, Play, Square, Sun } from "lucide-react";
+import { ArrowRight, Check, Download, FileText, HelpCircle, Moon, PanelLeftOpen, Play, Square, Sun } from "lucide-react";
 import type { BriefDoc, PlanStageKey } from "@/lib/plan-engine/schema";
 import type { PlanForgeTheme } from "@/lib/theme-context";
 import type { ActivePlanRecord, ByokConfig, NavSection, StageKey } from "../types";
@@ -97,7 +97,10 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
   onNavigate,
   onOpenConnect,
   onOpenDiscovery,
-  onRunNextStage
+  onRunNextStage,
+  onDownloadMd,
+  onDownloadZip,
+  downloadingZip = false
 }: {
   nav: NavSection;
   plan: ActivePlanRecord;
@@ -110,6 +113,9 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
   onOpenConnect: () => void;
   onOpenDiscovery: (brief: BriefDoc) => void;
   onRunNextStage: (nextStage: PlanStageKey) => void;
+  onDownloadMd?: () => void;
+  onDownloadZip?: () => void;
+  downloadingZip?: boolean;
 }) {
   const isDay = surfaceTone === "day";
 
@@ -159,8 +165,8 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
                         : "border-white bg-white font-semibold text-[#090b10]"
                       : step.done
                         ? isDay
-                          ? "border-emerald-200 bg-white text-emerald-800 hover:border-emerald-400"
-                          : "border-emerald-400/35 bg-white/[0.04] text-emerald-300 hover:bg-white/[0.09]"
+                          ? "border-emerald-200 bg-white text-slate-800 hover:border-emerald-400"
+                          : "border-emerald-400/35 bg-white/[0.04] text-slate-300 hover:bg-white/[0.09]"
                         : isDay
                           ? "border-[#0f172a]/10 bg-white/80 text-[#475569] hover:border-[#0f172a]/25 hover:text-[#0f172a]"
                           : "border-white/12 bg-white/[0.03] text-slate-400 hover:border-white/25 hover:text-white"
@@ -200,7 +206,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
       <div className="min-w-0 flex-1">
         <p
           className={`font-mono text-[11px] font-medium uppercase tracking-[0.14em] ${
-            isDay ? "text-[#2563eb]" : "text-slate-400"
+            isDay ? "text-slate-700" : "text-slate-400"
           }`}
         >
           {sectionLabel}
@@ -221,15 +227,52 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
         </p>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {!runningStage &&
+          nav === "studio" &&
+          Boolean(plan.brief || plan.prd || plan.roadmap || tasksTotal > 0) && (
+            <>
+              {onDownloadMd && (
+                <button
+                  type="button"
+                  onClick={onDownloadMd}
+                  title="Unduh seluruh planning yang sudah jadi ke 1 file Markdown (.md)"
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition ${
+                    isDay
+                      ? "border-[#0f172a]/[0.12] bg-white text-[#0f172a] hover:bg-[#f8fafc]"
+                      : "border-white/15 bg-white/[0.06] text-slate-100 hover:bg-white/12"
+                  }`}
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Unduh .md</span>
+                </button>
+              )}
+              {onDownloadZip && (
+                <button
+                  type="button"
+                  disabled={downloadingZip}
+                  onClick={onDownloadZip}
+                  title="Unduh bundel portabel (.zip) berisi Markdown, .planforge/, worker.mjs, & config MCP proyek"
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition disabled:opacity-50 ${
+                    isDay
+                      ? "border-[#0f172a]/[0.12] bg-white text-[#0f172a] hover:bg-[#f8fafc]"
+                      : "border-white/15 bg-white/[0.06] text-slate-100 hover:bg-white/12"
+                  }`}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{downloadingZip ? "Mengemas..." : "Unduh .zip"}</span>
+                </button>
+              )}
+            </>
+          )}
         {runningStage ? (
           <button
             type="button"
             onClick={onStop}
             className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition ${
               isDay
-                ? "border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                : "border-rose-400/35 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
+                ? "border-rose-300 bg-rose-50 text-slate-700 hover:bg-rose-100"
+                : "border-rose-400/35 bg-rose-500/15 text-slate-300 hover:bg-rose-500/25"
             }`}
           >
             <Square className="h-3 w-3 fill-current" />

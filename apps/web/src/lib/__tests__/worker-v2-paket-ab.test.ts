@@ -113,7 +113,7 @@ test("paket A: auto-enables tsc for TS projects, bans ignoreBuildErrors, dedupli
   assert.equal(/--max-calls|workbuddy/i.test(rules), false, "No CLI runner noise in MCP rules");
 });
 
-test("paket B helpers: 2-tier hard gates, dynamic behavior port rewrite, and sticky anti-hollow commit guard", () => {
+test("paket B helpers: 2-tier hard gates, dynamic behavior port rewrite, and sticky ownership guard", () => {
   const tasks = [
     { id: "T-001", layer: "scaffold", milestone_ref: "M-001" },
     { id: "T-002", layer: "ui", milestone_ref: "M-001" },
@@ -128,7 +128,8 @@ test("paket B helpers: 2-tier hard gates, dynamic behavior port rewrite, and sti
   assert.equal(shouldRunFullHardGates({ taskId: "T-005", tasks }), true, "Deploy/final task triggers full tier");
   assert.equal(shouldRunFullHardGates({ taskId: "GILIRAN-1", isGiliran: true, tasks }), true);
 
-  assert.equal(normalizeCommandKey("  npm   test  "), "npm test");
+  assert.notEqual(normalizeCommandKey('node case.cjs "A  B"'), normalizeCommandKey('node case.cjs "A B"'));
+  assert.notEqual(normalizeCommandKey("node case.cjs FAIL"), normalizeCommandKey("node case.cjs fail"));
 
   const rewritten = rewriteBehaviorPort(
     {
@@ -147,7 +148,7 @@ test("paket B helpers: 2-tier hard gates, dynamic behavior port rewrite, and sti
   assert.equal(rewritten?.server?.ready, "http://127.0.0.1:41234/");
   assert.equal(rewritten?.server?.cmd, "npm run dev -- --hostname 127.0.0.1 --port 41234");
 
-  // Hollow commit scenario: T-022 files were already dirty before reconnect (stickyAwal === kini)
+  // Equal hashes cannot distinguish a resumed edit from pre-existing human work.
   const kini = {
     ".planforge/state.json": "new-hash",
     "next.config.ts": "same-hash",
@@ -160,10 +161,14 @@ test("paket B helpers: 2-tier hard gates, dynamic behavior port rewrite, and sti
     ".env.local": "secret-hash"
   };
   const guarded = selectCommitFilesWithGuard(kini, stickyAwal);
-  assert.equal(guarded.recoveredHollow, true);
-  assert.ok(guarded.ikut.includes("next.config.ts"));
-  assert.ok(guarded.ikut.includes("src/db/client.ts"));
-  assert.equal(guarded.ikut.includes(".env.local"), false, "Must NEVER commit .env.local even in hollow recovery");
+  assert.equal(guarded.recoveredHollow, false);
+  assert.deepEqual(guarded.ikut, []);
+  for (const path of ["private.ppk", "client.p8", "config.kubeconfig", "auth.json", ".env.local"]) {
+    assert.deepEqual(selectCommitFilesWithGuard({ [path]: "new" }, {}, [path]).ikut, []);
+  }
+  assert.deepEqual(guarded.ditinggal, Object.keys(kini));
+  assert.deepEqual(selectCommitFilesWithGuard(kini, null).ikut, []);
+  assert.deepEqual(selectCommitFilesWithGuard({ "src/db/client.ts": "mixed" }, stickyAwal, ["src/db/client.ts"]).ikut, []);
 });
 
 test("paket B end-to-end: deployed Worker v2 Supervisor runs real MCP async mark_done -> verify_status, dedupes npm test, and commits", async () => {
@@ -313,7 +318,7 @@ test("paket B end-to-end: deployed Worker v2 Supervisor runs real MCP async mark
       // Call mark_done -> must hand off to async jobId at ~2s instead of blocking!
       const markRes = (await rpc("tools/call", {
         name: "mark_done",
-        arguments: { id: "T-001", verification: "npm test -> ALL_TESTS_PASS (verified locally)" }
+        arguments: { id: "T-001", files: ["src/hello.js"], verification: "npm test -> ALL_TESTS_PASS (verified locally)" }
       })) as { result: { content: Array<{ text: string }> } };
       const firstText = markRes.result.content[0].text;
       const jobMatch = firstText.match(/jobId:\s*(vj_[a-f0-9]+)/i);

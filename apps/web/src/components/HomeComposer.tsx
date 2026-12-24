@@ -6,6 +6,7 @@ import { DOMAIN_PACKS } from "@/lib/plan-engine/domains";
 import { listStarterBlueprints } from "@/lib/plan-engine/starters";
 import type { DomainSelection, StarterBlueprintId } from "@/lib/plan-engine/schema";
 import { PROVIDERS } from "@/lib/ai/providers";
+import { PlanForgeMark } from "./PlanForgeMark";
 import type { PlanForgeTheme } from "@/lib/theme-context";
 import type { ActivePlanRecord, ByokConfig } from "./types";
 
@@ -50,71 +51,6 @@ const SAMPLES = [
     domain: "web-fullstack" as DomainSelection
   }
 ];
-
-function PlanForgeCloudEmblem({ isNight }: { isNight: boolean }) {
-  const gradId = isNight ? "pfCloudGradNight" : "pfCloudGradDay";
-  return (
-    <div className="pf-cloud-float relative mb-5 select-none" aria-hidden="true">
-      <svg
-        width="68"
-        height="52"
-        viewBox="0 0 68 52"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className={
-          isNight
-            ? "drop-shadow-[0_0_26px_rgba(226,232,240,0.42)]"
-            : "drop-shadow-[0_12px_24px_rgba(24,68,148,0.22)]"
-        }
-      >
-        <defs>
-          {isNight ? (
-            <radialGradient id={gradId} cx="45%" cy="20%" r="78%">
-              <stop offset="0%" stopColor="#FFFFFF" />
-              <stop offset="58%" stopColor="#E2E8F0" />
-              <stop offset="100%" stopColor="#94A3B8" />
-            </radialGradient>
-          ) : (
-            <radialGradient id={gradId} cx="42%" cy="24%" r="72%">
-              <stop offset="0%" stopColor="#FFFFFF" />
-              <stop offset="68%" stopColor="#F5F9FF" />
-              <stop offset="100%" stopColor="#DCEAFF" />
-            </radialGradient>
-          )}
-        </defs>
-        <path
-          d="M19.5 43H49.5C56.4036 43 62 37.6274 62 31C62 24.85 57.18 19.78 51.05 19.08C49.54 11.63 42.95 6 35 6C26.72 6 19.86 12.1 18.74 20.06C12.66 20.66 8 25.66 8 31.75C8 38 13.15 43 19.5 43Z"
-          fill={`url(#${gradId})`}
-        />
-        {/* Friendly minimal eyes & gentle smile */}
-        <path
-          d="M27.2 27.6C27.9 25.9 30.1 25.9 30.8 27.6"
-          stroke={isNight ? "#0F172A" : "#1E3A5F"}
-          strokeWidth="2.1"
-          strokeLinecap="round"
-        />
-        <path
-          d="M38.2 27.6C38.9 25.9 41.1 25.9 41.8 27.6"
-          stroke={isNight ? "#0F172A" : "#1E3A5F"}
-          strokeWidth="2.1"
-          strokeLinecap="round"
-        />
-        <path
-          d="M31.6 31.2C32.8 32.8 36.2 32.8 37.4 31.2"
-          stroke={isNight ? "#1E293B" : "#2563EB"}
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-        {/* Subtle blueprint spark accent */}
-        <path
-          d="M55.5 7L56.9 10.6L60.5 12L56.9 13.4L55.5 17L54.1 13.4L50.5 12L54.1 10.6L55.5 7Z"
-          fill="#FFFFFF"
-          fillOpacity={isNight ? "0.96" : "0.92"}
-        />
-      </svg>
-    </div>
-  );
-}
 
 const RotatingHeadline = memo(function RotatingHeadline({ isNight }: { isNight: boolean }) {
   const [hlIdx, setHlIdx] = useState(0);
@@ -268,7 +204,7 @@ export const HomeComposer = memo(function HomeComposer({
     <div className="relative flex min-h-[100dvh] flex-col items-center justify-center overflow-x-hidden px-4 pb-[14vh] pt-14 sm:px-6 sm:pb-[16vh]">
       <div className="relative z-10 flex w-full max-w-[780px] flex-col items-center">
         {/* Cute Floating Cloud Emblem (Sunlit Day / Moonlit Silver Night) */}
-        <PlanForgeCloudEmblem isNight={isNight} />
+        <PlanForgeMark className={`pf-mark-float mb-5 h-[52px] w-[68px] ${isNight ? "text-white" : "text-slate-900"}`} />
 
         {/* Isolated Rotating Headline (6s tick only re-renders <h1>, never the composer!) */}
         <RotatingHeadline isNight={isNight} />

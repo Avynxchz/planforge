@@ -58,6 +58,7 @@ export interface MonitorTaskRow {
 }
 
 export interface MonitorSnapshot {
+  delivery?: import("@/lib/plan-engine/delivery").Delivery;
   source: "worker-ledger" | "connected-plan" | "session-db";
   projectDir: string;
   detectedAgentKey?: string;
@@ -90,6 +91,7 @@ export interface MonitorSnapshot {
 }
 
 interface HandoffApiResult {
+  recommendations: string[];
   projectDir: string;
   fromAgentKey: string;
   targetAgentKey: string;
@@ -116,6 +118,7 @@ interface HandoffApiResult {
 }
 
 interface ResumeApiResult {
+  recommendations: string[];
   resumePrompt: string;
   actionsApplied: string[];
   serverName: string;
@@ -235,6 +238,7 @@ export const MonitorHubView = memo(function MonitorHubView({
   const [autoRefresh, setAutoRefresh] = useState(false); // Opt-in by design
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<MonitorSnapshot | null>(null);
+  const recoveryEpoch = useRef(0);
   const [resuming, setResuming] = useState(false);
   const [resumeResult, setResumeResult] = useState<ResumeApiResult | null>(null);
   const [resumeError, setResumeError] = useState<string | null>(null);
@@ -256,7 +260,9 @@ export const MonitorHubView = memo(function MonitorHubView({
   const fetchAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    recoveryEpoch.current++;
     setDirInput(plan.connectMeta?.projectDir || "");
+    setData(null);
     setHandoffMode(plan.connectMeta?.connectMode || "global-mcp");
     setResumeResult(null);
     setHandoffResult(null);
@@ -289,6 +295,11 @@ export const MonitorHubView = memo(function MonitorHubView({
         if (json.ok) {
           const snap = json as MonitorSnapshot;
           setData(snap);
+          if (!snap.delivery?.canResume) {
+            recoveryEpoch.current++;
+            setResumeResult(null);
+            setHandoffResult(null);
+          }
           if (snap.stoppage?.recommendedTargets?.length) {
             setHandoffTargetKey((cur) =>
               cur && cur !== snap.detectedAgentKey ? cur : snap.stoppage!.recommendedTargets[0]
@@ -297,9 +308,9 @@ export const MonitorHubView = memo(function MonitorHubView({
           if (snap.source === "worker-ledger") {
             onLedgerSyncRef.current?.(snap);
           }
-        }
+        } else setData(null);
       } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") return;
+        if (!ctrl.signal.aborted) setData(null);
       } finally {
         if (fetchAbortRef.current === ctrl) {
           fetchAbortRef.current = null;
@@ -347,21 +358,23 @@ export const MonitorHubView = memo(function MonitorHubView({
     };
   }, [data?.kpi, fallbackTasks]);
 
-  const allCompleted = kpi.total > 0 && kpi.done === kpi.total && kpi.failed === 0;
+  const allCompleted = data?.source === "worker-ledger" && data.stoppage?.state === "completed";
   const workerProc = data?.workerProcess;
   const activityFeed = data?.activity || data?.history || [];
   const giliranCount = data?.giliranCount || 0;
   const callsModeLabel =
-    data?.callsMode === "mcp" ? "MCP" : data?.callsMode === "cli" ? "CLI" : "idle";
-  const canResume =
+    data?.callsMode === "mcp" ? "Worker" : data?.callsMode === "cli" ? "Agen" : "idle";
+  const delivery = data?.delivery;
+  const canResume = delivery?.canResume === true;
+  const showStatus =
     Boolean(dirInput.trim()) &&
     (data?.source === "worker-ledger" || data?.source === "connected-plan") &&
-    !allCompleted &&
-    kpi.total > 0;
+    !allCompleted;
 
   const isWarningState =
-    kpi.failed > 0 || (data?.consecFails || 0) > 0 || workerProc?.state === "stale";
-  const isLiveRunning = workerProc?.state === "running" || kpi.inProgress > 0;
+    kpi.failed > 0 || (data?.consecFails || 0) > 0 || workerProc?.state === "stale" ||
+    (delivery && !["work", "completed", "verifying"].includes(delivery.reasonCode));
+  const isLiveRunning = workerProc?.state === "running" || delivery?.reasonCode === "verifying";
 
   // Semantic Carrowin Agent Core state
   const coreState: "complete" | "warn" | "active" | "standby" = allCompleted
@@ -444,9 +457,8 @@ export const MonitorHubView = memo(function MonitorHubView({
         };
   }, [coreState, isDay]);
 
-  const coreHeadline =
-    coreState === "complete"
-      ? "Seluruh Task Tuntas"
+  const coreHeadline = delivery && delivery.reasonCode !== "work"
+      ? delivery.headline
       : coreState === "warn"
         ? kpi.failed > 0
           ? `${kpi.failed} Task Terkendala`
@@ -457,11 +469,12 @@ export const MonitorHubView = memo(function MonitorHubView({
             : "Eksekusi Berjalan"
           : data?.source === "connected-plan"
             ? "Terhubung · Menunggu Worker"
-            : "Standby · Mode Sesi Studio";
+            : data?.source === "session-db" ? "Checklist Studio" : "Status Worker belum tersedia";
 
   const coreSubtitle =
-    coreState === "complete"
-      ? `Semua task selesai · ${data?.lastFullMark ? `penutup ${data.lastFullMark}` : "siap uji"}`
+    delivery && delivery.reasonCode !== "work"
+      ? delivery.reasonText
+      : !delivery ? "Verifikasi Worker belum dikonfirmasi."
       : data?.activeTask
         ? `${data.activeTask.id} · ${data.activeTask.layer} — ${data.activeTask.title}`
         : workerProc?.detail || "Hubungkan folder proyek di Connect Hub untuk telemetry live.";
@@ -477,6 +490,7 @@ export const MonitorHubView = memo(function MonitorHubView({
   const filledTicks = Math.round((kpi.percent / 100) * RULER_TICKS.length);
 
   async function handleOneClickResume() {
+    const epoch = recoveryEpoch.current;
     const targetDir = dirInput.trim();
     if (!targetDir) return;
     setResuming(true);
@@ -493,6 +507,12 @@ export const MonitorHubView = memo(function MonitorHubView({
         })
       });
       const json = await res.json();
+      if (epoch !== recoveryEpoch.current) return;
+      if (json.statusOnly) {
+        onToast?.(json.summary);
+        void fetchStatus(true);
+        return;
+      }
       if (!res.ok || !json.ok) {
         setResumeError(json.error || "Gagal memulihkan & membuat prompt lanjut.");
         return;
@@ -507,18 +527,20 @@ export const MonitorHubView = memo(function MonitorHubView({
       } catch {
         // clipboard may require manual copy button
       }
+      if (epoch !== recoveryEpoch.current) return;
       const nextLbl =
-        result.progress.pendingGiliranId || result.progress.nextTaskId || "berikutnya";
+        result.progress.nextTaskId || result.progress.pendingGiliranId || "berikutnya";
       const optNote = result.actionsApplied.length
-        ? ` (+${result.actionsApplied.length} optimasi anti-timeout)`
+        ? ` (+${result.actionsApplied.length} pembaruan)`
         : "";
       onToast?.(
         copied
           ? `Prompt lanjut (${nextLbl}) tersalin!${optNote} Reload MCP jika putus lalu Ctrl+V di chat IDE.`
           : `Siap dilanjutkan dari ${nextLbl}!${optNote} Klik Salin Prompt di bawah.`
       );
-      void fetchStatus(true);
+      if (epoch === recoveryEpoch.current) void fetchStatus(true);
     } catch (err) {
+      if (epoch !== recoveryEpoch.current) return;
       setResumeError(err instanceof Error ? err.message : String(err));
     } finally {
       setResuming(false);
@@ -526,6 +548,7 @@ export const MonitorHubView = memo(function MonitorHubView({
   }
 
   async function handleRunDoctor(refresh = false) {
+    const epoch = recoveryEpoch.current;
     const targetDir = dirInput.trim();
     if (!targetDir) {
       onToast?.("Masukkan path folder proyek terlebih dahulu untuk menjalankan Doctor.");
@@ -544,6 +567,7 @@ export const MonitorHubView = memo(function MonitorHubView({
         setDoctorError(json.error || "Gagal menjalankan PlanForge Doctor.");
         return;
       }
+      if (epoch !== recoveryEpoch.current) return;
       setDoctorReport(json.diagnostics as WorkerDiagnosticsReport);
       onToast?.(
         refresh
@@ -559,6 +583,7 @@ export const MonitorHubView = memo(function MonitorHubView({
   }
 
   async function handleRetryBlockedTask(taskId: string) {
+    const epoch = recoveryEpoch.current;
     const targetDir = dirInput.trim();
     if (!targetDir) {
       onToast?.("Pilih folder proyek lokal dulu untuk membuka ulang task terkendala.");
@@ -579,6 +604,12 @@ export const MonitorHubView = memo(function MonitorHubView({
         })
       });
       const json = await res.json();
+      if (epoch !== recoveryEpoch.current) return;
+      if (json.statusOnly) {
+        onToast?.(json.summary);
+        void fetchStatus(true);
+        return;
+      }
       if (!res.ok || !json.ok) {
         setResumeError(json.error || `Gagal membuka ulang ${taskId}.`);
         return;
@@ -591,8 +622,9 @@ export const MonitorHubView = memo(function MonitorHubView({
       } catch {
         onToast?.(`${taskId} dibuka ulang! Klik Salin Prompt untuk lanjut di IDE.`);
       }
-      void fetchStatus(true);
+      if (epoch === recoveryEpoch.current) void fetchStatus(true);
     } catch (err) {
+      if (epoch !== recoveryEpoch.current) return;
       setResumeError(err instanceof Error ? err.message : String(err));
     } finally {
       setResuming(false);
@@ -600,6 +632,7 @@ export const MonitorHubView = memo(function MonitorHubView({
   }
 
   async function handleOneClickHandoff() {
+    const epoch = recoveryEpoch.current;
     const targetDir = dirInput.trim();
     if (!targetDir) return;
     setHandoffBusy(true);
@@ -610,7 +643,6 @@ export const MonitorHubView = memo(function MonitorHubView({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          planId: plan.id || "",
           projectDir: targetDir,
           fromAgentKey: data?.detectedAgentKey || plan.connectMeta?.agentKey || "",
           targetAgentKey: handoffTargetKey,
@@ -619,6 +651,12 @@ export const MonitorHubView = memo(function MonitorHubView({
         })
       });
       const json = await res.json();
+      if (epoch !== recoveryEpoch.current) return;
+      if (json.statusOnly) {
+        onToast?.(json.summary);
+        void fetchStatus(true);
+        return;
+      }
       if (!res.ok || !json.ok) {
         setResumeError(json.error || "Gagal menyiapkan pindah ke agen baru.");
         return;
@@ -633,14 +671,16 @@ export const MonitorHubView = memo(function MonitorHubView({
       } catch {
         // clipboard fallback via UI button
       }
+      if (epoch !== recoveryEpoch.current) return;
       onHandoffApplied?.(result.connectMeta, result.targetAgentLabel);
       onToast?.(
         copied
           ? `Siap lanjut di ${result.targetAgentLabel}! Prompt sambung tersalin — ikuti langkah 1-4.`
           : `Siap lanjut di ${result.targetAgentLabel}! Klik Salin Prompt lalu ikuti langkah 1-4.`
       );
-      void fetchStatus(true);
+      if (epoch === recoveryEpoch.current) void fetchStatus(true);
     } catch (err) {
+      if (epoch !== recoveryEpoch.current) return;
       setResumeError(err instanceof Error ? err.message : String(err));
     } finally {
       setHandoffBusy(false);
@@ -673,7 +713,13 @@ export const MonitorHubView = memo(function MonitorHubView({
             <input
               type="text"
               value={dirInput}
-              onChange={(e) => setDirInput(e.target.value)}
+              onChange={(e) => {
+                recoveryEpoch.current++;
+                setData(null);
+                setResumeResult(null);
+                setHandoffResult(null);
+                setDirInput(e.target.value);
+              }}
               placeholder="Path folder proyek terhubung (.planforge/state.json)..."
               className={`h-9 w-full rounded-xl border pl-8 pr-3 font-mono text-xs outline-none transition ${
                 isDay
@@ -726,7 +772,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                   workerProc.state === "running" ? "animate-pulse" : ""
                 }`}
               />
-              <span>{workerProc.label}</span>
+              <span>{workerProc.state === "standby" ? "MCP Standby" : workerProc.label}</span>
             </span>
           )}
 
@@ -939,7 +985,7 @@ export const MonitorHubView = memo(function MonitorHubView({
         {/* LEFT COLUMN (7/12): Auto-Heal Resume + Active Build + Vertical Step Timeline */}
         <div className="flex flex-col gap-4 lg:col-span-7">
           {/* Unified Stoppage Detector + 1-Click Agent Handoff & Resume Console */}
-          {canResume && (
+          {showStatus && (
             <div
               className={`rounded-[22px] border p-4 sm:p-5 ${
                 isStoppedAlert
@@ -967,10 +1013,10 @@ export const MonitorHubView = memo(function MonitorHubView({
                         <Wrench className="h-3 w-3" />
                       )}
                       <span>
-                        {stoppage?.reasonCode === "rate_limit"
+                        {!canResume ? "STATUS WORKER" : stoppage?.reasonCode === "rate_limit"
                           ? "TOKEN / LIMIT HABIS TERDETEKSI"
                           : isStoppedAlert
-                            ? "AGEN BERHENTI · ESTAFET SIAP"
+                            ? "PERLU TINDAKAN"
                             : "1-KLIK LANJUT / PINDAH AGEN"}
                       </span>
                     </span>
@@ -982,7 +1028,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                           : "border-white/12 bg-white/[0.05] text-slate-200"
                       }`}
                     >
-                      Progres aman: {kpi.done}/{kpi.total}
+                      Task: {kpi.done}/{kpi.total}
                       {stoppage?.pendingGiliranId
                         ? ` · Antre ${stoppage.pendingGiliranId}`
                         : data?.activeTask
@@ -1006,7 +1052,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                     }`}
                   >
                     {stoppage?.reasonText ||
-                      "Seluruh task yang sudah selesai aman tersimpan di Git & ledger. Kalau token/kuota di agen sekarang habis, pilih agen lain di bawah dan klik 1 tombol untuk lanjut tanpa mengulang dari awal."}
+                      "Task selesai tercatat di ledger. Periksa hasil Git secara terpisah. Kalau token/kuota di agen sekarang habis, pilih agen lain di bawah dan klik 1 tombol untuk lanjut tanpa mengulang dari awal."}
                   </p>
 
                   {stoppage?.rateLimitEvidence && (
@@ -1022,7 +1068,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                   )}
                 </div>
 
-                {!isStoppedAlert && (
+                {canResume && !isStoppedAlert && (
                   <button
                     type="button"
                     onClick={() => setHandoffOpen((v) => !v)}
@@ -1037,7 +1083,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                 )}
               </div>
 
-              {(isStoppedAlert || handoffOpen || Boolean(handoffResult) || Boolean(resumeResult)) && (
+              {canResume && (isStoppedAlert || handoffOpen || Boolean(handoffResult) || Boolean(resumeResult)) && (
                 <div
                   className={`mt-4 rounded-2xl border p-3.5 sm:p-4 ${
                     isDay
@@ -1187,7 +1233,7 @@ export const MonitorHubView = memo(function MonitorHubView({
               )}
 
               {/* Step-by-Step Beginner Handoff Tutorial Result */}
-              {handoffResult && (
+              {canResume && handoffResult && (
                 <div
                   className={`mt-4 space-y-3 rounded-2xl border p-4 text-xs ${
                     isDay
@@ -1258,6 +1304,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                     ))}
                   </div>
 
+                  {handoffResult.recommendations.map(note => <p key={note}>{note}</p>)}
                   {handoffResult.actionsApplied.length > 0 && (
                     <p className={`text-[11px] ${isDay ? "text-[#475569]" : "text-slate-400"}`}>
                       Otomatis diterapkan: {handoffResult.actionsApplied.join(" · ")}
@@ -1276,7 +1323,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                 </div>
               )}
 
-              {resumeResult && (
+              {canResume && resumeResult && (
                 <div
                   className={`mt-3.5 space-y-2.5 rounded-xl border p-3.5 text-xs ${
                     isDay
@@ -1284,6 +1331,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                       : "border-emerald-400/25 bg-black/45"
                   }`}
                 >
+                  {resumeResult.recommendations.map(note => <p key={note}>{note}</p>)}
                   {resumeResult.actionsApplied.length > 0 && (
                     <ul
                       className={`space-y-1 text-[11.5px] ${
@@ -1347,7 +1395,7 @@ export const MonitorHubView = memo(function MonitorHubView({
           )}
 
           {/* Active Build Directive Strip */}
-          {data?.activeTask && (
+          {canResume && data?.activeTask && (
             <div className={`${cardCls} relative overflow-hidden rounded-[22px] p-5`}>
               <div
                 className={`absolute inset-y-4 left-0 w-[3px] rounded-r-full ${
@@ -1377,7 +1425,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                       <Activity className="h-3 w-3" />
                       <span>
                         {data.activeTask.status === "dikerjakan"
-                          ? "SEDANG DIBANGUN"
+                          ? "DIKERJAKAN"
                           : "TASK BERIKUTNYA"}
                       </span>
                     </span>
@@ -1506,7 +1554,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                     },
                     {
                       step: "3. Checkpoint GILIRAN & Commit",
-                      meta: "git commit SHA tercatat otomatis di ledger"
+                      meta: "SHA ditampilkan jika commit terkonfirmasi"
                     }
                   ].map((item) => (
                     <div key={item.step} className="relative flex items-start gap-2.5">
@@ -1802,7 +1850,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                     isDay ? "text-[#64748b]" : "text-slate-500"
                   }`}
                 >
-                  Worker Calls
+                  Aktivitas tercatat
                 </span>
                 <div className="mt-1 flex items-baseline gap-1">
                   <strong
@@ -1817,7 +1865,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                       isDay ? "text-[#64748b]" : "text-slate-400"
                     }`}
                   >
-                    {data?.calls ? callsModeLabel : "idle"}
+                    {data?.mcpCalls || 0} Worker + {data?.cliCalls || 0} agen
                   </span>
                 </div>
                 <span
@@ -1825,7 +1873,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                     isDay ? "text-[#64748b]" : "text-slate-500"
                   }`}
                 >
-                  last: {data?.lastTask || "-"}
+                  Tagihan provider tidak diketahui
                 </span>
               </div>
 
@@ -1846,7 +1894,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                           isDay ? "text-emerald-700" : "text-emerald-300"
                         }`}
                       >
-                        {giliranCount > 0 ? `${giliranCount}x` : "Tuntas"}
+                        {delivery?.acceptedGiliranCount || "Tuntas"}
                       </strong>
                     </div>
                     <span
@@ -1854,7 +1902,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                         isDay ? "text-emerald-700/80" : "text-emerald-300/75"
                       }`}
                     >
-                      {giliranCount > 0 ? "giliran lulus" : "100% selesai"}
+                      {delivery?.acceptedGiliranCount ? "review diterima" : "task terverifikasi"}
                     </span>
                   </>
                 ) : (
@@ -1880,7 +1928,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                         isDay ? "text-[#64748b]" : "text-slate-500"
                       }`}
                     >
-                      {data?.activeTask ? data.activeTask.id : "Menunggu"}
+                      {data?.pendingGiliranId || data?.activeTask?.id || data?.stoppage?.headline || "Menunggu"}
                     </span>
                   </>
                 )}
@@ -1896,7 +1944,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                   Kesehatan
                 </span>
                 <div className="mt-1 flex items-center gap-1.5">
-                  {kpi.failed === 0 && (data?.consecFails || 0) === 0 ? (
+                  {!isWarningState ? (
                     <CheckCircle2
                       className={`h-4 w-4 shrink-0 ${
                         isDay ? "text-emerald-600" : "text-emerald-400"
@@ -1914,7 +1962,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                       isDay ? "text-[#0f172a]" : "text-white"
                     }`}
                   >
-                    {kpi.failed === 0 ? "Stabil" : `${kpi.failed} kendala`}
+                    {kpi.failed ? `${kpi.failed} kendala` : isWarningState ? "Periksa" : "Stabil"}
                   </strong>
                 </div>
                 <span
@@ -1936,7 +1984,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                   isDay ? "text-[#64748b]" : "text-slate-400"
                 }`}
               >
-                PROGRES TASK
+                {delivery ? "PROGRES TASK" : "CHECKLIST STUDIO"}
               </span>
               {giliranCount > 0 && (
                 <span
@@ -1946,7 +1994,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                       : "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
                   }`}
                 >
-                  {giliranCount} giliran
+                  GILIRAN: {giliranCount} dibuka · {delivery?.acceptedGiliranCount ?? 0} diterima
                 </span>
               )}
             </div>
@@ -1973,7 +2021,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                   isDay ? "text-[#64748b]" : "text-slate-500"
                 }`}
               >
-                {allCompleted ? "tuntas" : `${Math.max(0, kpi.total - kpi.done)} tersisa`}
+                {allCompleted ? "tuntas" : kpi.total === kpi.done ? (delivery ? "belum tuntas" : "checklist") : `${kpi.total - kpi.done} tersisa`}
               </span>
             </div>
 
@@ -2223,7 +2271,7 @@ export const MonitorHubView = memo(function MonitorHubView({
                         >
                           {t.status}
                         </span>
-                        {(t.status === "terkendala" || t.status === "gagal") && dirInput.trim() && (
+                        {canResume && (t.status === "terkendala" || t.status === "gagal") && dirInput.trim() && (
                           <button
                             type="button"
                             disabled={resuming}

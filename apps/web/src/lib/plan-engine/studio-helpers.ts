@@ -1,5 +1,5 @@
 import { buildErdMermaid, buildSequenceMermaid } from "./mermaid.ts";
-import type { PrdDoc, RoadmapDoc, TaskItem, TasksDoc } from "./schema.ts";
+import type { PlanBundle, PrdDoc, RoadmapDoc, TaskItem, TasksDoc } from "./schema.ts";
 
 export interface FolderTreeNode {
   name: string;
@@ -115,15 +115,30 @@ function normKey(value: string): string {
     .replace(/\s+/g, " ");
 }
 
+function matchesFeature(ref: string, feature: { name: string; id: string }): boolean {
+  if (ref === feature.name || (feature.id && ref === feature.id)) return true;
+  if (ref.length === feature.name.length) return false;
+  return ref.length < feature.name.length ? feature.name.includes(ref) : ref.includes(feature.name);
+}
+
 export function matchTaskToFeature(
   task: TaskItem,
   feature: { id?: string; name: string }
 ): boolean {
   const tf = normKey(task.feature);
   if (!tf) return false;
-  const fn = normKey(feature.name);
-  const fid = normKey(feature.id || "");
-  return tf === fn || (Boolean(fid) && tf === fid) || fn.includes(tf) || tf.includes(fn);
+  return matchesFeature(tf, { name: normKey(feature.name), id: normKey(feature.id || "") });
+}
+
+type Progress = { doneTasks: number; totalTasks: number };
+
+function emptyProgress(): Progress {
+  return { doneTasks: 0, totalTasks: 0 };
+}
+
+function addProgress(target: Progress, source: Progress) {
+  target.doneTasks += source.doneTasks;
+  target.totalTasks += source.totalTasks;
 }
 
 export function buildRoadmapGraphData(
@@ -135,7 +150,64 @@ export function buildRoadmapGraphData(
   const milestones = [...(roadmap?.milestones || [])].sort((a, b) => a.order - b.order);
   const features = prd?.features || [];
 
-  const totalDone = tasks.filter((t) => t.status === "selesai").length;
+  // Normalization is shared only within this snapshot, including repeated task references.
+  const normalized = new Map<string, string>();
+  function keyOf(value: string): string {
+    let key = normalized.get(value);
+    if (key === undefined) {
+      key = normKey(value);
+      normalized.set(value, key);
+    }
+    return key;
+  }
+  const keys = features.map(f => ({ name: keyOf(f.name), id: keyOf(f.id || "") }));
+  // Tasks with the same normalized label match exactly the same set of features.
+  const groups = new Map<string, Progress & { direct: Map<string, Progress> }>();
+  let totalDone = 0;
+  for (const task of tasks) {
+    const done = task.status === "selesai" ? 1 : 0;
+    totalDone += done;
+    const label = keyOf(task.feature);
+    let group = groups.get(label);
+    if (!group) {
+      group = { ...emptyProgress(), direct: new Map() };
+      groups.set(label, group);
+    }
+    group.totalTasks++;
+    group.doneTasks += done;
+    if (milestones.length) {
+      const id = keyOf(task.milestone_ref);
+      let direct = group.direct.get(id);
+      if (!direct) {
+        direct = emptyProgress();
+        group.direct.set(id, direct);
+      }
+      direct.totalTasks++;
+      direct.doneTasks += done;
+    }
+  }
+
+  function countBlock(indices: number[], milestoneId?: string) {
+    const milestone = emptyProgress();
+    const counts = indices.map(emptyProgress);
+    for (const [label, group] of groups) {
+      let matched = false;
+      if (label) {
+        for (let i = 0; i < indices.length; i++) {
+          if (!matchesFeature(label, keys[indices[i]])) continue;
+          addProgress(counts[i], group);
+          matched = true;
+        }
+      }
+      // A feature match already includes every direct reference in this group.
+      if (milestoneId !== undefined) {
+        const included = matched ? group : group.direct.get(milestoneId);
+        if (included) addProgress(milestone, included);
+      }
+    }
+    return { milestone, counts };
+  }
+
   const nodes: RoadmapGraphSpec["nodes"] = [];
   const edges: RoadmapGraphSpec["edges"] = [];
 
@@ -144,13 +216,11 @@ export function buildRoadmapGraphData(
   const milestoneFeatureMap = new Map<string, number[]>();
 
   for (const m of milestones) {
-    const refs = (m.feature_refs || []).map(normKey);
+    const refs = (m.feature_refs || []).map(keyOf);
     const matchedIndices: number[] = [];
-    features.forEach((f, idx) => {
+    keys.forEach((key, idx) => {
       if (assignedFeatureIndices.has(idx)) return;
-      const fn = normKey(f.name);
-      const fid = normKey(f.id || "");
-      if (refs.some((r) => r === fn || (fid && r === fid) || fn.includes(r) || r.includes(fn))) {
+      if (refs.some(r => matchesFeature(r, key))) {
         matchedIndices.push(idx);
         assignedFeatureIndices.add(idx);
       }
@@ -184,12 +254,7 @@ export function buildRoadmapGraphData(
       const mY = currentY + (blockHeight - 96) / 2;
       milestoneYCenters.push(mY);
 
-      const mTasks = tasks.filter(
-        (t) =>
-          normKey(t.milestone_ref) === normKey(m.id) ||
-          fIndices.some((fi) => matchTaskToFeature(t, features[fi]))
-      );
-      const mDone = mTasks.filter((t) => t.status === "selesai").length;
+      const { milestone, counts } = countBlock(fIndices, keyOf(m.id));
 
       const mNodeId = `ms-${m.id}`;
       nodes.push({
@@ -203,8 +268,7 @@ export function buildRoadmapGraphData(
           title: m.title,
           subtitle: m.outcome || `${fIndices.length} fitur terkait`,
           effort: m.effort,
-          doneTasks: mDone,
-          totalTasks: mTasks.length,
+          ...milestone,
           milestoneId: m.id
         }
       });
@@ -213,14 +277,13 @@ export function buildRoadmapGraphData(
         id: `e-root-${mNodeId}`,
         source: "root-project",
         target: mNodeId,
-        animated: mDone > 0 && mDone < mTasks.length
+        animated: milestone.doneTasks > 0 && milestone.doneTasks < milestone.totalTasks
       });
 
       fIndices.forEach((fi, localIdx) => {
         const feat = features[fi];
         const fNodeId = `feat-${feat.id || fi}`;
-        const fTasks = tasks.filter((t) => matchTaskToFeature(t, feat));
-        const fDone = fTasks.filter((t) => t.status === "selesai").length;
+        const progress = counts[localIdx];
         const fY = currentY + localIdx * FEATURE_ROW_H;
 
         nodes.push({
@@ -235,8 +298,7 @@ export function buildRoadmapGraphData(
             subtitle: feat.summary || feat.goal || "Fitur inti produk",
             phase: feat.phase,
             priority: feat.priority,
-            doneTasks: fDone,
-            totalTasks: fTasks.length,
+            ...progress,
             milestoneId: m.id,
             featureName: feat.name
           }
@@ -246,7 +308,7 @@ export function buildRoadmapGraphData(
           id: `e-${mNodeId}-${fNodeId}`,
           source: mNodeId,
           target: fNodeId,
-          animated: fDone > 0 && fDone < fTasks.length
+          animated: progress.doneTasks > 0 && progress.doneTasks < progress.totalTasks
         });
       });
 
@@ -254,10 +316,9 @@ export function buildRoadmapGraphData(
     }
   } else {
     // Fallback if roadmap has no milestones yet but features exist
+    const { counts } = countBlock(features.map((_, i) => i));
     features.forEach((feat, fi) => {
       const fNodeId = `feat-${feat.id || fi}`;
-      const fTasks = tasks.filter((t) => matchTaskToFeature(t, feat));
-      const fDone = fTasks.filter((t) => t.status === "selesai").length;
       const fY = currentY + fi * FEATURE_ROW_H;
       milestoneYCenters.push(fY);
 
@@ -273,8 +334,7 @@ export function buildRoadmapGraphData(
           subtitle: feat.summary || feat.goal || "Fitur inti produk",
           phase: feat.phase,
           priority: feat.priority,
-          doneTasks: fDone,
-          totalTasks: fTasks.length,
+          ...counts[fi],
           featureName: feat.name
         }
       });
@@ -649,4 +709,123 @@ export function exportPrdToMarkdown(prd: PrdDoc): string {
   }
 
   return lines.join("\n").trim();
+}
+
+export function slugifyProjectName(rawName: string): string {
+  return (
+    String(rawName || "planforge-app")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64) || "planforge-app"
+  );
+}
+
+/**
+ * Exports all available planning stages (Brief, PRD, Blueprint & SOP, Roadmap, Tasks)
+ * into a single clean, portable Markdown file that can be downloaded at any stage
+ * without requiring MCP setup or finishing all 5 stages first.
+ */
+export function exportFullPlanMarkdown(
+  bundle: PlanBundle,
+  meta?: { title?: string; idea?: string; domainPack?: string; starterId?: string }
+): string {
+  const projectName =
+    bundle.prd?.project_name ||
+    bundle.brief?.project_name ||
+    (meta?.title && meta.title !== "Sesi baru" ? meta.title : "") ||
+    "Proyek PlanForge";
+
+  const lines: string[] = [
+    `# ${projectName} — Paket Planning PlanForge`,
+    "",
+    `- **Domain:** \`${meta?.domainPack || bundle.brief?.domain_pack || "auto"}\``,
+    ...(meta?.starterId ? [`- **Starter:** \`${meta.starterId}\``] : []),
+    ...(bundle.prd?.storage_mode ? [`- **Storage Mode:** \`${bundle.prd.storage_mode}\``] : []),
+    ...(meta?.idea?.trim() ? ["", `> **Ide Awal:** ${meta.idea.trim()}`] : []),
+    ""
+  ];
+
+  if (bundle.brief) {
+    const b = bundle.brief;
+    lines.push("---", "", "## Bagian 1 — Brief & Discovery", "");
+    if (b.one_liner) lines.push(`**Ringkasan 1 Kalimat:** ${b.one_liner}`, "");
+    if (b.brief) lines.push(b.brief, "");
+    if (b.audience) lines.push(`- **Target Pengguna:** ${b.audience}`);
+    if (b.first_win) lines.push(`- **First Win:** ${b.first_win}`);
+    if (b.axes_profile) {
+      lines.push(
+        `- **Skala & 5 Poros:** \`${b.axes_profile.scale_tier}\` · Runtime: ${b.axes_profile.runtime_target || "-"} · Persistensi: ${b.axes_profile.state_persistence || "-"} · Risiko Konkurensi: ${b.axes_profile.concurrency_risk || "-"}`
+      );
+    }
+    if (b.primary_workflows.length > 0) {
+      lines.push("", "### Alur Utama");
+      for (const wf of b.primary_workflows) lines.push(`- ${wf}`);
+    }
+    if (b.cut_from_mvp.length > 0) {
+      lines.push("", "### Dipotong dari MVP (Non-Scope Awal)");
+      for (const cut of b.cut_from_mvp) lines.push(`- ${cut}`);
+    }
+    if (b.user_answers.length > 0) {
+      lines.push("", "### Jawaban Discovery Pengguna");
+      const allQs = [...(b.questions || []), ...(b.ai_questions || [])];
+      for (const ua of b.user_answers) {
+        const qText =
+          ua.question || allQs.find((q) => q.id === ua.question_id)?.question || ua.question_id;
+        lines.push(`- **${qText}:** ${ua.answer}`);
+      }
+    }
+    lines.push("");
+  }
+
+  if (bundle.prd) {
+    lines.push("---", "", exportPrdToMarkdown(bundle.prd), "");
+  }
+
+  if (bundle.roadmap && bundle.roadmap.milestones.length > 0) {
+    lines.push("---", "", "## Roadmap & Milestone", "");
+    const sorted = [...bundle.roadmap.milestones].sort((a, b) => a.order - b.order);
+    for (const m of sorted) {
+      lines.push(`### ${m.id} — ${m.title} (Effort: ${m.effort})`);
+      if (m.outcome) lines.push(m.outcome);
+      if (m.feature_refs.length > 0) lines.push(`- **Fitur:** ${m.feature_refs.join(", ")}`);
+      if (m.requirement_refs.length > 0) {
+        lines.push(`- **Requirements:** ${m.requirement_refs.join(", ")}`);
+      }
+      for (const ec of m.exit_criteria) lines.push(`- [ ] ${ec}`);
+      lines.push("");
+    }
+    if (bundle.roadmap.sequencing_notes.length > 0) {
+      lines.push("### Catatan Urutan");
+      for (const note of bundle.roadmap.sequencing_notes) lines.push(`- ${note}`);
+      lines.push("");
+    }
+  }
+
+  if (bundle.tasks && bundle.tasks.tasks.length > 0) {
+    lines.push("---", "", `## Daftar Task Eksekusi (${bundle.tasks.tasks.length} Task)`, "");
+    for (const t of bundle.tasks.tasks) {
+      const box = t.status === "selesai" ? "x" : " ";
+      lines.push(`### [${box}] ${t.id} — ${t.title}`);
+      lines.push(
+        `- **Milestone:** \`${t.milestone_ref}\` · **Fitur:** ${t.feature} · **Layer:** \`${t.layer}\` · **Prioritas:** ${t.priority} · **Ukuran:** ${t.size}`
+      );
+      if (t.depends_on.length > 0) lines.push(`- **Depends on:** ${t.depends_on.join(", ")}`);
+      if (t.files_or_areas.length > 0) {
+        lines.push(`- **Area File:** ${t.files_or_areas.map((f) => `\`${f}\``).join(", ")}`);
+      }
+      if (t.description) lines.push("", t.description);
+      if (t.acceptance_criteria.length > 0) {
+        lines.push("", "**Acceptance Criteria:**");
+        for (const ac of t.acceptance_criteria) lines.push(`- [ ] ${ac}`);
+      }
+      if (t.verification) lines.push("", `**Verifikasi:** \`${t.verification}\``);
+      if (t.behavior) lines.push("", "**Browser behavior**", "```json", JSON.stringify(t.behavior, null, 2), "```");
+      if (t.agent_prompt) lines.push("", `**Resep Eksekusi Agen:** ${t.agent_prompt}`);
+      if (t.agent_hint) lines.push("", `> **Catatan Penting:** ${t.agent_hint}`);
+      lines.push("");
+    }
+  }
+
+  return lines.join("\n").trim() + "\n";
 }

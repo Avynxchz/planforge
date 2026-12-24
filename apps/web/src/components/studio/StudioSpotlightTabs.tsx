@@ -11,7 +11,7 @@ import {
   MessageSquare,
   RefreshCw,
   ShieldCheck
-} from "lucide-react";
+} from "./StudioIcons";
 import type { StageKey, StudioTab } from "../types";
 import type { StudioSurfaceTone } from "../workspace/WorkspaceHeader";
 
@@ -190,7 +190,7 @@ export const StudioSpotlightTabs = memo(function StudioSpotlightTabs({
                 ? "text-[#475569] hover:text-[#0f172a]"
                 : isNight
                   ? "text-slate-400 hover:text-white"
-                  : "text-[#9db0d1] hover:text-white";
+                  : "text-slate-400 hover:text-white";
 
             const dotCls = isSpin
               ? active && isNight
@@ -247,7 +247,7 @@ export const StudioSpotlightTabs = memo(function StudioSpotlightTabs({
         >
           <KeyRound
             className={`h-3 w-3 shrink-0 ${
-              isDay ? "text-[#2563eb]" : isNight ? "text-slate-300" : "text-[var(--accent)]"
+              isDay ? "text-slate-700" : "text-slate-300"
             }`}
           />
           <span className="truncate">{activeTabModelId || "Pilih model"}</span>

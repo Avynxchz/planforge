@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start -p 3100",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/lib/__tests__/*.test.ts"
+    "test": "node --experimental-strip-types --test src/lib/__tests__/*.test.ts",
+    "test:workflows": "node --experimental-strip-types --test scripts/plan-workflows.test.mjs"
   },
   "dependencies": {
     "@libsql/client": "0.14.0",

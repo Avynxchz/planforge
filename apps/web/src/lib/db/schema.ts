@@ -46,6 +46,7 @@ export const plans = sqliteTable("plans", {
   constraints: text("constraints").notNull().default(""),
   briefJson: text("brief_json"),
   prdJson: text("prd_json"),
+  prdDraftJson: text("prd_draft_json"),
   roadmapJson: text("roadmap_json"),
   tasksJson: text("tasks_json"),
   healthJson: text("health_json"),

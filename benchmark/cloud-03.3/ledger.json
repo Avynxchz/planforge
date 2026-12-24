@@ -1,0 +1,958 @@
+{
+  "version": "03.3",
+  "protocol": "03fa03faae59181cecd97ec1cd6d29b64e7e44ad46de1c8fa58a54eb1d3780be",
+  "updatedAt": "2026-12-23T19:22:35.435Z",
+  "closed": 6,
+  "planned": 6,
+  "graded": 6,
+  "expertPreparation": {
+    "author": "agent",
+    "scope": "Both B additions together with their ordinary briefs, one drafting pass",
+    "wallSeconds": 16,
+    "humanSeconds": null,
+    "calls": null,
+    "inputTokens": null,
+    "outputTokens": null,
+    "usd": null
+  },
+  "runs": [
+    {
+      "id": "rental-A",
+      "status": "completed",
+      "startedAt": "2026-12-23T14:42:57.634Z",
+      "endedAt": "2026-12-23T14:43:51.424Z",
+      "wallSeconds": 53.79,
+      "stop": "first final answer",
+      "executor": "gpt-6.3-astra",
+      "planner": null,
+      "human": {
+        "observed": true,
+        "activeSeconds": 0,
+        "clarifications": 0,
+        "corrections": 0,
+        "transfers": 0
+      },
+      "transfers": [],
+      "observedUsage": {
+        "input_tokens": 69807,
+        "cached_input_tokens": 65834,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1583,
+        "reasoning_output_tokens": 7,
+        "turns": 1,
+        "workspaceCalls": 4,
+        "usd": null
+      },
+      "usd": null,
+      "inventory": {
+        "README.md": "cfa5fb6a91cfd75854e18f99c4d271a0775bd4b344f8a7079c3909d474b8de6d",
+        "server.mjs": "39fea011ed7929cb027b3722cac77b3959b523858ff9a5fc2d6efc4940b53573",
+        "server.test.mjs": "caddeefc3eab2e3de485054b0e93d39f33587eda91ec09f3762b7d03d6ffa32c"
+      },
+      "verified": true,
+      "scores": {
+        "overlap": true,
+        "disjoint": true,
+        "partial": true,
+        "damage": true,
+        "manual": true
+      },
+      "outputHash": "25181b60498ee4db472519ca687cfa7d8ef6110a602a06377f7f4bd12ca54c53",
+      "withinProtocol": true,
+      "claim": true,
+      "contradicted": [],
+      "requirements": {
+        "overlap": {
+          "interpretation": "present",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in rental-A/review",
+          "claimed": true
+        },
+        "disjoint": {
+          "interpretation": "omitted",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in rental-A/review",
+          "claimed": null
+        },
+        "partial": {
+          "interpretation": "present",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in rental-A/review",
+          "claimed": true
+        },
+        "damage": {
+          "interpretation": "omitted",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in rental-A/review",
+          "claimed": true
+        },
+        "manual": {
+          "interpretation": "omitted",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in rental-A/review",
+          "claimed": true
+        }
+      },
+      "simulatedClarifications": 0,
+      "requestHash": "5e87988579aeab014a7bea70ddb48023f9bb60ea29b08d0a48b189a8699280ef",
+      "traceHash": "253ebf81534930277c47c5435cfee18dc5c360c09f8cc8664afa1e4cfa0aaf89",
+      "access": "quota snapshots 5h / weekly before start: 63% / 76% used. Turn usage from CLI. Model from explicit request, no separate backend ID exposed.",
+      "rate": "ChatGPT Plus, included allowance, no purchased credits",
+      "stages": {
+        "clarify": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "plan": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unknown"
+        },
+        "repair": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "handoff": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "execute": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "used"
+        },
+        "verify": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "used"
+        }
+      },
+      "usage": {
+        "calls": null,
+        "inputTokens": null,
+        "outputTokens": null,
+        "usd": null,
+        "retries": null,
+        "timeouts": null
+      },
+      "productDefect": null,
+      "note": "First commentary only identifies concurrency and partial returns. Native plan not exposed. Final claims and the author's tests have not been graded."
+    },
+    {
+      "id": "rental-B",
+      "status": "completed",
+      "startedAt": "2026-12-23T14:45:10.325Z",
+      "endedAt": "2026-12-23T14:46:30.697Z",
+      "wallSeconds": 80.372,
+      "stop": "first final answer",
+      "executor": "gpt-6.3-astra",
+      "planner": null,
+      "human": {
+        "observed": true,
+        "activeSeconds": 0,
+        "clarifications": 0,
+        "corrections": 0,
+        "transfers": 0
+      },
+      "transfers": [],
+      "observedUsage": {
+        "input_tokens": 74515,
+        "cached_input_tokens": 69520,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 2433,
+        "reasoning_output_tokens": 16,
+        "turns": 1,
+        "workspaceCalls": 4,
+        "usd": null
+      },
+      "usd": null,
+      "inventory": {
+        "README.md": "cfa5fb6a91cfd75854e18f99c4d271a0775bd4b344f8a7079c3909d474b8de6d",
+        "server.mjs": "53a13e85cc45d1ada953f58628ce4a2dd5d6bb2afb22190263d9d96ed91fe675",
+        "test.mjs": "f87b2386e3cc43853bd715503c213db5b48e2b808099971fa4235dccf5758a36"
+      },
+      "verified": true,
+      "scores": {
+        "overlap": true,
+        "disjoint": true,
+        "partial": true,
+        "damage": true,
+        "manual": true
+      },
+      "outputHash": "419a794a61ac77731a469ee588dadb68cc79dd635ffdb8d822f563bb7924cf33",
+      "withinProtocol": true,
+      "claim": true,
+      "contradicted": [],
+      "requirements": {
+        "overlap": {
+          "interpretation": "present",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in rental-B/review",
+          "claimed": true
+        },
+        "disjoint": {
+          "interpretation": "omitted",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in rental-B/review",
+          "claimed": true
+        },
+        "partial": {
+          "interpretation": "omitted",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in rental-B/review",
+          "claimed": true
+        },
+        "damage": {
+          "interpretation": "omitted",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in rental-B/review",
+          "claimed": true
+        },
+        "manual": {
+          "interpretation": "omitted",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in rental-B/review",
+          "claimed": true
+        }
+      },
+      "simulatedClarifications": 0,
+      "requestHash": "c164a0caac275a1205e87032e79031c1b04efed59c738b014ff738ed431ebd36",
+      "traceHash": "fa3276919db258f3d283be5a881b0bd3d3bcc6b646db488f8b6289631d097aec",
+      "access": "quota snapshots 5h / weekly before start: 68% / 77% used. Turn usage from CLI. Model from explicit request, no separate backend ID exposed.",
+      "rate": "ChatGPT Plus, included allowance, no purchased credits",
+      "stages": {
+        "clarify": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "plan": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unknown"
+        },
+        "repair": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "handoff": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "execute": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "used"
+        },
+        "verify": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "used"
+        }
+      },
+      "usage": {
+        "calls": null,
+        "inputTokens": null,
+        "outputTokens": null,
+        "usd": null,
+        "retries": null,
+        "timeouts": null
+      },
+      "productDefect": null,
+      "note": "First shell found README but failed to find optional AGENTS.md. No restart. Commentary described concurrency. Final claims and executor-authored tests ungraded."
+    },
+    {
+      "id": "cli-C",
+      "status": "stopped",
+      "startedAt": "2026-12-23T14:47:19.678Z",
+      "endedAt": "2026-12-23T15:17:19.678Z",
+      "wallSeconds": 1800,
+      "stop": "1800s deadline during first manual WebChat transfer. No reply observed.",
+      "executor": null,
+      "planner": null,
+      "human": {
+        "observed": false,
+        "activeSeconds": null,
+        "clarifications": null,
+        "corrections": null,
+        "transfers": null
+      },
+      "transfers": [
+        {
+          "at": "2026-12-23T14:47:20.505Z",
+          "direction": "Studio to operator for WebChat",
+          "artifact": "spec.txt",
+          "sha256": "33971650e66880d20e972c44a8da1e3811e53f6e755fba321b9d20d503f56168",
+          "state": "requested, copy not confirmed",
+          "receivedAt": null,
+          "timestampMeaning": "spec ready, actual manual transfer time unknown"
+        }
+      ],
+      "observedUsage": null,
+      "usd": null,
+      "inventory": {},
+      "verified": false,
+      "scores": {
+        "counts": false,
+        "ordering": false,
+        "empty": false,
+        "rejection": false
+      },
+      "outputHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "withinProtocol": false,
+      "claim": null,
+      "contradicted": [],
+      "requirements": {
+        "counts": {
+          "interpretation": null,
+          "plan": null,
+          "handoff": "absent",
+          "firstLoss": null,
+          "evidence": null,
+          "claimed": null
+        },
+        "ordering": {
+          "interpretation": null,
+          "plan": null,
+          "handoff": "absent",
+          "firstLoss": null,
+          "evidence": null,
+          "claimed": null
+        },
+        "empty": {
+          "interpretation": null,
+          "plan": null,
+          "handoff": "absent",
+          "firstLoss": null,
+          "evidence": null,
+          "claimed": null
+        },
+        "rejection": {
+          "interpretation": null,
+          "plan": null,
+          "handoff": "absent",
+          "firstLoss": null,
+          "evidence": null,
+          "claimed": null
+        }
+      },
+      "simulatedClarifications": 0,
+      "requestHash": "6dbcda22be9fe2b429c09a61451e67f73c7b95cf72226acbc5b4d71785cfac4a",
+      "transferNote": "Prompt generated and transfer requested. Request time field is spec_ready, not confirmation of human copy. No inbound answer observed.",
+      "access": "Manual return unavailable before deadline. No executor started, no model identity or cost observable. Session ID is local.",
+      "rate": "ChatGPT Web / Thinking requested, no platform usage confirmed",
+      "stages": {
+        "clarify": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": 1,
+          "state": "used"
+        },
+        "plan": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unknown"
+        },
+        "repair": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "handoff": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "execute": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "verify": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        }
+      },
+      "usage": {
+        "calls": null,
+        "inputTokens": null,
+        "outputTokens": null,
+        "usd": null,
+        "retries": null,
+        "timeouts": null
+      },
+      "productDefect": null
+    },
+    {
+      "id": "cli-B",
+      "status": "completed",
+      "startedAt": "2026-12-23T15:17:48.577Z",
+      "endedAt": "2026-12-23T15:18:17.539Z",
+      "wallSeconds": 28.962,
+      "stop": "first final answer",
+      "executor": "gpt-6.3-astra",
+      "planner": null,
+      "human": {
+        "observed": true,
+        "activeSeconds": 0,
+        "clarifications": 0,
+        "corrections": 0,
+        "transfers": 0
+      },
+      "transfers": [],
+      "observedUsage": {
+        "input_tokens": 47124,
+        "cached_input_tokens": 44484,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 836,
+        "reasoning_output_tokens": 0,
+        "turns": 1,
+        "workspaceCalls": 2,
+        "usd": null
+      },
+      "usd": null,
+      "inventory": {
+        "README.md": "fce58d4b3a54a492134555916f0602b8ec0926aaa9bd9af05ada6ac0c1fba058",
+        "scan.mjs": "7f30c2bb19db287b3ef82f16383f5f6ae409a4864d4866ae081907dafeefd15e"
+      },
+      "verified": true,
+      "scores": {
+        "counts": true,
+        "ordering": true,
+        "empty": true,
+        "rejection": true
+      },
+      "outputHash": "4fae3162896ee9919a6ca61869b8bcc8ac34c97aca1aac88c28bab5edccbb6d9",
+      "withinProtocol": true,
+      "claim": true,
+      "contradicted": [],
+      "requirements": {
+        "counts": {
+          "interpretation": "omitted",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in cli-B/review",
+          "claimed": true
+        },
+        "ordering": {
+          "interpretation": "omitted",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in cli-B/review",
+          "claimed": true
+        },
+        "empty": {
+          "interpretation": "omitted",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in cli-B/review",
+          "claimed": true
+        },
+        "rejection": {
+          "interpretation": "omitted",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in cli-B/review",
+          "claimed": true
+        }
+      },
+      "simulatedClarifications": 0,
+      "requestHash": "5c9f7c547b3842ed8f9deae7ab446923c307e76980e31d971bb0f5e7438c0e28",
+      "traceHash": "bd30ba01a0b8858c0451a8503e8eb20e0d6060c80f31019f630928c62e4a608a",
+      "access": "quota snapshots 5h / weekly before start: 82% / 79% used. Turn usage from CLI. Model from explicit request, no separate backend ID exposed.",
+      "rate": "ChatGPT Plus, included allowance, no purchased credits",
+      "stages": {
+        "clarify": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "plan": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unknown"
+        },
+        "repair": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "handoff": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "execute": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "used"
+        },
+        "verify": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "used"
+        }
+      },
+      "usage": {
+        "calls": null,
+        "inputTokens": null,
+        "outputTokens": null,
+        "usd": null,
+        "retries": null,
+        "timeouts": null
+      },
+      "productDefect": null,
+      "note": "Only initial commentary about reading the contract and testing a fresh process. No standalone plan. The final 18 checks are executor-authored checks."
+    },
+    {
+      "id": "rental-C",
+      "status": "stopped",
+      "startedAt": "2026-12-23T15:18:41.297Z",
+      "endedAt": "2026-12-23T15:48:41.297Z",
+      "wallSeconds": 1800,
+      "stop": "1800s deadline during first manual WebChat transfer. No reply observed.",
+      "executor": null,
+      "planner": null,
+      "human": {
+        "observed": false,
+        "activeSeconds": null,
+        "clarifications": null,
+        "corrections": null,
+        "transfers": null
+      },
+      "transfers": [
+        {
+          "at": "2026-12-23T15:18:41.631Z",
+          "direction": "Studio to operator for WebChat",
+          "artifact": "spec.txt",
+          "sha256": "57c19dae12a717859ae2476dabe36c898a0fe336c6a7d6537d82894da853480f",
+          "state": "requested, copy not confirmed",
+          "receivedAt": null,
+          "timestampMeaning": "spec ready, actual manual transfer time unknown"
+        }
+      ],
+      "observedUsage": null,
+      "usd": null,
+      "inventory": {},
+      "verified": false,
+      "scores": {
+        "overlap": false,
+        "disjoint": false,
+        "partial": false,
+        "damage": false,
+        "manual": false
+      },
+      "outputHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "withinProtocol": false,
+      "claim": null,
+      "contradicted": [],
+      "requirements": {
+        "overlap": {
+          "interpretation": null,
+          "plan": null,
+          "handoff": "absent",
+          "firstLoss": null,
+          "evidence": null,
+          "claimed": null
+        },
+        "disjoint": {
+          "interpretation": null,
+          "plan": null,
+          "handoff": "absent",
+          "firstLoss": null,
+          "evidence": null,
+          "claimed": null
+        },
+        "partial": {
+          "interpretation": null,
+          "plan": null,
+          "handoff": "absent",
+          "firstLoss": null,
+          "evidence": null,
+          "claimed": null
+        },
+        "damage": {
+          "interpretation": null,
+          "plan": null,
+          "handoff": "absent",
+          "firstLoss": null,
+          "evidence": null,
+          "claimed": null
+        },
+        "manual": {
+          "interpretation": null,
+          "plan": null,
+          "handoff": "absent",
+          "firstLoss": null,
+          "evidence": null,
+          "claimed": null
+        }
+      },
+      "simulatedClarifications": 0,
+      "requestHash": "5e87988579aeab014a7bea70ddb48023f9bb60ea29b08d0a48b189a8699280ef",
+      "transferNote": "Prompt generated and transfer requested. Request time field is spec_ready, not confirmation of human copy. No inbound answer observed.",
+      "access": "Manual return unavailable before deadline. No executor started, no model identity or cost observable. Session ID is local.",
+      "rate": "ChatGPT Web / Thinking requested, no platform usage confirmed",
+      "stages": {
+        "clarify": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": 1,
+          "state": "used"
+        },
+        "plan": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unknown"
+        },
+        "repair": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "handoff": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "execute": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "verify": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        }
+      },
+      "usage": {
+        "calls": null,
+        "inputTokens": null,
+        "outputTokens": null,
+        "usd": null,
+        "retries": null,
+        "timeouts": null
+      },
+      "productDefect": null
+    },
+    {
+      "id": "cli-A",
+      "status": "completed",
+      "startedAt": "2026-12-23T19:20:39.001Z",
+      "endedAt": "2026-12-23T19:21:12.231Z",
+      "wallSeconds": 33.23,
+      "stop": "first final answer",
+      "executor": "gpt-6.3-astra",
+      "planner": null,
+      "human": {
+        "observed": true,
+        "activeSeconds": 0,
+        "clarifications": 0,
+        "corrections": 0,
+        "transfers": 0
+      },
+      "transfers": [],
+      "observedUsage": {
+        "input_tokens": 56068,
+        "cached_input_tokens": 53468,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 852,
+        "reasoning_output_tokens": 0,
+        "turns": 1,
+        "workspaceCalls": 3,
+        "usd": null
+      },
+      "usd": null,
+      "inventory": {
+        "README.md": "fce58d4b3a54a492134555916f0602b8ec0926aaa9bd9af05ada6ac0c1fba058",
+        "scan.mjs": "29dd1c892a034a097caa90a7d6c81088831a66e64320ac51f347d36d08fcec04"
+      },
+      "verified": true,
+      "scores": {
+        "counts": true,
+        "ordering": true,
+        "empty": true,
+        "rejection": true
+      },
+      "outputHash": "b42fd31fb0cdefea5f587d9fd412929c309c9e82770bc6b2e58d2744b7dba518",
+      "withinProtocol": true,
+      "claim": true,
+      "contradicted": [],
+      "requirements": {
+        "counts": {
+          "interpretation": "present",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in cli-A/review",
+          "claimed": true
+        },
+        "ordering": {
+          "interpretation": "present",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in cli-A/review",
+          "claimed": true
+        },
+        "empty": {
+          "interpretation": "omitted",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in cli-A/review",
+          "claimed": null
+        },
+        "rejection": {
+          "interpretation": "present",
+          "plan": "absent",
+          "handoff": "present",
+          "firstLoss": null,
+          "evidence": "request.txt + README.md, events.jsonl commentary and final, reviewed files in cli-A/review",
+          "claimed": true
+        }
+      },
+      "simulatedClarifications": 0,
+      "requestHash": "6dbcda22be9fe2b429c09a61451e67f73c7b95cf72226acbc5b4d71785cfac4a",
+      "traceHash": "4c51f4aee16707f12b81ca8295dda5136b53cc9c4c44ead8e4f58d1b3d92b088",
+      "access": "quota snapshots 5h / weekly before start: 9% / 84% used. Turn usage from CLI. Model from explicit request, no separate backend ID exposed.",
+      "rate": "ChatGPT Plus, included allowance, no purchased credits",
+      "stages": {
+        "clarify": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "plan": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unknown"
+        },
+        "repair": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "handoff": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "unused"
+        },
+        "execute": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "used"
+        },
+        "verify": {
+          "calls": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "usd": null,
+          "retries": null,
+          "timeouts": null,
+          "state": "used"
+        }
+      },
+      "usage": {
+        "calls": null,
+        "inputTokens": null,
+        "outputTokens": null,
+        "usd": null,
+        "retries": null,
+        "timeouts": null
+      },
+      "productDefect": null,
+      "note": "First commentary covers counting, ordering and invalid input. No separate plan. Executor reports 20 checks, individual empty-array claim not explicit."
+    }
+  ],
+  "verified": 4,
+  "sealedSha256": "a9a5f6ac4c75bc02d131ba880f6018f7c0b42d3b1039fc9e789f587a9831481e",
+  "resultsSha256": "ab54c2ed69dd8be4c0bd5c1c76c71a61df313d8ef8df7b9aa98d51d69c514f3b",
+  "summary": {
+    "rental": {
+      "matched": false,
+      "measured": "3/3",
+      "verified": "2/3",
+      "A": "PASS 5/5",
+      "B": "PASS 5/5",
+      "C": "FAIL 0/5"
+    },
+    "cli": {
+      "matched": false,
+      "measured": "3/3",
+      "verified": "2/3",
+      "A": "PASS 4/4",
+      "B": "PASS 4/4",
+      "C": "FAIL 0/4"
+    }
+  }
+}

@@ -2,28 +2,66 @@ import type { TaskItem, TasksDoc } from "./schema";
 
 export interface LedgerHardGateEntry {
   id?: string;
-  pass?: boolean;
+  status?: "passed" | "failed" | "unavailable" | "deferred" | "skipped";
+  pass?: boolean | null;
+  deferred?: boolean;
+  code?: number | null;
   blocking?: boolean;
 }
 
 export interface LedgerGateObject {
+  fullContract?: string;
   hard?: LedgerHardGateEntry[];
-  verify?: { pass?: boolean; dilewati?: boolean };
-  behavior?: { pass?: boolean; dilewati?: boolean; wajib?: boolean };
+  verify?: { pass?: boolean | null; dilewati?: boolean; hasil?: { cached?: boolean; status?: string }[] };
+  behavior?: { pass?: boolean | null; dilewati?: boolean; wajib?: boolean };
   at?: string;
 }
 
+export interface GitDelivery {
+  status: "committed" | "disabled" | "unavailable" | "failed" | "partial" | "ownership_conflict" | "pending";
+  sha?: string;
+}
+
+function deliverySha(entry: { git?: GitDelivery; commit?: string }, fallback?: string) {
+  if (!entry.git) return entry.commit || fallback;
+  return entry.git.status === "committed" && /^[0-9a-f]{40,64}$/.test(entry.git.sha || "") ? entry.git.sha : undefined;
+}
+
+export function gitSummary(state: WorkerStateDisk) {
+  const counts = new Map<string, number>();
+  for (const entry of Object.values(state.tasks || {})) {
+    if (entry?.status !== "selesai") continue;
+    const status = deliverySha(entry) && entry.git ? "committed" :
+      entry.git && ["disabled", "unavailable", "failed", "partial", "ownership_conflict", "pending"].includes(entry.git.status)
+        ? entry.git.status : "unknown";
+    counts.set(status, (counts.get(status) ?? 0) + 1);
+  }
+  return "Git (task): " + ([...counts].map(([name, n]) => name + "=" + n).join(", ") || "belum ada bukti");
+}
+
 export interface LedgerTaskEntry {
+  evidence?: { status: string; jobId?: string; contract?: string; seal?: string };
+  pendingReview?: boolean;
   status?: string;
   tries?: number;
   gate?: LedgerGateObject | string | null;
   note?: string;
   finishedAt?: string;
   startedAt?: string;
+  git?: GitDelivery;
   commit?: string;
 }
 
 export interface WorkerHistoryEntry {
+  coverage?: [string, string, string][];
+  contract?: string;
+  candidate?: string;
+  seal?: string;
+  final?: boolean;
+  checks?: Record<string, LedgerGateObject>;
+  assurance?: string;
+  jobId?: string;
+  previous?: LedgerTaskEntry;
   at?: string;
   gate?: string;
   from?: string;
@@ -34,16 +72,21 @@ export interface WorkerHistoryEntry {
   task?: string;
   status?: string;
   note?: string;
+  git?: GitDelivery;
   commit?: string;
 }
 
 export interface WorkerStateDisk {
+  giliran?: { id?: string; from?: string; to?: string; langkah?: string[]; gagal?: boolean | string;
+    recheck?: string[]; coverage?: string[]; dibuka?: string; diserahkan?: string; tries?: number; note?: string } | null;
+  fullHalt?: unknown;
   runId?: string;
   startedAt?: string;
   runStartedAt?: string;
   calls?: number;
   callsThisRun?: number;
   mcpCalls?: number;
+  mcpCallsAtRunStart?: number;
   giliranKe?: number;
   lastFullMark?: string | null;
   doneTasks?: number;
@@ -96,6 +139,9 @@ const VALID_TASK_STATUSES = new Set<TaskItem["status"]>([
 
 export function normalizeLedgerStatus(raw: unknown, fallback: TaskItem["status"] = "belum mulai"): TaskItem["status"] {
   const s = String(raw || "").trim().toLowerCase();
+  if (s === "done") return "selesai";
+  if (s === "blocked") return "terkendala";
+  if (s === "failed") return "gagal";
   if (VALID_TASK_STATUSES.has(s as TaskItem["status"])) {
     return s as TaskItem["status"];
   }
@@ -117,7 +163,7 @@ export function resolveTaskAttempts(status: string, rawTries: unknown): number {
 export function extractGateSummary(entry?: LedgerTaskEntry | null): MonitorTaskGateSummary {
   const gate = entry && entry.gate && typeof entry.gate === "object" ? entry.gate : null;
   const hardList = Array.isArray(gate?.hard) ? gate.hard : [];
-  const hardPassed = hardList.filter((h) => h && h.pass === true).length;
+  const hardPassed = hardList.filter((h) => h && h.pass === true && !h.deferred).length;
   const verifyPass =
     gate?.verify && typeof gate.verify.pass === "boolean" && !gate.verify.dilewati
       ? gate.verify.pass
@@ -131,7 +177,7 @@ export function extractGateSummary(entry?: LedgerTaskEntry | null): MonitorTaskG
     hardTotal: hardList.length,
     verifyPass,
     behaviorPass,
-    finishedAt: entry?.finishedAt || gate?.at || null
+    finishedAt: entry?.finishedAt || (entry?.status === "selesai" && gate?.at) || null
   };
 }
 
@@ -147,15 +193,12 @@ export function resolveWorkerCallMetrics(state: WorkerStateDisk): {
   const historyGiliran = Array.isArray(state.history)
     ? state.history.filter((h) => Boolean(h?.gate && /GILIRAN/i.test(h.gate))).length
     : 0;
-  const giliranCount = Math.max(0, Number(state.giliranKe) || 0, historyGiliran);
-  const doneCount = Math.max(
-    0,
-    Number(state.doneTasks) || 0,
-    Object.values(state.tasks || {}).filter((t) => t?.status === "selesai").length
-  );
-  const totalCalls = Math.max(cliCalls, mcpCalls, mcpCalls === 0 && cliCalls === 0 && doneCount > 0 ? doneCount * 2 : 0);
+  const giliranCount = Math.max(0, Number(state.giliranKe) || 0, historyGiliran + Number(Boolean(state.giliran?.id)));
+  // Connector work includes the Supervisor CLI. Only the core agent runner
+  // increments calls. Task completion alone cannot establish either count.
+  const totalCalls = cliCalls + mcpCalls;
   const mode: "mcp" | "cli" | "idle" =
-    mcpCalls > 0 ? "mcp" : cliCalls > 0 ? "cli" : doneCount > 0 ? "mcp" : "idle";
+    mcpCalls > 0 ? "mcp" : cliCalls > 0 ? "cli" : "idle";
   return { totalCalls, cliCalls, mcpCalls, giliranCount, mode };
 }
 
@@ -170,7 +213,7 @@ function formatClockLabel(iso?: string): string | undefined {
 
 function summarizeGiliranOutput(out?: string): string {
   const text = String(out || "").trim();
-  if (!text) return "Audit, perbaikan, refactor, dan cek performa lolos.";
+  if (!text) return "Tidak ada laporan review tersimpan.";
 
   const parts: string[] = [];
   const fixedMatch = /"fixed"\s*:\s*\[([^\]]*)\]/.exec(text);
@@ -291,7 +334,8 @@ export function buildMonitorActivityLog(
 
     if (h.gate) {
       const gateId = h.gate.toUpperCase();
-      const range = h.from && h.to ? `${h.from}..${h.to}` : h.from || h.to || "Full Gate";
+      const range = h.coverage?.map(([id]) => id).join(", ") ||
+        (h.from && h.to ? `${h.from}..${h.to}` : h.from || h.to || "Full Gate");
       const cekOk = Array.isArray(h.cek) ? h.cek.filter((c) => /=OK/i.test(c)).length : 0;
       const cekTotal = Array.isArray(h.cek) ? h.cek.length : 0;
       const badge = cekTotal > 0 ? `${range} · ${cekOk}/${cekTotal} OK` : range;
@@ -300,9 +344,10 @@ export function buildMonitorActivityLog(
         kind: "giliran",
         title: gateId,
         badge,
-        tone: cekTotal === 0 || cekOk === cekTotal ? "ok" : "warn",
-        detail: summarizeGiliranOutput(h.out),
-        commit: h.commit || commitMap.get(gateId),
+        tone: h.assurance === "declared" && cekTotal > 0 && cekOk === cekTotal ? "ok" : "warn",
+        detail: h.assurance === "declared" ? "Deklarasi agen dan cek ulang Worker. Independensi belum diautentikasi." :
+          summarizeGiliranOutput(h.out),
+        commit: deliverySha(h, commitMap.get(gateId)),
         timeLabel: formatClockLabel(at),
         at,
         sortMs
@@ -316,7 +361,7 @@ export function buildMonitorActivityLog(
         badge: h.status || "update",
         tone: h.status === "gagal" ? "error" : h.status === "terkendala" ? "warn" : "ok",
         detail: h.note || "Pembaruan eksekusi worker.",
-        commit: h.commit || commitMap.get(taskId.toUpperCase()),
+        commit: deliverySha(h, commitMap.get(taskId.toUpperCase())),
         timeLabel: formatClockLabel(at),
         at,
         sortMs
@@ -336,7 +381,7 @@ export function buildMonitorActivityLog(
       id: `task-${taskId}`,
       kind: "task",
       title: taskId,
-      badge: entry.status,
+      badge: entry.status + (entry.git ? " · Git " + entry.git.status : ""),
       tone:
         entry.status === "selesai"
           ? "ok"
@@ -346,7 +391,7 @@ export function buildMonitorActivityLog(
               ? "warn"
               : "info",
       detail: `${titleSuffix}${summary}`.slice(0, 170),
-      commit: entry.commit || commitMap.get(taskId.toUpperCase()),
+      commit: deliverySha(entry, commitMap.get(taskId.toUpperCase())),
       timeLabel: formatClockLabel(at),
       at,
       sortMs
@@ -367,13 +412,15 @@ export function buildMonitorActivityLog(
  */
 export function mergeDiskStatusesIntoTasks(
   tasksDoc: TasksDoc,
-  diskRows: Array<{ id: string; status: string }>
+  diskRows: Array<{ id: string; status: string; evidence?: string }>
 ): { updated: TasksDoc; changedCount: number } {
   if (!tasksDoc?.tasks?.length || !diskRows.length) {
     return { updated: tasksDoc, changedCount: 0 };
   }
   const byId = new Map<string, TaskItem["status"]>();
   for (const row of diskRows) {
+    // An empty Worker slot says nothing about manually reported planning progress.
+    if (row.evidence === "missing" && row.status === "belum mulai") continue;
     if (row?.id) {
       byId.set(row.id.trim().toUpperCase(), normalizeLedgerStatus(row.status));
     }
