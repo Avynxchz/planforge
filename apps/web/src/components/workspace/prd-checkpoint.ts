@@ -205,7 +205,7 @@ export async function generatePrdSections(
   plan: ActivePlanRecord,
   send: (parts: unknown[], context: string) => Promise<Response>,
   progress: (label: string) => void,
-  onCheckpointChange?: (draft: PrdDraftSnapshot) => void
+  onCheckpointChange?: (draft: PrdDraftSnapshot, revision?: string) => void
 ): Promise<Response> {
   const loaded = loadPrdCheckpoint(plan);
   const draft: PrdDraftSnapshot = {
@@ -229,7 +229,7 @@ export async function generatePrdSections(
     draft.parts.push(readPrdSection(index, result.part));
     delete draft.raw;
     savePrdCheckpoint(plan, draft);
-    onCheckpointChange?.({ context: draft.context, parts: [...draft.parts] });
+    onCheckpointChange?.({ context: draft.context, parts: [...draft.parts] }, result.revision);
   }
   progress("Menyimpan PRD lengkap");
   return send(draft.parts, draft.context);

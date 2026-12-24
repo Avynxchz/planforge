@@ -1,4 +1,5 @@
 import { reconcileEvidence, shouldRunFullHardGates, withProjectWriter } from "./worker-evidence.ts";
+import { describeDelivery } from "./delivery.ts";
 import { WORKER_JOBS } from "./worker-jobs.ts";
 import { WORKER_GIT } from "./worker-git.ts";
 export { selectCommitFilesWithGuard } from "./worker-git.ts";
@@ -22,7 +23,7 @@ export { shouldRunFullHardGates, type TaskGateTierInput } from "./worker-evidenc
  * behavior spec to an isolated free ephemeral port so browser verification never collides
  * with the user's running dev server or zombie processes.
  */
-export const WORKER_V2_VERSION = "2.7.0";
+export const WORKER_V2_VERSION = "2.8.1";
 
 export const ADVERSARIAL_REPORT_VALIDATOR_SOURCE = String.raw`
 // This is a declaration format. Only Supervisor commands and browser checks
@@ -726,6 +727,7 @@ async function runBehaviorIsolatedV2(ctx, root, task) {
 ${WORKER_GIT}
 const withProjectWriter = ${withProjectWriter.toString()};
 const reconcileEvidence = ${reconcileEvidence.toString()};
+const describeDelivery = ${describeDelivery.toString()};
 const shouldRunFullHardGates = ${shouldRunFullHardGates.toString()};
 ${WORKER_JOBS}
 
@@ -841,10 +843,9 @@ async function executeVerifyJob(root, jobId) {
         record.seal = fresh.evidence.reviewSeal(record);
         state.history.push(record);
         delete state.giliran;
-        state.mcpCalls = (state.mcpCalls || 0) + 1;
         const kommit = recordDelivery(fresh, turn, record, delivery, git);
         core.log(fresh, id + " mark_done lewat MCP v2: DITERIMA · cek ulang " + cek.join(","));
-        return { status: "done", git, text: "ok, " + id + " diterima - deklarasi agen (independensi tidak diautentikasi), gerbang wajib lulus, verification + perilaku dicek ulang worker v2: " + (cek.join(", ") || "-") + kommit + "\\nLanjut: panggil next_task." };
+        return { status: "done", git, text: "ok, " + id + " diterima - deklarasi agen (independensi tidak diautentikasi), gerbang wajib lulus, verification + perilaku dicek ulang worker v2: " + (cek.join(", ") || "-") + kommit + "\\nPeriksa plan_status." };
       });
     }
 
@@ -900,7 +901,6 @@ async function executeVerifyJob(root, jobId) {
     if (kurang.length) {
       return publishResult(root, job, false, fresh => {
         rejectTask(fresh, id, job, gate, kurang.join(" · "));
-        fresh.state.mcpCalls = (fresh.state.mcpCalls || 0) + 1;
         core.log(fresh, id + " mark_done lewat MCP v2: DITOLAK - " + kurang.join(" · "));
         return { status: "rejected", text: "TOLAK " + id + ": " + kurang.join(" · ") + "\\nKerjakan dulu beneran, baru panggil mark_done lagi." };
       });
@@ -926,15 +926,14 @@ async function executeVerifyJob(root, jobId) {
       s.pendingReview = true;
       state.consecFails = 0;
       state.lastTask = id;
-      state.mcpCalls = (state.mcpCalls || 0) + 1;
       const giliranBaru = scheduleReview(fresh, task);
       const kommit = recordDelivery(fresh, task, s, delivery, git);
       core.log(fresh, id + " mark_done lewat MCP v2: DITERIMA (" + shortText(v, 120) + ")");
       return { status: "done", git, text:
         "ok, " + id + " selesai - cek wajib tier ini lulus (" + (fullTier ? "full tier" : "fast 2-tier") + "). " + s.note + kommit +
         (giliranBaru
-          ? "\\nBERIKUTNYA: " + giliranBaru.id + " - panggil next_task untuk cakupan dan kandidat."
-          : "\\nLANJUT OTOMATIS: panggil next_task lagi sekarang sampai semua task selesai.") };
+          ? "\\nBERIKUTNYA: " + giliranBaru.id + " - periksa plan_status sebelum mengambil kartu."
+          : "\\nPeriksa plan_status sebelum melanjutkan.") };
     });
   } catch (err) {
     locked(root, () => {
@@ -975,18 +974,29 @@ function listBlockedTaskIds(ctx) {
   });
 }
 
-function appendStatusDiagnostics(root, ctx, baseText) {
+function appendStatusDiagnostics(root, ctx, baseText, delivery) {
   const turn = ctx.state.giliran;
   if (turn?.coverage) baseText = baseText.replace(turn.from + ".." + turn.to, () => turn.coverage.join(", "));
+  if (!delivery.canResume || delivery.retryTaskId) baseText = baseText.replace(" · ambil lewat next_task", "");
   const diskVer = readDiskWorkerVersion(root);
   const stale = Boolean(diskVer && diskVer !== WORKER_V2_VERSION);
-  const blockedIds = halted(ctx) ? [] : listBlockedTaskIds(ctx);
+  const blockedIds = delivery.canResume && !turn ? listBlockedTaskIds(ctx) : [];
   const lines = [
     baseText,
+    "Delivery: " + delivery.headline + ". " + delivery.reasonText,
+    "GILIRAN diterima: " + delivery.acceptedGiliranCount,
     "",
     "[Worker Diagnostics] aktif=v" + WORKER_V2_VERSION + " (PID " + process.pid + ") · disk=" + (diskVer ? "v" + diskVer : "tidak ditemukan") +
       (stale ? " · PERINGATAN: worker di RAM lebih lama dari file di disk! Reload Window saja belum tentu mengganti proses MCP — matikan proses PID " + process.pid + " atau toggle off/on MCP connector di IDE." : " · cocok")
   ];
+  const { state, sesi } = ctx;
+  const limits = ctx.gates.limits;
+  lines.push("Run " + state.runId + " | " + (sesi.kerja + sesi.agentCalls) + "/" + (limits.maxCallsPerRun ?? "tanpa batas") +
+    " | total " + (state.calls + state.mcpCalls) + "/" + (limits.maxCalls ?? "tanpa batas") +
+    " (Worker " + state.mcpCalls + ", agen " + state.calls + "). Tagihan provider eksternal tidak diketahui.");
+  if (state.mcpCallsAtRunStart == null) lines.push("Ledger lama: tanpa batas awal run, semua panggilan tercatat dihitung. Riwayat bisa tidak lengkap.");
+  if (state.lastDispatch) lines.push("Otorisasi terakhir " + state.lastDispatch.id + " #" + state.lastDispatch.call +
+    " (run " + state.lastDispatch.runId + "). Penerimaan kartu oleh klien tidak dapat dipastikan.");
   for (const [id, entry] of Object.entries(ctx.state.tasks)) {
     if (entry.evidence && entry.evidence.status !== "verified") lines.push(id + " - bukti: " + entry.evidence.status);
     if (entry.pendingReview) lines.push(id + " - menunggu review penuh");
@@ -1003,23 +1013,22 @@ function appendStatusDiagnostics(root, ctx, baseText) {
 
 function retryBlockedTaskOnDisk(root, taskId) {
   return withLedger(root, (ctx, job) => {
-    if (halted(ctx) || job?.status === "running" || !listBlockedTaskIds(ctx).includes(taskId))
+    if (halted(ctx) || job?.status === "running")
       return { ok: false, message: "TOLAK: retry memerlukan task gagal/terkendala tanpa verifikasi aktif atau penghentian manusia." };
     return retryBlocked(ctx, taskId);
   });
 }
 
 function retryBlocked(ctx, taskId) {
-  const id = String(taskId || "").trim();
+  const id = typeof taskId === "string" ? taskId.trim() : "";
   if (!id) return { ok: false, message: "Sebutkan ID task (mis. T-008)." };
   const task = ctx.plan.tasks.tasks.find((t) => t.id === id);
   if (!task) return { ok: false, message: "Task " + id + " tidak ditemukan di plan.json." };
-  if (!ctx.state.tasks) ctx.state.tasks = {};
-  const entry = ctx.state.tasks[id] || { status: "belum mulai", tries: 0, note: "" };
+  if (!listBlockedTaskIds(ctx).includes(id)) return { ok: false, message: "TOLAK: " + id + " tidak gagal atau terkendala." };
+  const entry = ctx.state.tasks[id];
   const prevStatus = String(entry.status || "belum mulai");
   entry.status = "dikerjakan";
   entry.note = (entry.note ? entry.note + " | " : "") + "Dibuka ulang untuk retry (" + new Date().toISOString() + ")";
-  ctx.state.tasks[id] = entry;
   if ((ctx.state.consecFails || 0) > 0) ctx.state.consecFails = 0;
   core.saveCtx(ctx);
   core.log(ctx, id + " dibuka ulang (retry_blocked dari status '" + prevStatus + "')");
@@ -1034,7 +1043,7 @@ function retryBlocked(ctx, taskId) {
 }
 
 async function runDoctorV2(root, opts) {
-  const skipServerProbe = Boolean(opts && opts.skipServerProbe);
+  const skipServerProbe = opts?.skipServerProbe;
   const checks = [];
   const hasCore = fs.existsSync(path.join(root, ".planforge", "worker-core.mjs"));
   const hasWorker = fs.existsSync(path.join(root, "worker.mjs"));
@@ -1071,17 +1080,16 @@ async function runDoctorV2(root, opts) {
   );
 
   const ctx = hasPlan ? withLedger(root, ctx => ctx) : null;
+  const sampleBehaviorTask = ctx?.plan.tasks.tasks.find(t => typeof t.behavior?.server?.cmd === "string" && t.behavior.server.cmd.trim());
+  const server = sampleBehaviorTask ? sampleBehaviorTask.id + " behavior.server.cmd" : "tidak ada behavior.server.cmd di plan.json";
   const freePort = await findFreePort();
   if (!freePort) {
-    checks.push("3. Server Dev & Port Dinamis: GAGAL (tidak bisa bind port ephemeral di 127.0.0.1)");
+    checks.push("3. Server Dev & Port Dinamis: GAGAL (" + server + ", tidak bisa bind port ephemeral di 127.0.0.1)");
   } else {
-    const sampleBehaviorTask = ctx && ctx.plan && Array.isArray(ctx.plan.tasks)
-      ? ctx.plan.tasks.find((t) => t && t.behavior && t.behavior.server && t.behavior.server.cmd)
-      : null;
     if (skipServerProbe || !sampleBehaviorTask) {
       checks.push(
         "3. Server Dev & Port Dinamis: OK (port ephemeral " + freePort + " di 127.0.0.1 siap" +
-          (sampleBehaviorTask ? "; live probe dilewati via --no-gates" : "; tidak ada behavior.server.cmd di plan.json") + ")"
+          "; " + server + (sampleBehaviorTask ? "; live probe dilewati (" + skipServerProbe + ")" : "") + ")"
       );
     } else {
       const isolated = rewriteBehaviorPort(sampleBehaviorTask.behavior, freePort);
@@ -1101,6 +1109,7 @@ async function runDoctorV2(root, opts) {
           windowsHide: true,
           env: { ...process.env, PORT: String(freePort) }
         });
+        probeProc.on("error", err => { sErr = err.message; sExit = -1; });
         probeProc.stdout.on("data", (d) => { sOut = (sOut + String(d)).slice(-2048); });
         probeProc.stderr.on("data", (d) => { sErr = (sErr + String(d)).slice(-2048); });
         probeProc.on("exit", (c, sig) => { sExit = c == null ? 0 : c; sSig = sig || null; });
@@ -2239,10 +2248,34 @@ function handleLedgerRpc(root, msg) {
         if (ctx.state.tasks[id]?.status === "selesai") ctx.evidence.retire(id, "reopened");
       } else if (job?.status === "running") return stop(busyMessage(job));
     }
+    const { state, sesi } = ctx;
+    const before = sesi.kerja;
+    if (name === "next_task" || name === "plan_status") {
+      // Check both ceilings against observed work without writing connector
+      // charges into the core agent counters. The core still decides eligibility.
+      const limit = core.sisaBudget({ gates: ctx.gates, state: {
+        ...state, calls: state.calls + state.mcpCalls, callsThisRun: sesi.agentCalls + before
+      } });
+      if (name === "plan_status") {
+        const delivery = describeDelivery(state, ctx.evidence, limit, job?.status === "running");
+        const res = core.mcpHandle(msg, ctx, {});
+        return stop(appendStatusDiagnostics(root, ctx, res.result?.content?.[0]?.text || "", delivery));
+      }
+      if (limit) {
+        const delivery = describeDelivery(state, ctx.evidence, limit, false);
+        return stop("BERHENTI - " + (delivery.reasonCode === "completed" ? limit + ". " : "") +
+          delivery.headline + ". " + delivery.reasonText);
+      }
+    }
     // Include any closing turn in the same core save as the failed task.
     const closing = name === "mark_failed" && !ctx.state.giliran && ctx.state.sinceFull > 0
       ? scheduleReview(ctx, null, id) : null;
     const res = core.mcpHandle(msg, ctx, {});
+    if (name === "next_task" && res.result?.content?.[0]?.text === "tidak ada task") {
+      const delivery = describeDelivery(state, ctx.evidence, null, false);
+      if (delivery.reasonCode !== "completed" && delivery.reasonCode !== "waived")
+        return stop("BERHENTI - " + delivery.headline + ". " + delivery.reasonText);
+    }
     if (closing) res.result.content[0].text += "\\nBERIKUTNYA: " + closing.id + ". Panggil next_task.";
     if (name === "next_task" && ctx.evidence.skipped.size && !ctx.state.giliran &&
         ctx.state.doneTasks === ctx.plan.tasks.tasks.length)
@@ -2255,9 +2288,20 @@ function handleLedgerRpc(root, msg) {
         res.result?.content?.[0]?.text?.includes(ctx.state.giliran.id + ": GILIRAN")) {
       res.result.content[0].text = reviewCard(ctx);
     }
-    if (name === "next_task") rememberDispatch(ctx, res);
+    if (name === "next_task" && sesi.kerja > before) {
+      // The core may save only when Git has a snapshot. Commit the grant
+      // under the writer lock before stdout, even in a project without Git.
+      const task = state.giliran || core.nextTask(ctx.plan, state);
+      const previous = state.lastDispatch;
+      state.lastDispatch = { id: task.id, runId: state.runId, call: state.mcpCalls, at: new Date().toISOString() };
+      core.saveCtx(ctx);
+      if (state.mcpCallsAtRunStart == null && res.result) res.result.content[0].text +=
+        "\\nLedger lama: penggunaan sebelumnya mungkin tidak seluruhnya tercatat.";
+      if (previous?.id === task.id && res.result) res.result.content[0].text +=
+        "\\nKartu pernah diotorisasi. Periksa perubahan dan bukti sebelumnya sebelum melanjutkan.";
+      rememberDispatch(ctx, res);
+    }
     if (name === "next_task" || name === "get_task") enrichTaskRpcResponse(res, ctx, id || null);
-    if (name === "plan_status") return stop(appendStatusDiagnostics(root, ctx, res.result?.content?.[0]?.text || ""));
     return res;
   });
 }
@@ -2297,6 +2341,7 @@ function runMcpV2(root) {
           : t
       );
       for (const tool of toolsWithAnnotations) {
+        if (tool.name === "next_task") tool.description = "Ambil satu task atau GILIRAN sesuai batas run tersimpan. Reconnect tidak mengatur ulang batas.";
         if (["mark_done", "retry_blocked"].includes(tool.name)) {
           tool.inputSchema.properties.files = { type: "array", items: { type: "string" }, description: "Hanya path relatif yang seluruh perubahannya milik agen untuk task ini. Tanpa daftar, verifikasi tetap berjalan tanpa commit." };
         }
@@ -2305,7 +2350,8 @@ function runMcpV2(root) {
     }
 
     if (method === "tools/call" && P.name === "doctor") {
-      const report = await runDoctorV2(root);
+      // The MCP tool is read-only. Never start a project command on this path.
+      const report = await runDoctorV2(root, { skipServerProbe: "MCP read-only, gunakan cli doctor untuk cek langsung" });
       return replyText(msg.id, report);
     }
 
@@ -2419,12 +2465,24 @@ async function runCliMode(root, rawSubArgs) {
     return text;
   };
 
+  if (action === "new-run") {
+    if (subArgs.length !== 1) return 1;
+    return withLedger(root, (ctx, job) => {
+      if (job?.status === "running" || halted(ctx)) {
+        console.error("BERHENTI: verifikasi aktif atau menunggu keputusan manusia.");
+        return 1;
+      }
+      ctx.state.mcpCallsAtRunStart = ctx.state.mcpCalls;
+      console.log("Run baru " + core.mulaiSesi(ctx) + ". Total panggilan, tugas dan GILIRAN dipertahankan.");
+      return 0;
+    });
+  }
   if (action === "status" || action === "plan_status") {
     printRpc(handleLedgerRpc(root, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "plan_status", arguments: {} } }));
     return 0;
   }
   if (action === "doctor") {
-    const report = await runDoctorV2(root);
+    const report = await runDoctorV2(root, { skipServerProbe: subArgs.includes("--no-gates") && "--no-gates" });
     console.log(report);
     return /GAGAL|ERROR/i.test(report) ? 1 : 0;
   }
@@ -2511,7 +2569,7 @@ async function runCliMode(root, rawSubArgs) {
     return 0;
   }
 
-  console.log("Perintah CLI Mode Tanpa-MCP: node worker.mjs cli <status|doctor|mcp-check|audit|gates|next|get|done|verify-status|retry|blocked|failed>");
+  console.log("Perintah CLI Mode Tanpa-MCP: node worker.mjs cli <status|doctor|mcp-check|audit|gates|next|get|done|verify-status|retry|blocked|failed|new-run>");
   return 0;
 }
 
@@ -2538,8 +2596,9 @@ if (cmd === "_verify-job") {
   const dir = core.resolveRoot(core.parseArgs(cliArgs));
   const exitCode = dir ? withLedger(dir, () => core.main(cliArgs)) : core.main(cliArgs);
   if (dir && fs.existsSync(path.join(dir, ".planforge", "plan.json"))) {
-    const v2Report = await runDoctorV2(dir, { skipServerProbe: cliArgs.includes("--no-gates") });
+    const v2Report = await runDoctorV2(dir, { skipServerProbe: cliArgs.includes("--no-gates") && "--no-gates" });
     console.log("\\n[Worker v2 Doctor]\\n" + v2Report);
+    if (/^3\\. Server Dev & Port Dinamis: (GAGAL|ERROR)/m.test(v2Report)) process.exitCode = 1;
   }
   if (typeof exitCode === "number" && exitCode !== 0) process.exit(exitCode);
 } else {

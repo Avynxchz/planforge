@@ -4,8 +4,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
   analyzeDiskExecutionStoppage,
+  diskDelivery,
   type DiskStateWithGiliran,
-  type DiskVerifyJob
 } from "@/lib/plan-engine/agent-handoff-server";
 import { planFingerprintV2 } from "@/lib/plan-engine/connect-bundle";
 import { projectEvidence } from "@/lib/plan-engine/worker-evidence";
@@ -56,7 +56,7 @@ export async function POST(req: Request) {
         if (diskPlan) {
         const diskState = safeReadJsonFile<DiskStateWithGiliran>(stateFile, {});
         const evidence = projectEvidence(safePath.normalized, diskPlan, diskState);
-        const verifyJob = safeReadJsonFile<DiskVerifyJob | null>(path.join(pfDir, "verify-job.json"), null);
+        const delivery = diskDelivery(diskState, evidence);
         const runLogText = fs.existsSync(runLogFile) ? fs.readFileSync(runLogFile, "utf8") : "";
 
         const tasks = Array.isArray(diskPlan?.tasks?.tasks) ? diskPlan.tasks!.tasks : [];
@@ -92,7 +92,7 @@ export async function POST(req: Request) {
         const done = merged.filter((t) => t.status === "selesai").length;
         const inProgress = merged.filter((t) => t.status === "dikerjakan").length;
         const failed = merged.filter((t) => t.status === "gagal" || t.status === "terkendala").length;
-        const activeTask =
+        const activeTask = !delivery.canResume || delivery.retryTaskId || diskState.giliran ? null :
           merged.find((t) => t.status === "dikerjakan") ||
           merged.find((t) => t.status === "belum mulai") ||
           null;
@@ -108,10 +108,10 @@ export async function POST(req: Request) {
           bypassCache: parsed.data.forceProbe
         });
         const stoppage = analyzeDiskExecutionStoppage({
-          reviewBlocked: Boolean(diskState.fullHalt || diskState.giliran?.gagal || evidence.skipped.size),
+          delivery,
           projectDir: safePath.normalized,
           diskState,
-          verifyJob,
+          verifyJob: evidence.last,
           runLogText,
           done,
           inProgress,
@@ -127,6 +127,7 @@ export async function POST(req: Request) {
           projectDir: safePath.normalized,
           detectedAgentKey: stoppage.detectedAgentKey,
           pendingGiliranId: stoppage.pendingGiliranId,
+          delivery,
           stoppage,
           rev: diskState.rev || 0,
           calls: callMetrics.totalCalls,

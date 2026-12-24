@@ -364,7 +364,7 @@ test("worker diagnostics parsers: accurately parse audit and doctor outputs", ()
   assert.equal(waitDoc.state, "waiting_ide");
 });
 
-test("npm-script auto-reconciler: catches & heals hallucinated test:e2e / test:lighthouse and passes real worker.mjs auditPlan with 0 errors", async () => {
+test("missing npm scripts retain their names until the real Worker can verify the requested commands", async () => {
   const auditUrl = pathToFileURL(path.resolve(process.cwd(), "../../src/worker/environment/audit.mjs")).href;
   const { auditPlan } = (await import(auditUrl)) as {
     auditPlan: (
@@ -418,10 +418,15 @@ test("npm-script auto-reconciler: catches & heals hallucinated test:e2e / test:l
     const planJson = JSON.parse(files.find((f) => f.path === ".planforge/plan.json")!.content);
     const t3 = planJson.tasks.tasks.find((t: { id: string }) => t.id === "T-003");
     const t4 = planJson.tasks.tasks.find((t: { id: string }) => t.id === "T-004");
-    assert.equal(t3.verification, "npm run test");
-    assert.equal(t4.verification, "npm run test && npm run build");
+    assert.equal(t3.verification, "npm run test:e2e");
+    assert.equal(t4.verification, "npm run test:lighthouse && npm run typecheck");
 
     // 3) Run the REAL worker.mjs auditPlan() against tmpDir with package.json on disk!
+    const missing = auditPlan({ root: tmpDir, plan: planJson, state: { tasks: {} } }, tmpDir);
+    assert.match(JSON.stringify(missing.error), /test:e2e/);
+    assert.match(JSON.stringify(missing.error), /test:lighthouse/);
+    Object.assign(diskPkg.scripts, { "test:e2e": "node e2e.js", "test:lighthouse": "lighthouse", typecheck: "tsc" });
+    fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify(diskPkg));
     const auditRes = auditPlan({ root: tmpDir, plan: planJson, state: { tasks: {} } }, tmpDir);
     assert.equal(auditRes.error.length, 0, `Real worker auditPlan errors: ${JSON.stringify(auditRes.error)}`);
   } finally {

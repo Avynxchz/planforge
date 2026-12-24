@@ -34,6 +34,8 @@ import {
 export const runtime = "nodejs";
 
 const OpenFolderSchema = z.object({
+  replaceId: z.string().optional(),
+  revision: z.string().optional(),
   projectDir: z.string().trim().min(3, "Pilih folder proyek lokal terlebih dahulu.")
 });
 
@@ -163,10 +165,12 @@ export async function POST(req: Request) {
     // Check if the current owner already has a session tied to this same folder to avoid duplicates
     const targetNorm = normPathKey(projectDir);
     let existingId = "";
+    let previous: Date | undefined;
     if (ownerFilter) {
       const existingRows = await db
         .select({
           id: schema.plans.id,
+          updatedAt: schema.plans.updatedAt,
           connectMetaJson: schema.plans.connectMetaJson
         })
         .from(schema.plans)
@@ -179,6 +183,7 @@ export async function POST(req: Request) {
           const cm = JSON.parse(r.connectMetaJson) as { projectDir?: string };
           if (cm.projectDir && normPathKey(cm.projectDir) === targetNorm) {
             existingId = r.id;
+            previous = r.updatedAt;
             break;
           }
         } catch {
@@ -187,19 +192,29 @@ export async function POST(req: Request) {
       }
     }
 
-    const now = new Date();
+    const now = new Date(Math.max(Date.now(), (previous?.getTime() || 0) + 1));
     const idea =
       prd?.one_liner || brief?.one_liner || brief?.brief || `Proyek PlanForge di ${projectDir}`;
     const doneCount = (tasks?.tasks || []).filter((t) => t.status === "selesai").length;
     const totalCount = tasks?.tasks.length || 0;
 
     let planId = existingId;
-    if (planId) {
-      await db
+    if (planId && previous && ownerFilter) {
+      if (parsed.data.replaceId !== planId || parsed.data.revision !== previous.toISOString()) {
+        return NextResponse.json({
+          ok: false, error: "Folder sudah terhubung. Sesi Studio tetap utuh.",
+          code: "folder_connected", planId, revision: previous.toISOString()
+        }, { status: 409 });
+      }
+      const result = await db
         .update(schema.plans)
         .set({
           title,
           idea,
+          language: "Bahasa Indonesia",
+          audience: brief?.audience || "",
+          constraints: "",
+          prdDraftJson: null,
           domainPack,
           starterId,
           targetAgent: agentInfo.label,
@@ -213,11 +228,8 @@ export async function POST(req: Request) {
           status: "ready",
           updatedAt: now
         })
-        .where(
-          ownerFilter
-            ? and(eq(schema.plans.id, planId), ownerFilter)
-            : eq(schema.plans.id, planId)
-        );
+        .where(and(eq(schema.plans.id, planId), ownerFilter, eq(schema.plans.updatedAt, previous)));
+      if (!result.rowsAffected) return NextResponse.json({ ok: false, error: "Sesi berubah. Muat ulang sesi." }, { status: 409 });
     } else {
       planId = generateId("pln");
       await db.insert(schema.plans).values({
@@ -270,6 +282,7 @@ export async function POST(req: Request) {
       reusedExisting: Boolean(existingId),
       plan: {
         id: planId,
+        updatedAt: now.toISOString(),
         title,
         idea,
         domainPack,

@@ -70,7 +70,7 @@ export function PrdRecovery({
       <div aria-live="polite" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className={`text-xs font-medium ${mutedCls}`}>
-            {index}/{PRD_SECTIONS.length} bagian tersimpan (aman saat refresh, ganti model, atau buka ulang sesi)
+            {index}/{PRD_SECTIONS.length} bagian tersedia di editor ini
           </p>
         </div>
         <h2 className="text-base font-semibold">

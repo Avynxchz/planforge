@@ -402,7 +402,7 @@ export function cascadeSyncPlanV2(
           m.feature_refs.some((fr) => normText(fr) === normText(feat.name))
         );
         const newId = nextSequenceId(
-          tasksDoc.tasks.map((t) => t.id),
+          tasksDoc.tasks.flatMap(t => [t.id, ...t.depends_on]),
           "T"
         );
         const lastTaskId = tasksDoc.tasks[tasksDoc.tasks.length - 1]?.id;
@@ -434,25 +434,6 @@ export function cascadeSyncPlanV2(
         syncLog.push(`Tasks: membuat task ${newId} otomatis untuk fitur baru "${feat.name}".`);
         stageSet.add("tasks");
       }
-    }
-
-    // Prune broken depends_on references after any removals
-    const validTaskIds = new Set(tasksDoc.tasks.map((t) => normId(t.id, "T")));
-    let prunedDeps = 0;
-    for (const t of tasksDoc.tasks) {
-      const ownId = normId(t.id, "T");
-      const cleanDeps = t.depends_on.filter((d) => {
-        const nd = normId(d, "T");
-        return nd !== ownId && validTaskIds.has(nd);
-      });
-      if (cleanDeps.length !== t.depends_on.length) {
-        prunedDeps += t.depends_on.length - cleanDeps.length;
-        t.depends_on = cleanDeps;
-      }
-    }
-    if (prunedDeps > 0) {
-      syncLog.push(`Tasks: membersihkan ${prunedDeps} referensi dependensi putus agar grafik DAG tetap bersih.`);
-      stageSet.add("tasks");
     }
 
     // Prune deleted API feature_refs
@@ -691,8 +672,13 @@ export function applyRefinementWithCascade(
 
   // 4. Safety Regression Guard: if the full AI batch introduces NEW blockers AND degrades health,
   //    fall back to per-patch Cherry-Pick Rescue so bad patches never wreck a healthy plan!
+  // An explicitly pasted feature removal can leave a prerequisite unresolved.
+  // Preserve the edge and expose the blocker instead of silently deleting it.
+  const removedFeature = requireDirectChange && safeResponse.patches.length === 1 &&
+    safeResponse.patches[0].document === "prd" && safeResponse.patches[0].collection === "features" &&
+    safeResponse.patches[0].action === "remove";
   const isDestructiveRegression =
-    introducedBlockers.length > 0 &&
+    introducedBlockers.some(b => !removedFeature || b.code !== "invalid-dependency") &&
     (cascaded.health.blockers.length > beforeHealth.blockers.length ||
       cascaded.health.score < beforeHealth.score);
 

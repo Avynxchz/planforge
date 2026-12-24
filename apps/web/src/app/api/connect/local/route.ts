@@ -1,14 +1,13 @@
+import { BehaviorContractError } from "@/lib/plan-engine/worker-contract";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { PlanDocsSchema } from "@/app/api/plan-request";
 import { getCurrentUser, getGuestId } from "@/lib/auth";
-import { getDb, schema } from "@/lib/db";
-import { buildPlanOwnerFilter, verifyOwnedPlan } from "@/lib/plan-history";
+import { commitPlan, verifyOwnedPlan } from "@/lib/plan-history";
 import { formatSafeServerError, isLocalFsBridgeAllowed, validateSafeProjectPath } from "@/lib/security";
 import {
   buildKickoffPromptV2,
@@ -107,6 +106,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: pathCheck.reason }, { status: 400 });
     }
     const projectDir = pathCheck.normalized;
+    const { planId } = parsed.data;
+    const user = planId ? await getCurrentUser() : null;
+    const owned = planId ? await verifyOwnedPlan(planId, user?.id || null, user ? null : await getGuestId()) : null;
+    if (planId && !owned) return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
+    if (owned && owned.updatedAt.toISOString() !== raw.revision) {
+      return NextResponse.json({ ok: false, error: "Sesi berubah. Muat ulang sesi." }, { status: 409 });
+    }
 
     const agentKey = CONNECT_AGENTS[input.agentKey] ? input.agentKey : "generic";
     const bundle = parsePlanBundle(input.docs);
@@ -244,30 +250,16 @@ export async function POST(req: Request) {
       connectMode
     };
 
-    // Persist connectMeta (and any worker-contract auto-patched tasks/health) to plan DB if owned
-    if (input.planId) {
-      const user = await getCurrentUser();
-      const guestId = user ? null : await getGuestId();
-      const owned = await verifyOwnedPlan(input.planId, user?.id || null, guestId);
-      if (owned) {
-        const ownerFilter = buildPlanOwnerFilter(user?.id || null, guestId);
-        const db = await getDb();
-        await db
-          .update(schema.plans)
-          .set({
-            connectMetaJson: JSON.stringify(connectMeta),
-            gatesJson: JSON.stringify(gates),
-            ...(prepared.autoFixes.length > 0 && readyBundle.tasks
-              ? {
-                  tasksJson: JSON.stringify(readyBundle.tasks),
-                  healthJson: JSON.stringify(updatedHealth)
-                }
-              : {}),
-            updatedAt: new Date()
-          })
-          .where(ownerFilter ? and(eq(schema.plans.id, owned.id), ownerFilter) : eq(schema.plans.id, owned.id));
-      }
-    }
+    const revision = owned ? await commitPlan(owned, {
+      connectMetaJson: JSON.stringify(connectMeta),
+      gatesJson: JSON.stringify(gates),
+      ...(prepared.autoFixes.length > 0 && readyBundle.tasks
+        ? {
+            tasksJson: JSON.stringify(readyBundle.tasks),
+            healthJson: JSON.stringify(updatedHealth)
+          }
+        : {})
+    }) : undefined;
 
     const modeHint =
       connectMode === "global-mcp"
@@ -278,6 +270,8 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       ok: true,
+      revision,
+      ...(owned && !revision ? { warning: "Folder diperbarui tetapi sesi berubah dan belum disimpan." } : {}),
       connectMeta,
       filesWritten,
       starterCopied,
@@ -292,6 +286,7 @@ export async function POST(req: Request) {
       cliOutput
     });
   } catch (err) {
+    if (err instanceof BehaviorContractError) return NextResponse.json({ ok: false, error: err.message }, { status: 422 });
     if (err instanceof ProjectConflict) {
       return NextResponse.json({ ok: false, code: "ownership_conflict", file: err.file, error: err.message }, { status: 409 });
     }

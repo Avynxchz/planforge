@@ -42,7 +42,8 @@ test("Worker v2 resume and retry preserve review cadence, milestone policy and p
       assert.equal(fs.readFileSync(stateFile, "utf8"), state);
       const saved = JSON.parse(fs.readFileSync(gatesFile, "utf8"));
       assert.equal(saved.limits.maxCallsPerRun, perRun);
-      assert.equal(saved.limits.maxCalls, perRun * 2);
+      assert.equal(saved.limits.maxCalls, 1);
+      assert.match(result.recommendations.join(" "), new RegExp("maxCalls 1 -> " + perRun * 2));
       assert.equal(saved.limits.fullAtMilestoneEnd, fullAtMilestoneEnd);
       assert.equal(saved.limits.fullEvery, fullEvery);
       assert.equal(saved.fullEvery, fullEvery);
@@ -63,6 +64,7 @@ test("Worker v2 resume and retry preserve review cadence, milestone policy and p
     assert.equal(ctx.gates.fullEvery, 1);
     assert.equal(ctx.gates.limits.fullEvery, 1);
     assert.equal(ctx.gates.limits.maxCallsPerRun, input.limits?.maxCallsPerRun ?? 260);
+    assert.equal(ctx.gates.limits.maxCalls, input.limits?.maxCalls ?? 520);
     assert.equal(shouldRunFull(ctx, tasks[0]), true);
     assert.equal(fs.readFileSync(stateFile, "utf8"), state);
   }

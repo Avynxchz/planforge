@@ -18,10 +18,7 @@ import { sanitizeStrayCjkDeep } from "./health.ts";
 import {
   isUiTask,
   normalizeRawBehavior,
-  reconcileCommandNpmScripts,
-  sanitizeVerificationTail,
-  synthesizeBehaviorForUiTask,
-  validateTaskBehavior
+  synthesizeBehaviorForUiTask
 } from "./worker-contract.ts";
 
 function findBalancedJsonObject(text: string): string | null {
@@ -898,9 +895,16 @@ export function applyDiscoveryAnswersV2(
   return next;
 }
 
+export function nextTaskNumber(existing: TaskItem[]): number {
+  return existing.reduce((next, task) => {
+    const match = /^T-(\d+)$/i.exec(task.id);
+    return match ? Math.max(next, Number(match[1]) + 1) : next;
+  }, 1);
+}
+
 export function mergeTaskChunksV2(existing: TaskItem[], chunk: TaskItem[]): TaskItem[] {
   const pad = (n: number) => `T-${String(n).padStart(3, "0")}`;
-  const start = existing.length + 1;
+  const start = nextTaskNumber(existing);
   const localMap = new Map<string, string>();
   chunk.forEach((t, i) => {
     if (t.id) localMap.set(normId(t.id, "T"), pad(start + i));
@@ -911,7 +915,7 @@ export function mergeTaskChunksV2(existing: TaskItem[], chunk: TaskItem[]): Task
     for (const d of t.depends_on || []) {
       const nd = normId(d, "T");
       const target = localMap.get(nd) || nd;
-      if (target !== newId && !deps.includes(target)) deps.push(target);
+      if (!deps.includes(target)) deps.push(target);
     }
     return { ...t, id: newId, depends_on: deps };
   });
@@ -941,7 +945,6 @@ export function normalizePlanV2(bundle: PlanBundle): { bundle: PlanBundle; fixes
   const mSet = new Set(mIds);
 
   if (next.tasks) {
-    const seenIds = new Set<string>();
     for (const t of next.tasks.tasks) {
       if (featNames.length) {
         const matched = fuzzyMatchName(t.feature, featNames);
@@ -967,46 +970,14 @@ export function normalizePlanV2(bundle: PlanBundle): { bundle: PlanBundle; fixes
           fixes.push(`${t.id}: kaitkan requirement_ref default ${fallbackReq}`);
         }
       }
-      // Remove self-dependencies and forward dependencies cleanly
-      const cleanDeps = (t.depends_on || [])
-        .map((d) => normId(d, "T"))
-        .filter((d) => d !== t.id && seenIds.has(d));
-      if (cleanDeps.length !== (t.depends_on || []).length) {
-        fixes.push(`${t.id}: bersihkan depends_on tak valid / referensi maju`);
-        t.depends_on = [...new Set(cleanDeps)];
-      }
-      if (t.verification) {
-        const cleanedVer = sanitizeVerificationTail(t.verification);
-        if (cleanedVer && cleanedVer !== t.verification) {
-          t.verification = cleanedVer;
-          fixes.push(`${t.id}: hapus akhiran verification yang selalu exit 0`);
-        }
-      }
       if (isUiTask(t) && t.ui !== false) {
-        const behProblems = validateTaskBehavior(t);
         const missingLocalServer =
           t.behavior &&
           /localhost:|127\.0\.0\.1:/.test(t.behavior.url || "") &&
           !(t.behavior.server && t.behavior.server.cmd);
-        if (behProblems.length > 0 || missingLocalServer) {
+        if (!t.behavior?.url || !t.behavior.checks.length || missingLocalServer) {
           t.behavior = synthesizeBehaviorForUiTask(t, next.prd);
           fixes.push(`${t.id}: lengkapi browser behavior UI sesuai kontrak worker`);
-        }
-      }
-      seenIds.add(t.id);
-    }
-
-    // Reconcile any exotic hallucinated npm scripts (e.g., test:e2e, test:lighthouse) not declared in package.json
-    const taskById = new Map(next.tasks.tasks.map((t) => [t.id, t]));
-    const baselineScripts = ["dev", "build", "test", "preview", "start", "typecheck", "lint"];
-    for (const t of next.tasks.tasks) {
-      if (t.verification) {
-        const rec = reconcileCommandNpmScripts(t.verification, t, taskById, baselineScripts);
-        if (rec.replacements.length > 0) {
-          t.verification = rec.command;
-          fixes.push(
-            `${t.id}: sesuaikan skrip npm non-standar (${rec.replacements.map((r) => `${r.from}->${r.to}`).join(", ")})`
-          );
         }
       }
     }

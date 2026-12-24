@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTransientValue } from "@/lib/use-transient-flag";
 import {
   Activity,
@@ -138,7 +138,10 @@ export const ConnectHubView = memo(function ConnectHubView({
   const [refreshingConn, setRefreshingConn] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
   const [resumingConn, setResumingConn] = useState(false);
+  const [resumeStatus, setResumeStatus] = useState("");
+  const resumeEpoch = useRef(0);
   const [resumeBanner, setResumeBanner] = useState<{
+    recommendations: string[];
     prompt: string;
     actions: string[];
     nextLabel: string;
@@ -397,13 +400,22 @@ export const ConnectHubView = memo(function ConnectHubView({
     }
   }
 
+  useEffect(() => {
+    setResumeStatus("");
+    setResumeBanner(null);
+    return () => { resumeEpoch.current++; };
+  }, [projectDir, plan.id, agentKey, connectMode]);
+
   async function handleOneClickResumeFromConnect() {
+    const epoch = resumeEpoch.current;
     const dir = projectDir.trim();
     if (!dir) {
       setError("Pilih folder proyek terlebih dahulu.");
       return;
     }
     setResumingConn(true);
+    setResumeBanner(null);
+    setResumeStatus("");
     setError("");
     try {
       const res = await fetch("/api/connect/resume", {
@@ -417,25 +429,31 @@ export const ConnectHubView = memo(function ConnectHubView({
         })
       });
       const data = await res.json();
+      if (epoch !== resumeEpoch.current) return;
+      if (data.statusOnly) {
+        setResumeStatus(data.summary);
+        return;
+      }
       if (!res.ok || !data.ok) {
         setError(data.error || "Gagal memulihkan sesi autopilot.");
         return;
       }
       const nextLabel =
-        data.progress?.pendingGiliranId || data.progress?.nextTaskId || "berikutnya";
+        data.progress?.nextTaskId || data.progress?.pendingGiliranId || "berikutnya";
       setResumeBanner({
         prompt: data.resumePrompt,
+        recommendations: data.recommendations ?? [],
         actions: Array.isArray(data.actionsApplied) ? data.actionsApplied : [],
         nextLabel
       });
       try {
         await navigator.clipboard.writeText(data.resumePrompt);
-        onToast(`Prompt lanjut (${nextLabel}) tersalin! Refresh MCP di IDE lalu Ctrl+V.`);
+        if (epoch === resumeEpoch.current) onToast(`Prompt lanjut (${nextLabel}) tersalin! Refresh MCP di IDE lalu Ctrl+V.`);
       } catch {
-        onToast(`Siap lanjut dari ${nextLabel} — klik salin prompt di bawah.`);
+        if (epoch === resumeEpoch.current) onToast(`Siap lanjut dari ${nextLabel} — klik salin prompt di bawah.`);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (epoch === resumeEpoch.current) setError(err instanceof Error ? err.message : String(err));
     } finally {
       setResumingConn(false);
     }
@@ -455,7 +473,6 @@ export const ConnectHubView = memo(function ConnectHubView({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          planId: plan.id,
           projectDir: projectDir.trim(),
           agentKey,
           connectMode,
@@ -1409,7 +1426,7 @@ export const ConnectHubView = memo(function ConnectHubView({
                   type="button"
                   disabled={checkingDoctor || refreshingConn || resumingConn}
                   onClick={() => void handleOneClickResumeFromConnect()}
-                  title="Optimalkan gates.json anti-timeout (tanpa hapus progres), segarkan worker, dan salin prompt lanjut dari task terakhir"
+                  title="Pertahankan batas dan verifikasi, perbarui Worker, lalu salin prompt lanjut"
                   className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition disabled:opacity-45 ${
                     isDay
                       ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
@@ -1427,6 +1444,7 @@ export const ConnectHubView = memo(function ConnectHubView({
             )}
           </div>
 
+          {resumeStatus && <p role="status" className="whitespace-pre-line text-sm">{resumeStatus}</p>}
           {resumeBanner && (
             <div
               className={`mt-3 space-y-2 rounded-2xl border p-3.5 text-xs ${
@@ -1455,13 +1473,14 @@ export const ConnectHubView = memo(function ConnectHubView({
                   <span>Salin Prompt Lanjut</span>
                 </button>
               </div>
+              {resumeBanner.recommendations.map(note => <p key={note}>{note}</p>)}
               {resumeBanner.actions.length > 0 && (
                 <p
                   className={`text-[11px] ${
                     isDay ? "text-emerald-800" : "text-emerald-100/90"
                   }`}
                 >
-                  Optimasi diterapkan: {resumeBanner.actions.join(" · ")}
+                  {resumeBanner.actions.join(" · ")}
                 </p>
               )}
               <p className={`text-[11px] ${isDay ? "text-[#334155]" : "text-slate-300"}`}>

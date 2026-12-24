@@ -1,10 +1,8 @@
-import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { PlanConfigSchema, PlanDocsSchema, providerFields } from "@/app/api/plan-request";
 import { classifyGenerationError } from "@/lib/ai/providers";
 import { getCurrentUser, getGuestId, resolveServerSavedKey } from "@/lib/auth";
-import { getDb, schema } from "@/lib/db";
 import { PRD_SECTIONS, readPrdPrefix, readPrdSection } from "@/lib/plan-engine/prd-sections";
 import {
   IncompleteJsonError,
@@ -20,6 +18,7 @@ import {
   formatValidationError,
   mergeBlueprintIntoPrd,
   mergeTaskChunksV2,
+  nextTaskNumber,
   normalizePlanV2,
   parseBriefDoc,
   parsePlanBundle,
@@ -30,7 +29,7 @@ import {
 import { buildPrdSectionPrompt, buildStagePrompt, type TaskChunkFocus } from "@/lib/plan-engine/prompts";
 import type { HealthReport, PlanBundle, TaskItem } from "@/lib/plan-engine/schema";
 import { ensureWorkerReadyPlan } from "@/lib/plan-engine/worker-contract";
-import { buildPlanOwnerFilter, extendsPrdDraft, unchangedPrdState, verifyOwnedPlan } from "@/lib/plan-history";
+import { commitPlan, extendsPrdDraft, verifyOwnedPlan } from "@/lib/plan-history";
 import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
 import { getClientIp } from "@/lib/security";
 
@@ -41,6 +40,8 @@ const DEFAULT_GENERATION_MAX_TOKENS = 12288;
 
 const GenerateRequestSchema = z.object({
   stage: z.enum(["clarify", "prd", "blueprint", "roadmap", "tasks"]),
+  revision: z.string().optional(),
+  replaceTasks: z.boolean().optional(),
   sessionId: z.string().optional().default(""),
   ...providerFields,
   temperature: z.number().min(0).max(2).nullable().optional(),
@@ -54,46 +55,8 @@ const GenerateRequestSchema = z.object({
   docs: PlanDocsSchema.default({})
 });
 
-async function persistStageBundleIfOwned(params: {
-  sessionId: string;
-  userId: string | null;
-  guestId: string | null;
-  bundle: PlanBundle;
-  health: HealthReport;
-  domainPack: string;
-  completedDraft?: { context: string; parts: unknown[] };
-}) {
-  const cleanId = params.sessionId.trim();
-  if (!cleanId) return;
-  const existing = await verifyOwnedPlan(cleanId, params.userId, params.guestId);
-  if (!existing) return;
-  if (params.completedDraft && !extendsPrdDraft(existing, params.completedDraft)) return false;
-  const ownerFilter = buildPlanOwnerFilter(params.userId, params.guestId);
-  if (!ownerFilter) return;
-  const db = await getDb();
-  const nextTitle =
-    params.bundle.prd?.project_name ||
-    params.bundle.brief?.project_name ||
-    existing.title;
-  const result = await db
-    .update(schema.plans)
-    .set({
-      title: nextTitle.trim().slice(0, 118) || existing.title,
-      domainPack: existing.domainPack === "auto" ? params.domainPack || "auto" : existing.domainPack,
-      briefJson: params.bundle.brief ? JSON.stringify(params.bundle.brief) : existing.briefJson,
-      prdJson: params.bundle.prd ? JSON.stringify(params.bundle.prd) : existing.prdJson,
-      ...(params.bundle.prd ? { prdDraftJson: null } : {}),
-      roadmapJson: params.bundle.roadmap ? JSON.stringify(params.bundle.roadmap) : existing.roadmapJson,
-      tasksJson: params.bundle.tasks ? JSON.stringify(params.bundle.tasks) : existing.tasksJson,
-      healthJson: JSON.stringify(params.health),
-      updatedAt: new Date()
-    })
-    .where(and(eq(schema.plans.id, existing.id), ownerFilter, unchangedPrdState(existing)));
-  return result.rowsAffected > 0;
-}
-
 function staleCheckpoint() {
-  return NextResponse.json({ ok: false, error: "Progres PRD berubah. Muat ulang sesi sebelum melanjutkan." }, { status: 409 });
+  return NextResponse.json({ ok: false, error: "Progres sesi berubah. Muat ulang sesi sebelum melanjutkan." }, { status: 409 });
 }
 
 export async function POST(req: Request) {
@@ -129,6 +92,43 @@ export async function POST(req: Request) {
 
     const stageKey = input.stage === "clarify" ? "brief" : input.stage === "blueprint" ? "prd" : input.stage;
 
+    const user = await getCurrentUser();
+    const sessionId = input.sessionId.trim();
+    const existing = sessionId ? await verifyOwnedPlan(sessionId, user?.id || null, user ? null : await getGuestId()) : null;
+    if (sessionId && !existing) return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
+    if (existing && existing.updatedAt.toISOString() !== input.revision) return staleCheckpoint();
+    const chunked = input.stage === "tasks" && input.provider !== "demo" && milestones.length > 1 && singleIndex !== undefined;
+    if (existing && input.stage === "tasks") {
+      const prior = existing.tasksJson ? parseTasksDoc(JSON.parse(existing.tasksJson)).tasks : [];
+      if (chunked && singleIndex) {
+        if (existing.status.startsWith("tasks:") && existing.status !== "tasks:" + singleIndex) return staleCheckpoint();
+        // Never reconstruct the accepted prefix from a partial or stale request.
+        docs.tasks = { tasks: prior };
+      } else if (prior.length && !input.replaceTasks) {
+        return NextResponse.json({ ok: false, error: "Konfirmasi sebelum mengganti task tersimpan." }, { status: 409 });
+      }
+    }
+
+    async function persist(bundle: PlanBundle, health: HealthReport) {
+      if (!existing) return {};
+      const name = input.stage === "prd" ? bundle.prd?.project_name : input.stage === "clarify" ? bundle.brief?.project_name : null;
+      const title = name?.trim().slice(0, 120) || existing.title;
+      const nextIndex = (singleIndex ?? 0) + 1;
+      const status = input.stage !== "tasks" ? (existing.tasksJson ? existing.status : "in_progress")
+        : chunked && nextIndex < milestones.length ? "tasks:" + nextIndex : "ready";
+      const revision = await commitPlan(existing, {
+        title, status,
+        domainPack: existing.domainPack === "auto" ? resolvedDomain : existing.domainPack,
+        briefJson: bundle.brief ? JSON.stringify(bundle.brief) : existing.briefJson,
+        prdJson: bundle.prd ? JSON.stringify(bundle.prd) : existing.prdJson,
+        ...(input.stage === "prd" ? { prdDraftJson: null } : {}),
+        roadmapJson: bundle.roadmap ? JSON.stringify(bundle.roadmap) : existing.roadmapJson,
+        tasksJson: bundle.tasks ? JSON.stringify(bundle.tasks) : existing.tasksJson,
+        healthJson: JSON.stringify(health)
+      });
+      return revision ? { revision, status, title } : null;
+    }
+
     if (input.provider === "demo") {
       const demo = getDemoPlanV2(resolvedDomain);
       const data = input.stage === "blueprint" && docs.prd && demo.prd
@@ -136,20 +136,10 @@ export async function POST(req: Request) {
         : demo[stageKey];
       const normalized = normalizePlanV2({ ...docs, [stageKey]: data });
       const health = evaluatePlanHealthV2(normalized.bundle, cfg.starterId);
-      if (input.sessionId.trim()) {
-        const demoUser = await getCurrentUser();
-        const demoGuestId = demoUser ? null : await getGuestId();
-        const saved = await persistStageBundleIfOwned({
-          sessionId: input.sessionId,
-          userId: demoUser?.id || null,
-          guestId: demoGuestId,
-          bundle: normalized.bundle,
-          health,
-          domainPack: resolvedDomain
-        });
-        if (saved === false) return staleCheckpoint();
-      }
+      const saved = await persist(normalized.bundle, health);
+      if (!saved) return staleCheckpoint();
       return NextResponse.json({
+        ...saved,
         ok: true,
         stage: input.stage,
         domainPack: resolvedDomain,
@@ -171,7 +161,6 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: `Model untuk tahap ${input.stage} belum dipilih.` }, { status: 400 });
     }
 
-    const user = await getCurrentUser();
     const resolvedKey = await resolveServerSavedKey(user?.id || null, input.provider, input.apiKey);
     const aiOpts = {
       provider: input.provider,
@@ -208,16 +197,9 @@ export async function POST(req: Request) {
     if (input.stage === "prd" && input.prdParts) {
       const index = input.prdParts.length;
       const accepted = readPrdPrefix(input.prdParts);
+      const context = input.prdDraftContext;
+      if (existing && (!context.trim() || !extendsPrdDraft(existing, { context, parts: input.prdParts }))) return staleCheckpoint();
       if (index < PRD_SECTIONS.length) {
-        const sessionId = input.sessionId.trim();
-        const context = input.prdDraftContext;
-        const guestId = !user && sessionId && context.trim() ? await getGuestId() : null;
-        const owner = buildPlanOwnerFilter(user?.id || null, guestId);
-        const checkpoint = sessionId && context.trim() && owner
-          ? await verifyOwnedPlan(sessionId, user?.id || null, guestId) : null;
-        if (checkpoint && !extendsPrdDraft(checkpoint, { context, parts: input.prdParts })) {
-          return staleCheckpoint();
-        }
         const maxTokens = input.maxTokens ?? 4096;
         diagMaxTokensSent = maxTokens;
         const msgs = buildPrdSectionPrompt(cfg, docs, index, accepted, maxTokens);
@@ -225,17 +207,12 @@ export async function POST(req: Request) {
           ...aiOpts, recoverInvalidJson: true, jsonMode: true,
           maxTokens
         }, raw => readPrdSection(index, raw));
-        if (checkpoint && owner) {
-          const db = await getDb();
-          const saved = await db.update(schema.plans).set({
-            prdDraftJson: JSON.stringify({ context, parts: [...input.prdParts, result.parsed] }),
-            updatedAt: new Date()
-          }).where(and(
-            eq(schema.plans.id, sessionId), owner, unchangedPrdState(checkpoint)
-          ));
-          if (!saved.rowsAffected) return staleCheckpoint();
-        }
+        const revision = existing ? await commitPlan(existing, {
+          prdDraftJson: JSON.stringify({ context, parts: [...input.prdParts, result.parsed] })
+        }) : undefined;
+        if (existing && !revision) return staleCheckpoint();
         return NextResponse.json({
+          revision,
           ok: true,
           part: result.parsed,
           sectionIndex: index,
@@ -261,7 +238,7 @@ export async function POST(req: Request) {
           feature_refs: milestone.feature_refs,
           requirement_refs: milestone.requirement_refs,
           existingIds: tasks.map((task) => task.id),
-          startId: `T-${String(tasks.length + 1).padStart(3, "0")}`,
+          startId: `T-${String(nextTaskNumber(tasks)).padStart(3, "0")}`,
           isFirst: i === 0,
           isLast: i === milestones.length - 1
         });
@@ -296,21 +273,10 @@ export async function POST(req: Request) {
       : { bundle: normalized.bundle, autoFixes: [] as string[] };
     const finalBundle = workerPrepared.bundle;
     const health = evaluatePlanHealthV2(finalBundle, cfg.starterId);
-    if (input.sessionId.trim()) {
-      const guestId = user ? null : await getGuestId();
-      const saved = await persistStageBundleIfOwned({
-        sessionId: input.sessionId,
-        userId: user?.id || null,
-        guestId,
-        bundle: finalBundle,
-        health,
-        domainPack: resolvedDomain,
-        completedDraft: input.stage === "prd" && input.prdParts
-          ? { context: input.prdDraftContext, parts: input.prdParts } : undefined
-      });
-      if (saved === false) return staleCheckpoint();
-    }
+    const saved = await persist(finalBundle, health);
+    if (!saved) return staleCheckpoint();
     return NextResponse.json({
+      ...saved,
       ok: true,
       stage: input.stage,
       domainPack: resolvedDomain,

@@ -1,26 +1,30 @@
-import { ProjectConflict, type ProjectInstall } from "./project-install.ts";
+import type { ProjectInstall } from "./project-install.ts";
 import { projectEvidence } from "./worker-evidence.ts";
+import { describeDelivery, type Delivery } from "./delivery.ts";
+// @ts-expect-error The shared Worker modules ship as untyped JavaScript.
+import { sisaBudget } from "../../../../../src/worker/workflow/budget.mjs";
+// @ts-expect-error Use the same legacy defaults as core.loadCtx.
+import { defaultGates } from "../../../../../src/worker/agents/defaults.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   CONNECT_AGENTS,
-  recommendedCallBudget,
-  recommendedFullEvery
+  recommendedCallBudget
 } from "./connect-bundle.ts";
 import {
   classifyStoppageFromMetrics,
   type ExecutionStoppageSignal
 } from "./agent-handoff.ts";
 import {
+  gitSummary,
   normalizeLedgerStatus,
   resolveWorkerCallMetrics,
   type WorkerProcessStatus,
   type WorkerStateDisk
 } from "./monitor-helpers.ts";
 import type { PlanBundle, TaskItem } from "./schema.ts";
-import { isScaffoldTask } from "./worker-contract.ts";
 import { detectLiveMcpWorkerProcess } from "./worker-diagnostics.ts";
 import { safeReadJsonFile } from "../security.ts";
 
@@ -58,14 +62,7 @@ interface DiskGatesShape {
   [key: string]: unknown;
 }
 
-export interface DiskStateWithGiliran extends WorkerStateDisk {
-  giliran?: {
-    id?: string;
-    dibuka?: string;
-    diserahkan?: string;
-    gagal?: boolean;
-  } | null;
-}
+export type DiskStateWithGiliran = WorkerStateDisk;
 
 const RATE_LIMIT_RE =
   /(rate\s*limit|quota\s*(?:exceeded|exhausted|habis)|429|too\s+many\s+requests|insufficient\s*(?:credits?|quota|balance)|token\s*limit|kredit\s*habis|limit\s*token)/i;
@@ -129,12 +126,22 @@ function isPidAlive(pid?: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ESRCH";
   }
 }
 
+export function diskDelivery(state: WorkerStateDisk, evidence: ReturnType<typeof projectEvidence>) {
+  const limits = { ...defaultGates("agy").limits, ...evidence.limits };
+  const { totalCalls, mcpCalls } = resolveWorkerCallMetrics(state);
+  const callsThisRun = (state.callsThisRun ?? state.calls ?? 0) + mcpCalls - (state.mcpCallsAtRunStart ?? 0);
+  const limit = sisaBudget({ gates: { limits }, state: { ...state, calls: totalCalls, callsThisRun } });
+  const job = evidence.last;
+  return describeDelivery(state, evidence, limit, job?.status === "running" && isPidAlive(job.pid));
+}
+
 export function analyzeDiskExecutionStoppage(opts: {
+  delivery?: Delivery;
   reviewBlocked?: boolean;
   projectDir: string;
   diskState: DiskStateWithGiliran;
@@ -211,6 +218,7 @@ export function analyzeDiskExecutionStoppage(opts: {
   );
 
   return classifyStoppageFromMetrics({
+    delivery: opts.delivery,
     reviewBlocked: opts.reviewBlocked,
     workerProcess: opts.workerProcess,
     done: opts.done,
@@ -230,9 +238,7 @@ export function analyzeDiskExecutionStoppage(opts: {
 
 /**
  * Shared disk preparation used by both `/api/connect/resume` and `/api/connect/handoff`:
- * optimizes `gates.json` anti-timeout guardrails, deduplicates `npm run build` on unfinished
- * UI tasks, safely refreshes stale local MCP workers, and extracts accurate remaining progress
- * from the evidence applicable to the proposed installation.
+ * Restore missing legacy settings only. Explicit limits and task proof belong to the user.
  */
 export async function prepareSafeResumeAndHandoffOnDisk(opts: {
   projectDir: string;
@@ -243,8 +249,10 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
   diskPlan: DiskPlanWithMeta;
   diskState: DiskStateWithGiliran;
   actionsApplied: string[];
+  recommendations: string[];
   workerProcess: WorkerProcessStatus;
   progress: {
+    delivery: Delivery;
     done: number;
     total: number;
     percent: number;
@@ -259,7 +267,6 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
   const planFile = path.join(pfDir, "plan.json");
   const stateFile = path.join(pfDir, "state.json");
   const gatesFile = path.join(pfDir, "gates.json");
-  const pkgFile = path.join(opts.projectDir, "package.json");
   const workerFile = path.join(opts.projectDir, "worker.mjs");
 
   if (!fs.existsSync(planFile)) {
@@ -279,94 +286,46 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
     };
   }
 
-  const diskState: DiskStateWithGiliran = opts.install?.executionState() ?? safeReadJsonFile<DiskStateWithGiliran>(stateFile, {});
-  if (!opts.install) projectEvidence(opts.projectDir, diskPlan, diskState);
+  const snapshot = opts.install?.executionSnapshot();
+  const diskState = snapshot?.state ?? safeReadJsonFile<WorkerStateDisk>(stateFile, {});
+  const evidence = snapshot?.evidence ?? projectEvidence(opts.projectDir, diskPlan, diskState);
+  const delivery = diskDelivery(diskState, evidence);
   const tasks: TaskItem[] = Array.isArray(diskPlan?.tasks?.tasks) ? diskPlan.tasks!.tasks : [];
-  const ledgerTasks = diskState.tasks || {};
   const actionsApplied: string[] = [];
+  const recommendations: string[] = [];
 
-  let hasNpmTestScript = false;
-  if (fs.existsSync(pkgFile)) {
-    try {
-      const pkg = JSON.parse(fs.readFileSync(pkgFile, "utf8")) as {
-        scripts?: Record<string, string>;
-      };
-      hasNpmTestScript = Boolean(pkg?.scripts && typeof pkg.scripts.test === "string" && pkg.scripts.test.trim());
-    } catch {
-      // ignore malformed package.json
+  if (opts.optimizeAntiTimeout !== false && fs.existsSync(gatesFile)) {
+    const raw = fs.readFileSync(gatesFile, "utf8");
+    const gates = JSON.parse(raw) as DiskGatesShape;
+    const limits = gates.limits ?? {};
+    const cadence = [limits.fullEvery, gates.fullEvery].find(n => n != null && Number.isSafeInteger(n) && n > 0) ?? 5;
+    const budget = recommendedCallBudget(tasks.length, cadence);
+    const missing = limits.fullEvery === undefined || gates.fullEvery !== cadence ||
+      limits.maxCallsPerRun === undefined || limits.maxCalls === undefined;
+    // Only generated documents with a matching receipt may be upgraded in place.
+    if (missing && (!opts.install || opts.install.ownsDocument(".planforge/gates.json", raw))) {
+      gates.fullEvery = limits.fullEvery = cadence;
+      if (limits.maxCallsPerRun === undefined) limits.maxCallsPerRun = budget.maxCallsPerRun;
+      if (limits.maxCalls === undefined) limits.maxCalls = budget.maxCalls;
+      gates.limits = limits;
+      const content = JSON.stringify(gates, null, 2);
+      if (opts.install) opts.install.document(".planforge/gates.json", content);
+      else fs.writeFileSync(gatesFile, content, "utf8");
+      actionsApplied.push("Melengkapi konfigurasi lama di gates.json sesuai interval " + cadence);
     }
-  }
-
-  if (opts.optimizeAntiTimeout !== false) {
-    const hasWorkerV2 = fs.existsSync(path.join(pfDir, "worker-core.mjs"));
-    if (fs.existsSync(gatesFile)) {
-      try {
-        const gates = JSON.parse(fs.readFileSync(gatesFile, "utf8")) as DiskGatesShape;
-        const limits = (
-          gates.limits && typeof gates.limits === "object" ? gates.limits : {}
-        ) as NonNullable<DiskGatesShape["limits"]>;
-        let gatesChanged = false;
-
-        const curFullEvery = [limits.fullEvery, gates.fullEvery].map(Number)
-          .find(n => Number.isSafeInteger(n) && n > 0) ?? 5;
-        // Only the synchronous legacy worker needs a shorter interval to avoid MCP timeouts.
-        const safeFullEvery = hasWorkerV2
-          ? curFullEvery
-          : Math.min(curFullEvery, recommendedFullEvery(diskPlan, diskPlan.meta?.starterId || ""));
-        const budget = recommendedCallBudget(tasks.length, safeFullEvery);
-        // The Worker scheduler reads only limits.fullEvery. Keep both representations in sync.
-        if (limits.fullEvery !== safeFullEvery || gates.fullEvery !== safeFullEvery) {
-          limits.fullEvery = safeFullEvery;
-          gates.fullEvery = safeFullEvery;
-          gatesChanged = true;
-          actionsApplied.push(
-            `Optimasi fullEvery ${curFullEvery} -> ${safeFullEvery} di gates.json (anti-timeout MCP 3 menit)`
-          );
-        }
-
-        const curPerRun = Number(limits.maxCallsPerRun || 0);
-        if (limits.maxCallsPerRun !== null && curPerRun < budget.maxCallsPerRun) {
-          limits.maxCallsPerRun = budget.maxCallsPerRun;
-          gatesChanged = true;
-          actionsApplied.push(`Naikkan batas maxCallsPerRun -> ${budget.maxCallsPerRun}`);
-        }
-
-        const curMax = Number(limits.maxCalls || 0);
-        if (limits.maxCalls !== null && curMax < budget.maxCalls) {
-          limits.maxCalls = budget.maxCalls;
-          gatesChanged = true;
-        }
-
-        if (gatesChanged) {
-          gates.limits = limits;
-          const content = JSON.stringify(gates, null, 2);
-          if (opts.install) opts.install.document(".planforge/gates.json", content);
-          else fs.writeFileSync(gatesFile, content, "utf8");
-        }
-      } catch {
-        if (opts.install) throw new ProjectConflict(".planforge/gates.json");
-      }
-    }
-
-    if (hasNpmTestScript && tasks.length > 0) {
-      let optTasks = 0;
-      tasks.forEach((t, idx) => {
-        const st = normalizeLedgerStatus(ledgerTasks[t.id]?.status);
-        if (st === "selesai" || idx === 0 || isScaffoldTask(t)) return;
-        if (t.behavior && /^npm\s+run\s+build$/i.test(String(t.verification || "").trim())) {
-          t.verification = "npm test";
-          optTasks++;
-        }
-      });
-      if (optTasks > 0) {
-        const content = JSON.stringify(diskPlan, null, 2);
-        if (opts.install) opts.install.document(".planforge/plan.json", content);
-        else fs.writeFileSync(planFile, content, "utf8");
-        actionsApplied.push(
-          `Optimasi ${optTasks} task UI tersisa: ganti verifikasi dobel 'npm run build' -> 'npm test'`
-        );
-      }
-    }
+    const changes = (["maxCallsPerRun", "maxCalls"] as const)
+      .filter(key => limits[key] != null && limits[key]! < budget[key])
+      .map(key => key + " " + limits[key] + " -> " + budget[key]);
+    if (changes.length) recommendations.push(
+      "Batas mungkin menghentikan pekerjaan sebelum semua task dan GILIRAN selesai. " +
+      "Jika ingin menambah batas, pilih sendiri di Gates atau .planforge/gates.json (" + changes.join(", ") + ")."
+    );
+    const heavy = tasks.find(t => t.behavior && normalizeLedgerStatus(diskState.tasks?.[t.id]?.status) !== "selesai" &&
+      /^npm\s+run\s+build$/i.test(t.verification?.trim() || ""));
+    if (heavy) recommendations.push(
+      heavy.id + " tetap menjalankan npm run build. Jika build berulang terlalu lama, tinjau verifikasi task di Tasks " +
+      "dan pilih npm test hanya jika bukti yang disyaratkan tetap terpenuhi."
+    );
   }
 
   let workerProcess = await detectLiveMcpWorkerProcess(opts.projectDir, { bypassCache: true });
@@ -384,7 +343,6 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
     }
   }
 
-  if (opts.install) Object.assign(diskState, opts.install.executionState());
   const resolvedRows = tasks.map((t) => ({
     id: t.id,
     title: t.title,
@@ -393,9 +351,9 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
   }));
   const done = resolvedRows.filter((r) => r.status === "selesai").length;
   const total = resolvedRows.length;
-  const nextRow =
+  const nextRow = delivery.retryTaskId ? resolvedRows.find(r => r.id === delivery.retryTaskId) :
+    !delivery.canResume || diskState.giliran ? null :
     resolvedRows.find((r) => r.status === "dikerjakan") ||
-    resolvedRows.find((r) => r.status === "gagal" || r.status === "terkendala") ||
     resolvedRows.find((r) => r.status === "belum mulai") ||
     null;
   const callMetrics = resolveWorkerCallMetrics(diskState);
@@ -406,8 +364,10 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
     diskPlan,
     diskState,
     actionsApplied,
+    recommendations,
     workerProcess,
     progress: {
+      delivery,
       done,
       total,
       percent: total ? Math.round((done / total) * 100) : 0,
@@ -417,5 +377,25 @@ export async function prepareSafeResumeAndHandoffOnDisk(opts: {
       giliranCount: callMetrics.giliranCount,
       pendingGiliranId
     }
+  };
+}
+
+// A handoff can change the reviewed source (agent rules, config or Worker).
+// When no work can be dispatched, report the observation without installing.
+export function recoveryStatus(prepared: Extract<Awaited<ReturnType<typeof prepareSafeResumeAndHandoffOnDisk>>, { ok: true }>) {
+  const { progress, workerProcess, diskState } = prepared;
+  const { delivery } = progress;
+  if (delivery.canResume) return null;
+  const summary = [
+    delivery.headline + ". " + delivery.reasonText,
+    progress.done + "/" + progress.total + " task selesai",
+    progress.giliranCount + " GILIRAN dibuka, " + delivery.acceptedGiliranCount + " diterima",
+    gitSummary(diskState)
+  ].join("\n");
+  const busy = delivery.reasonCode === "verifying";
+  return {
+    ok: !busy, statusOnly: true, progress, workerProcess, actionsApplied: [], recommendations: [], needsIdeReload: false,
+    ...(busy ? { code: "verification_running", error: summary, file: ".planforge/verify-job.json" } : {}),
+    summary
   };
 }

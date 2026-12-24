@@ -1,0 +1,37 @@
+{
+  "version": "03.3",
+  "parent": "9acdb5e036a22a12753bcb7ba11613649a8ee87417c1356e11d76263f43bfcd8",
+  "seed": "52e3cf1e0de356c17596",
+  "order": [
+    "rental-A",
+    "rental-B",
+    "cli-C",
+    "cli-B",
+    "rental-C",
+    "cli-A"
+  ],
+  "drawnAt": "2026-12-23T13:25:35.545Z",
+  "configuration": {
+    "executor": "gpt-6.3-astra",
+    "nativePlanner": null,
+    "planner": "ChatGPT Web / Thinking",
+    "agent": "codex-cli 0.177.3",
+    "settings": {
+      "auth": "Existing ChatGPT Plus allowance only",
+      "effort": "low",
+      "contextWindow": "same CLI model default, exact window unobserved",
+      "nativePlanning": "default, no extra plan",
+      "platform": "Windows x64 10.0.26300 / Ryzen 5 PRO 3500U / WSL2 Ubuntu 26.04 / Bubblewrap 0.11.1",
+      "projectRuntime": "Node v24.18.0, npm 11.16.0 offline, Git 2.53.0, bash",
+      "perCellSeconds": 1800,
+      "usdCeiling": 0,
+      "starterId": "",
+      "includeStarter": false,
+      "domainPack": "ai-cli-api",
+      "webChat": "fresh temporary chat per C, two-step with Discovery, Bahasa Indonesia, Codex CLI, no routing or fallback",
+      "connectMode": "cli-only",
+      "repetitions": 1,
+      "concurrency": 1
+    }
+  }
+}

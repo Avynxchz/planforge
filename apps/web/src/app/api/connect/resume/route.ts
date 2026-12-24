@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { prepareSafeResumeAndHandoffOnDisk } from "@/lib/plan-engine/agent-handoff-server";
+import { prepareSafeResumeAndHandoffOnDisk, recoveryStatus } from "@/lib/plan-engine/agent-handoff-server";
 import {
   buildResumePromptV2,
   CONNECT_AGENTS,
@@ -81,10 +81,21 @@ export async function POST(req: Request) {
     }
 
     const { progress, actionsApplied, workerProcess } = prepared;
+    const serverName =
+      connectMode === "global-mcp"
+        ? "planforge"
+        : connectMode === "cli-only"
+          ? "cli-terminal"
+          : mcpServerNameV2(projectDir);
+    const status = recoveryStatus(prepared);
+    if (status) return NextResponse.json({
+      ...status, projectDir, connectMode, serverName, resumePrompt: status.summary
+    }, { status: status.ok ? 200 : 409 });
     if (retriedTaskId) {
       actionsApplied.unshift(`Buka ulang task terkendala ${retriedTaskId} -> siap retry`);
     }
     const resumePrompt = buildResumePromptV2({
+      delivery: progress.delivery,
       projectDir,
       agentKey,
       connectMode,
@@ -98,14 +109,9 @@ export async function POST(req: Request) {
     });
 
     install.document(".planforge/RESUME.txt", resumePrompt + "\n");
-    install.apply();
+    const installed = install.apply();
+    if (installed.includes("worker.mjs")) actionsApplied.push("Worker diperbarui. Mulai ulang connector MCP sebelum melanjutkan.");
 
-    const serverName =
-      connectMode === "global-mcp"
-        ? "planforge"
-        : connectMode === "cli-only"
-          ? "cli-terminal"
-          : mcpServerNameV2(projectDir);
     const needsIdeReload =
       connectMode === "cli-only"
         ? false
@@ -118,6 +124,7 @@ export async function POST(req: Request) {
       serverName,
       resumePrompt,
       actionsApplied,
+      recommendations: prepared.recommendations,
       workerProcess,
       needsIdeReload,
       progress

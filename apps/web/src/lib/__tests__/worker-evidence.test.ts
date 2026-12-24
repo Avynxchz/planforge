@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { buildWorkerV2SupervisorScript } from "../plan-engine/worker-v2.ts";
 import { ProjectConflict, ProjectInstall } from "../plan-engine/project-install.ts";
 import { projectEvidence } from "../plan-engine/worker-evidence.ts";
+import { diskDelivery } from "../plan-engine/agent-handoff-server.ts";
 import { extractGateSummary } from "../plan-engine/monitor-helpers.ts";
 
 const id = "T-001";
@@ -262,6 +263,8 @@ test("concurrent CLI and independent MCP servers respect the live admission and 
   const a = await p.pause();
   const running = p.job();
   const before = p.state();
+  assert.equal(before.mcpCalls, 2);
+  assert.equal(p.run("cli", "new-run").status, 1);
   assert.match(p.rpc("mark_done", { id, verification: proof }), new RegExp(running.jobId));
   assert.equal(p.run("cli", ...done).status, 1);
   assert.equal(p.run("cli", "retry", id).status, 1);
@@ -273,6 +276,7 @@ test("concurrent CLI and independent MCP servers respect the live admission and 
   p.put("release", "");
   for (let i = 0; i < 2; i++) assert.equal(p.run("cli", "verify-status", running.jobId).status, 1);
   assert.equal(p.job().status, "failed");
+  assert.equal(p.state().mcpCalls, 2);
   assert.equal(p.state().doneTasks, 0);
   assert.match(p.cli("next"), /T-001/);
   p.cli(...done);
@@ -810,6 +814,34 @@ test("B2 a final failed task schedules review of the earlier completed task only
   p.cli(...done);
   p.cli("failed", "T-002", "--reason", "failure");
   assert.deepEqual(p.state().giliran.coverage, [id]);
+  assert.match(p.cli("status"), /Ambil kartu GILIRAN-1/);
+  assert.match(p.cli("next"), /GILIRAN-1.*cek ulang/);
   p.cli("done", "GILIRAN-1", "--proof", reviewProof(p));
   assert.equal(p.state().tasks["T-002"].status, "gagal");
+  assert.match(p.cli("next"), /cli retry T-002/);
+});
+
+test("a periodic receipt cannot become final by removing unfinished tasks", t => {
+  const p = project(t);
+  fourTasks(p);
+  p.save("gates", { hard: [], reviews: [audit], limits: { fullEvery: 1, maxCalls: 4 } });
+  p.cli(...done);
+  p.cli("done", "GILIRAN-1", "--proof", reviewProof(p));
+  assert.equal(p.state().history.at(-1).final, false);
+  const plan = p.read("plan");
+  plan.tasks.tasks.splice(1);
+  p.save("plan", plan);
+  p.put("check.cjs", "process.exit(9)");
+  const observe = () => {
+    const state = p.state();
+    return diskDelivery(state, projectEvidence(p.root, p.read("plan"), state));
+  };
+  assert.equal(observe().reasonCode, "review_pending");
+  assert.match(p.cli("status"), /Menunggu GILIRAN-2/);
+  assert.match(p.cli("next"), /GILIRAN-2.*cek ulang/);
+  p.put("check.cjs", "console.log('pass')");
+  p.cli("done", "GILIRAN-2", "--proof", reviewProof(p));
+  assert.equal(observe().reasonCode, "completed");
+  assert.match(p.cli("next"), /maxCalls.*Proyek terverifikasi/);
+  assert.equal(p.state().mcpCalls, 4);
 });

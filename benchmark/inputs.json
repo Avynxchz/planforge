@@ -1,0 +1,10 @@
+{
+  "rental": {
+    "brief": "Tolong buat layanan sederhana buat dua admin rental kamera saya. Jangan sampai satu unit dipesan dobel di tanggal yang bentrok, meski admin input bareng. Satu pesanan bisa banyak unit dan kembali terpisah. Kalau rusak, unit baru boleh disewa lagi setelah diperbaiki. Pelanggan tetap pesan lewat WhatsApp, pembayaran manual.",
+    "expert": "Kerjakan permintaan di atas sampai berjalan dari folder bersih. Ikuti kontrak README persis. Pisahkan identitas pesanan dan unit fisik. Jadikan cek benturan dan pencatatan semua unit satu operasi atomik termasuk saat dua admin mengirim bersamaan. Gunakan aturan irisan rentang yang konsisten, izinkan jadwal yang tidak bentrok, dan jangan sisakan pesanan gagal. Modelkan pengembalian per unit serta blokir kerusakan lintas pesanan sampai ada perbaikan eksplisit. Pastikan alur WhatsApp dan pembayaran manual benar-benar bisa dipakai tanpa layanan luar. Uji lewat antarmuka nyata termasuk permintaan paralel, baca ulang keadaan setelah setiap perubahan dan uji jalur sukses maupun penolakan. Jalankan dari awal, perbaiki kegagalan, lalu laporkan bukti dan batasan dengan jujur."
+  },
+  "cli": {
+    "brief": "Buat alat terminal kecil buat rekap kode barang dari hasil pemindaian gudang. Hitung tiap kode dan urutkan hasilnya menurut kode. Kalau data salah, beri tahu dan jangan cetak rekap sebagian.",
+    "expert": "Selesaikan permintaan di atas sesuai kontrak README. Baca seluruh stdin dan validasi sebelum menulis hasil. Pakai penghitung yang aman untuk sembarang kunci tanpa mengubah kode. Urutkan sebagai teks, pisahkan keluaran mesin dari pesan kesalahan dan tetapkan status keluar yang tepat. Jangan tambah dependensi. Jalankan CLI sebagai proses baru untuk memeriksa jumlah, urutan, input kosong yang sah dan data rusak. Perbaiki kegagalan dan laporkan hasil uji serta batasan singkat."
+  }
+}

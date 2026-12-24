@@ -45,6 +45,20 @@ function loadLedger(root) {
   if (prior && (!prior.tasks || typeof prior.tasks !== "object" || Array.isArray(prior.tasks))) throw Error("Ledger tidak valid");
   const policy = readControl(root, "gates.json", {});
   const ctx = core.loadCtx(root);
+  if (policy.limits?.fullEvery == null && Number.isSafeInteger(policy.fullEvery) && policy.fullEvery > 0)
+    ctx.gates.limits.fullEvery = policy.fullEvery;
+  const state = ctx.state;
+  if (!prior) state.mcpCallsAtRunStart = 0;
+  state.runId ??= crypto.randomUUID();
+  state.runStartedAt ??= state.startedAt || new Date().toISOString();
+  state.mcpCalls ??= 0;
+  // Older Supervisors recorded only some connector work and no run boundary.
+  // Charge all recorded work until the human explicitly starts a new run.
+  const start = state.mcpCallsAtRunStart ?? 0;
+  if (![start, state.mcpCalls, state.calls, state.callsThisRun ?? 0].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      start > state.mcpCalls) throw Error("Hitungan budget tidak valid");
+  ctx.sesi = { mulai: state.runStartedAt, kerja: state.mcpCalls - start,
+    agentCalls: state.callsThisRun ?? state.calls };
   ctx.state.tasks = prior?.tasks || {};
   ctx.evidence = reconcileEvidence(root, ctx.plan, ctx.state, policy, fs, digest, shouldRunFullHardGates);
   if (before !== JSON.stringify(ctx.state)) core.saveCtx(ctx);
@@ -91,6 +105,10 @@ function admit(root, args, background) {
     const contract = jobContract(ctx, id);
     if (!contract) return { error: "TOLAK: task tidak ada di plan." };
     const jobId = "vj_" + crypto.randomBytes(16).toString("hex");
+    // Closing work is allowed after the dispatch limit. Charge once before
+    // any gate can run, including a rejection or death during verification.
+    ctx.state.mcpCalls++;
+    core.saveCtx(ctx);
     const job = { jobId, id, verification: String(args.verification || ""), files: args.files,
       hardContract: ctx.evidence.hardContract,
       priorJobId: ctx.state.tasks[id]?.status === "selesai" ? ctx.state.tasks[id].evidence.jobId : undefined,

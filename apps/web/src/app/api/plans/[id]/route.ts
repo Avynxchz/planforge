@@ -5,12 +5,13 @@ import { getCurrentUser, getGuestId } from "@/lib/auth";
 import { getDb, schema } from "@/lib/db";
 import { readGatesConfig } from "@/lib/plan-engine/gates-config";
 import { PRD_SECTIONS, readPrdPrefix } from "@/lib/plan-engine/prd-sections";
-import { buildPlanOwnerFilter, extendsPrdDraft, unchangedPrdState } from "@/lib/plan-history";
+import { buildPlanOwnerFilter, extendsPrdDraft, commitPlan } from "@/lib/plan-history";
 import { formatSafeServerError } from "@/lib/security";
 
 export const runtime = "nodejs";
 
 const UpdatePlanSchema = z.object({
+  revision: z.string().optional(),
   title: z
     .string()
     .transform((s) => s.trim().slice(0, 120) || "Sesi baru")
@@ -116,7 +117,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     }
     const db = await getDb();
     const existing = await db
-      .select({ prdJson: schema.plans.prdJson, prdDraftJson: schema.plans.prdDraftJson })
+      .select()
       .from(schema.plans)
       .where(and(eq(schema.plans.id, id), ownerFilter))
       .limit(1);
@@ -125,6 +126,10 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     }
 
     const d = parsed.data;
+    if (!d.revision) return NextResponse.json({ ok: false, error: "Muat ulang sesi sebelum menyimpan." }, { status: 428 });
+    if (d.revision !== existing[0].updatedAt.toISOString()) {
+      return NextResponse.json({ ok: false, error: "Sesi berubah. Salin perubahan lokal sebelum memuat ulang." }, { status: 409 });
+    }
     if (d.prdDraft) {
       try {
         readPrdPrefix(d.prdDraft.parts);
@@ -135,7 +140,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
         return NextResponse.json({ ok: false, error: "Progres PRD berubah. Muat ulang sesi." }, { status: 409 });
       }
     }
-    const patch: Record<string, unknown> = { updatedAt: new Date() };
+    const patch: Partial<typeof schema.plans.$inferSelect> = {};
     if (d.title !== undefined) patch.title = d.title;
     if (d.idea !== undefined) patch.idea = d.idea;
     if (d.domainPack !== undefined) patch.domainPack = d.domainPack;
@@ -145,27 +150,25 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     if (d.audience !== undefined) patch.audience = d.audience;
     if (d.constraints !== undefined) patch.constraints = d.constraints;
     if (d.status !== undefined) patch.status = d.status;
-    if (d.brief !== undefined) patch.briefJson = d.brief ? JSON.stringify(d.brief) : null;
-    if (d.prd !== undefined) patch.prdJson = d.prd ? JSON.stringify(d.prd) : null;
-    if (d.prdDraft !== undefined) patch.prdDraftJson = d.prdDraft ? JSON.stringify(d.prdDraft) : null;
-    if (d.roadmap !== undefined) patch.roadmapJson = d.roadmap ? JSON.stringify(d.roadmap) : null;
-    if (d.tasks !== undefined) patch.tasksJson = d.tasks ? JSON.stringify(d.tasks) : null;
-    if (d.health !== undefined) patch.healthJson = d.health ? JSON.stringify(d.health) : null;
+    if (d.brief !== undefined) patch.briefJson = d.brief !== null ? JSON.stringify(d.brief) : null;
+    if (d.prd !== undefined) patch.prdJson = d.prd !== null ? JSON.stringify(d.prd) : null;
+    if (d.prdDraft !== undefined) patch.prdDraftJson = d.prdDraft !== null ? JSON.stringify(d.prdDraft) : null;
+    if (d.roadmap !== undefined) patch.roadmapJson = d.roadmap !== null ? JSON.stringify(d.roadmap) : null;
+    if (d.tasks !== undefined) patch.tasksJson = d.tasks !== null ? JSON.stringify(d.tasks) : null;
+    if (d.health !== undefined) patch.healthJson = d.health !== null ? JSON.stringify(d.health) : null;
     if (d.gates !== undefined) {
       const gates = readGatesConfig(d.gates);
       if (!gates) return NextResponse.json({ ok: false, error: "Konfigurasi gates tidak valid." }, { status: 400 });
       patch.gatesJson = d.gates === null ? null : JSON.stringify(gates);
     }
-    if (d.connectMeta !== undefined) patch.connectMetaJson = d.connectMeta ? JSON.stringify(d.connectMeta) : null;
+    if (d.connectMeta !== undefined) patch.connectMetaJson = d.connectMeta !== null ? JSON.stringify(d.connectMeta) : null;
 
-    const saved = await db.update(schema.plans).set(patch).where(and(
-      eq(schema.plans.id, id), ownerFilter,
-      d.prdDraft !== undefined || d.prd !== undefined ? unchangedPrdState(existing[0]) : undefined
-    ));
-    if (!saved.rowsAffected) {
+    if (!Object.keys(patch).length) return NextResponse.json({ ok: false, error: "Tidak ada perubahan." }, { status: 400 });
+    const revision = await commitPlan(existing[0], patch);
+    if (!revision) {
       return NextResponse.json({ ok: false, error: "Progres sesi berubah. Muat ulang sesi." }, { status: 409 });
     }
-    return NextResponse.json({ ok: true, id });
+    return NextResponse.json({ ok: true, id, revision });
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: formatSafeServerError(err, "Gagal menyimpan perubahan sesi.") },

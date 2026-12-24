@@ -1,3 +1,4 @@
+import { BehaviorContractError } from "@/lib/plan-engine/worker-contract";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { PlanConfigSchema, PlanDocsSchema, providerFields } from "@/app/api/plan-request";
@@ -140,6 +141,7 @@ export async function POST(req: Request) {
       }
     });
   } catch (err) {
+    if (err instanceof BehaviorContractError) return NextResponse.json({ ok: false, error: err.message }, { status: 422 });
     if (err instanceof Error && err.name === "AbortError") {
       return NextResponse.json({ ok: false, error: "Auto-Repair dihentikan oleh pengguna." }, { status: 499 });
     }

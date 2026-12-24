@@ -78,7 +78,7 @@ export interface WorkerHistoryEntry {
 
 export interface WorkerStateDisk {
   giliran?: { id?: string; from?: string; to?: string; langkah?: string[]; gagal?: boolean | string;
-    recheck?: string[]; coverage?: string[]; dibuka?: string; diserahkan?: string; tries?: number } | null;
+    recheck?: string[]; coverage?: string[]; dibuka?: string; diserahkan?: string; tries?: number; note?: string } | null;
   fullHalt?: unknown;
   runId?: string;
   startedAt?: string;
@@ -86,6 +86,7 @@ export interface WorkerStateDisk {
   calls?: number;
   callsThisRun?: number;
   mcpCalls?: number;
+  mcpCallsAtRunStart?: number;
   giliranKe?: number;
   lastFullMark?: string | null;
   doneTasks?: number;
@@ -138,6 +139,9 @@ const VALID_TASK_STATUSES = new Set<TaskItem["status"]>([
 
 export function normalizeLedgerStatus(raw: unknown, fallback: TaskItem["status"] = "belum mulai"): TaskItem["status"] {
   const s = String(raw || "").trim().toLowerCase();
+  if (s === "done") return "selesai";
+  if (s === "blocked") return "terkendala";
+  if (s === "failed") return "gagal";
   if (VALID_TASK_STATUSES.has(s as TaskItem["status"])) {
     return s as TaskItem["status"];
   }
@@ -189,15 +193,12 @@ export function resolveWorkerCallMetrics(state: WorkerStateDisk): {
   const historyGiliran = Array.isArray(state.history)
     ? state.history.filter((h) => Boolean(h?.gate && /GILIRAN/i.test(h.gate))).length
     : 0;
-  const giliranCount = Math.max(0, Number(state.giliranKe) || 0, historyGiliran);
-  const doneCount = Math.max(
-    0,
-    Number(state.doneTasks) || 0,
-    Object.values(state.tasks || {}).filter((t) => t?.status === "selesai").length
-  );
-  const totalCalls = Math.max(cliCalls, mcpCalls, mcpCalls === 0 && cliCalls === 0 && doneCount > 0 ? doneCount * 2 : 0);
+  const giliranCount = Math.max(0, Number(state.giliranKe) || 0, historyGiliran + Number(Boolean(state.giliran?.id)));
+  // Connector work includes the Supervisor CLI. Only the core agent runner
+  // increments calls. Task completion alone cannot establish either count.
+  const totalCalls = cliCalls + mcpCalls;
   const mode: "mcp" | "cli" | "idle" =
-    mcpCalls > 0 ? "mcp" : cliCalls > 0 ? "cli" : doneCount > 0 ? "mcp" : "idle";
+    mcpCalls > 0 ? "mcp" : cliCalls > 0 ? "cli" : "idle";
   return { totalCalls, cliCalls, mcpCalls, giliranCount, mode };
 }
 

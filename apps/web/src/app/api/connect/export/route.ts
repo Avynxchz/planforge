@@ -1,3 +1,4 @@
+import { BehaviorContractError } from "@/lib/plan-engine/worker-contract";
 import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
@@ -166,6 +167,7 @@ export async function POST(req: Request) {
       }
     });
   } catch (err) {
+    if (err instanceof BehaviorContractError) return NextResponse.json({ ok: false, error: err.message }, { status: 422 });
     return NextResponse.json(
       { ok: false, error: formatSafeServerError(err, "Gagal membuat arsip ZIP bundel.") },
       { status: 500 }

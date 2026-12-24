@@ -87,12 +87,50 @@ export async function verifyOwnedPlan(planId: string, userId: string | null, gue
   return rows[0] || null;
 }
 
+type PlanDb = Pick<Awaited<ReturnType<typeof getDb>>, "insert" | "update" | "delete" | "select">;
+type StoredPlan = typeof schema.plans.$inferSelect;
+
+// Every writer advances the same token, even if the clock stands still or goes backwards.
+export async function commitPlan(row: StoredPlan, patch: Partial<StoredPlan>, tx?: PlanDb) {
+  const owner = buildPlanOwnerFilter(row.userId, row.guestId);
+  if (!owner) return null;
+  const updatedAt = new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1));
+  const db = tx ?? await getDb();
+  const result = await db.update(schema.plans).set({ ...patch, updatedAt }).where(and(
+    eq(schema.plans.id, row.id), owner, eq(schema.plans.updatedAt, row.updatedAt), unchangedPrdState(row)
+  ));
+  return result.rowsAffected === 1 ? updatedAt.toISOString() : null;
+}
+
+// A rejected writer must neither add a backup nor prune the revision history.
+export async function commitWithBackup(row: StoredPlan, patch: Partial<StoredPlan>, note: string) {
+  const db = await getDb();
+  return db.transaction(async tx => {
+    const revision = await commitPlan(row, patch, tx);
+    if (!revision) return null;
+    const revisionId = await snapshotPlanRevision(row.id, note, {
+      title: row.title, domainPack: row.domainPack, starterId: row.starterId,
+      brief: safeJson<BriefDoc>(row.briefJson),
+      prd: safeJson<PrdDoc>(row.prdJson),
+      roadmap: safeJson<RoadmapDoc>(row.roadmapJson),
+      tasks: safeJson<TasksDoc>(row.tasksJson),
+      health: safeJson<HealthReport>(row.healthJson)
+    }, tx);
+    return { revision, revisionId };
+  }).catch((error: unknown) => {
+    // SQLite can refuse a competing transaction before the conditional update.
+    if (error instanceof Error && "code" in error && error.code === "SQLITE_BUSY") return null;
+    throw error;
+  });
+}
+
 export async function snapshotPlanRevision(
   planId: string,
   note: string,
-  snapshot: RevisionSnapshot
+  snapshot: RevisionSnapshot,
+  tx?: PlanDb
 ): Promise<string> {
-  const db = await getDb();
+  const db = tx ?? await getDb();
   const id = generateId("rev");
   const now = new Date();
   await db.insert(schema.planRevisions).values({
@@ -188,18 +226,23 @@ export async function appendChatMessage(
   };
 }
 
+export class PlanConflict extends Error {}
+
 export async function restorePlanRevision(
   planId: string,
   revisionId: string,
   userId: string | null,
-  guestId?: string | null
+  guestId?: string | null,
+  expected?: string
 ): Promise<{
+  revision: string;
   snapshot: RevisionSnapshot;
   revisions: RevisionSummary[];
   messages: ChatMessageRecord[];
 } | null> {
   const planRow = await verifyOwnedPlan(planId, userId, guestId);
   if (!planRow) return null;
+  if (expected !== undefined && expected !== planRow.updatedAt.toISOString()) throw new PlanConflict();
 
   const db = await getDb();
   const revRows = await db
@@ -213,22 +256,7 @@ export async function restorePlanRevision(
   const targetSnap = safeJson<RevisionSnapshot>(rev.snapshotJson);
   if (!targetSnap) return null;
 
-  // Save a non-destructive safety backup before restoring
-  const currentSnap: RevisionSnapshot = {
-    title: planRow.title,
-    domainPack: planRow.domainPack,
-    starterId: planRow.starterId,
-    brief: safeJson<BriefDoc>(planRow.briefJson),
-    prd: safeJson<PrdDoc>(planRow.prdJson),
-    roadmap: safeJson<RoadmapDoc>(planRow.roadmapJson),
-    tasks: safeJson<TasksDoc>(planRow.tasksJson),
-    health: safeJson<HealthReport>(planRow.healthJson)
-  };
-  await snapshotPlanRevision(planId, `Backup sebelum pulihkan: ${rev.note.slice(0, 48)}`, currentSnap);
-
-  await db
-    .update(schema.plans)
-    .set({
+  const saved = await commitWithBackup(planRow, {
       title: targetSnap.title || planRow.title,
       domainPack: targetSnap.domainPack || planRow.domainPack,
       starterId: targetSnap.starterId ?? planRow.starterId,
@@ -237,9 +265,8 @@ export async function restorePlanRevision(
       roadmapJson: targetSnap.roadmap ? JSON.stringify(targetSnap.roadmap) : null,
       tasksJson: targetSnap.tasks ? JSON.stringify(targetSnap.tasks) : null,
       healthJson: targetSnap.health ? JSON.stringify(targetSnap.health) : null,
-      updatedAt: new Date()
-    })
-    .where(eq(schema.plans.id, planId));
+  }, `Backup sebelum pulihkan: ${rev.note.slice(0, 48)}`);
+  if (!saved) throw new PlanConflict();
 
   await appendChatMessage(
     planId,
@@ -257,7 +284,7 @@ export async function restorePlanRevision(
     listPlanChatMessages(planId)
   ]);
 
-  return { snapshot: targetSnap, revisions, messages };
+  return { revision: saved.revision, snapshot: targetSnap, revisions, messages };
 }
 
 export async function seedInitialPlanHistoryAndSnapshot(opts: {

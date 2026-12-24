@@ -218,6 +218,9 @@ export function WorkspaceShell() {
   const planRef = useRef(plan);
   planRef.current = plan;
   const abortRef = useRef<AbortController | null>(null);
+  const saved = useRef<{ plan: ActivePlanRecord; revision: string } | null>(null);
+  const pendingWrite = useRef(Promise.resolve(true));
+  const [saveError, setSaveError] = useState("");
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -395,45 +398,74 @@ export function WorkspaceShell() {
     });
     const data = await res.json();
     if (!res.ok || !data.ok) throw new Error(data.error || "Gagal membuat sesi baru.");
+    if (planRef.current !== current) throw new Error("Input berubah saat membuat sesi. Coba lagi dengan perubahan terbaru.");
     const created: ActivePlanRecord = { ...current, id: data.plan.id, title: data.plan.title };
+    saved.current = { plan: { ...created, brief: null, prd: null, roadmap: null, tasks: null, gates: null, health: null, connectMeta: null }, revision: data.plan.updatedAt };
+    planRef.current = created;
     setPlan(created);
-    await refreshSessions();
+    void refreshSessions();
     return created;
   }
 
-  async function savePlanToDb(next: ActivePlanRecord): Promise<boolean> {
-    if (!next.id) return false;
-    try {
-      const res = await fetch(`/api/plans/${next.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: (next.title || "Sesi baru").trim().slice(0, 120),
-          idea: next.idea,
-          domainPack: next.domainPack,
-          starterId: next.starterId,
-          language: next.language,
-          targetAgent: next.targetAgent,
-          audience: next.audience,
-          constraints: next.constraints,
-          status: next.status,
-          brief: next.brief,
-          prd: next.prd,
-          // An autosave with no local progress must not clear another tab's committed prefix.
-          ...(next.prdDraft || (next.prd && next.prdDraft === null) ? { prdDraft: next.prdDraft } : {}),
-          roadmap: next.roadmap,
-          tasks: next.tasks,
-          health: next.health,
-          gates: next.gates,
-          connectMeta: next.connectMeta
-        })
-      });
-      if (!res.ok) return false;
-      await refreshSessions();
-      return true;
-    } catch {
-      return false;
+  function acceptPlan(next: ActivePlanRecord, revision: string) {
+    saved.current = { plan: next, revision };
+    planRef.current = next;
+    setPlan(next);
+    setSaveError("");
+  }
+
+  function savePlanToDb(next: ActivePlanRecord): Promise<boolean> {
+    const session = saved.current;
+    if (!next.id || !session || session.plan.id !== next.id) {
+      setSaveError("Sesi belum tersedia.");
+      return Promise.resolve(false);
     }
+    cancelPendingAutosave();
+    planRef.current = next;
+    const write = async () => {
+      if (saved.current !== session) return false;
+      const changes = Object.fromEntries(Object.entries(next).filter(([key, value]) =>
+        key !== "id" && value !== session.plan[key as keyof ActivePlanRecord]
+      ));
+      if (!Object.keys(changes).length) {
+        setSaveError("");
+        return planRef.current === next;
+      }
+      try {
+        const res = await fetch('/api/plans/' + next.id, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...changes, revision: session.revision })
+        });
+        const data = await res.json();
+        if (saved.current !== session) return false;
+        if (!res.ok || !data.ok || !data.revision) throw new Error(data.error || "Gagal menyimpan sesi.");
+        session.revision = data.revision;
+        session.plan = next;
+        setSaveError("");
+        void refreshSessions();
+        return planRef.current === next;
+      } catch (err) {
+        if (saved.current === session) setSaveError(err instanceof Error ? err.message : "Gagal menyimpan sesi.");
+        return false;
+      }
+    };
+    pendingWrite.current = pendingWrite.current.then(write);
+    return pendingWrite.current;
+  }
+
+  async function flushEdits() {
+    let current = planRef.current;
+    if (!current.id) {
+      if (JSON.stringify(current) === JSON.stringify(makeBlankPlan())) return true;
+      try {
+        current = await ensurePersistedPlan(current);
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : "Gagal membuat sesi.");
+        return false;
+      }
+    }
+    return await savePlanToDb(current) && current === planRef.current;
   }
 
   function handleUpdatePlanField(patch: Partial<ActivePlanRecord>) {
@@ -467,8 +499,7 @@ export function WorkspaceShell() {
       return;
     }
     cancelPendingAutosave();
-    const current = planRef.current;
-    if (current.id) await savePlanToDb(current);
+    if (!(await flushEdits())) return;
     setPendingDiscovery(null);
     setRunError(null);
     setFocusFeature(null);
@@ -479,7 +510,7 @@ export function WorkspaceShell() {
     planRef.current = fresh;
     setPlan(fresh);
     setNav("home");
-    showToast("Sesi baru siap — sesi sebelumnya tersimpan aman di sidebar");
+    showToast("Sesi baru siap.");
   }
 
   async function handleSelectSession(id: string) {
@@ -487,7 +518,8 @@ export function WorkspaceShell() {
       showToast("Tunggu proses selesai atau klik Stop sebelum berpindah sesi.");
       return;
     }
-    cancelPendingAutosave();
+    if (!(await flushEdits())) return;
+    const previous = planRef.current;
     try {
       const res = await fetch(`/api/plans/${id}`, { cache: "no-store" });
       const data = await res.json();
@@ -495,6 +527,7 @@ export function WorkspaceShell() {
         showToast(data.error || "Gagal membuka sesi.");
         return;
       }
+      if (planRef.current !== previous) return;
       const p = data.plan;
       const loaded: ActivePlanRecord = {
         id: p.id,
@@ -528,8 +561,7 @@ export function WorkspaceShell() {
       setRunError(null);
       setFocusFeature(null);
       setFocusTaskId(null);
-      planRef.current = loaded;
-      setPlan(loaded);
+      acceptPlan(loaded, p.updatedAt);
       if (loaded.prd || loaded.tasks || loaded.brief) {
         setNav("studio");
         setStudioTab(
@@ -594,7 +626,7 @@ export function WorkspaceShell() {
     activeByok: ByokConfig,
     signal: AbortSignal,
     router: PlanningRouter,
-    opts?: { milestoneIndex?: number; progressMsg?: string; isLastChunk?: boolean }
+    opts?: { replaceTasks?: boolean; milestoneIndex?: number; progressMsg?: string }
   ): Promise<ActivePlanRecord> {
     setRunningStage(stage);
     const labelMap: Record<PlanStageKey, string> = {
@@ -614,12 +646,14 @@ export function WorkspaceShell() {
 
     let progress = opts?.progressMsg || labelMap[stage];
     const primary = { provider: activeByok.provider, baseUrl: activeByok.baseUrl, apiKey: activeByok.apiKey, model: stageModel };
+    let expected = currentPlan;
+    let revision = saved.current?.revision;
     const send = (connection: typeof primary, prdParts?: unknown[], prdDraftContext?: string) => fetch("/api/plan/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal,
       body: JSON.stringify({
-        stage, sessionId: currentPlan.id, ...connection,
+        stage, sessionId: currentPlan.id, revision, replaceTasks: opts?.replaceTasks, ...connection,
         maxTokens: activeByok.outputLimit || (prdParts ? 4096 : 12288),
         enforceTokenLimit: Boolean(activeByok.outputLimit),
         prdParts,
@@ -657,8 +691,14 @@ export function WorkspaceShell() {
         progress = message;
         setRunProgressMsg(message);
       },
-      nextDraft => {
-        const synced = { ...planRef.current, prdDraft: nextDraft };
+      (nextDraft, committed) => {
+        if (planRef.current !== expected) throw new Error("Sesi berubah selama proses PRD. Periksa perubahan lokal.");
+        const synced = { ...expected, prdDraft: nextDraft };
+        expected = synced;
+        if (committed) {
+          revision = committed;
+          saved.current = { plan: synced, revision };
+        }
         planRef.current = synced;
         setPlan(synced);
       }
@@ -678,6 +718,9 @@ export function WorkspaceShell() {
       finishReason?: string;
       affordableTokens?: number | null;
       upstreamStatus?: number;
+      revision?: string;
+      status?: string;
+      title?: string;
       domainPack?: ActivePlanRecord["domainPack"];
       prd?: ActivePlanRecord["prd"];
       bundle?: {
@@ -711,27 +754,28 @@ export function WorkspaceShell() {
       });
     }
 
+    if (!data.revision || planRef.current !== expected) {
+      throw new Error("Sesi berubah selama proses. Periksa perubahan lokal sebelum memuat ulang.");
+    }
     if (sliced) clearPrdCheckpoint(currentPlan);
     const nextPrd = data.bundle?.prd || data.prd || currentPlan.prd;
-    const isDoneAll = stage === "tasks" && opts?.isLastChunk !== false;
     const updated: ActivePlanRecord = {
       ...currentPlan,
-      title:
+      title: data.title ||
         nextPrd?.project_name ||
         data.bundle?.brief?.project_name ||
         currentPlan.title,
       domainPack: currentPlan.domainPack === "auto" ? data.domainPack || "auto" : currentPlan.domainPack,
       brief: data.bundle?.brief || currentPlan.brief,
       prd: nextPrd,
-      prdDraft: sliced ? null : currentPlan.prdDraft,
+      prdDraft: stage === "prd" ? null : currentPlan.prdDraft,
       roadmap: data.bundle?.roadmap || currentPlan.roadmap,
       tasks: data.bundle?.tasks || currentPlan.tasks,
       health: data.health || currentPlan.health,
-      status: isDoneAll ? "ready" : currentPlan.tasks?.tasks.length ? currentPlan.status : "in_progress"
+      status: data.status || currentPlan.status
     };
-    planRef.current = updated;
-    setPlan(updated);
-    await savePlanToDb(updated);
+    acceptPlan(updated, data.revision);
+    void refreshSessions();
     return updated;
   }
 
@@ -773,7 +817,7 @@ export function WorkspaceShell() {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    let current = await ensurePersistedPlan(initialPlan);
+    let current = initialPlan;
     const stages: PlanStageKey[] = opts?.singleStageOnly
       ? [startStage]
       : ["clarify", "prd", "blueprint", "roadmap", "tasks"];
@@ -782,9 +826,16 @@ export function WorkspaceShell() {
     let activeStage: PlanStageKey = startStage;
 
     try {
+      setRunningStage(startStage);
+      current = await ensurePersistedPlan(initialPlan);
+      if (!(await savePlanToDb(current))) return;
       for (let i = startIdx; i < stages.length; i++) {
         const st = stages[i];
         activeStage = st;
+        const resumeAt = st === "tasks" && activeByok.provider !== "demo" && /^tasks:\d+$/.test(current.status)
+          ? Number(current.status.slice(6)) : 0;
+        const replaceTasks = st === "tasks" && Boolean(current.tasks?.tasks.length) && !resumeAt;
+        if (replaceTasks && !window.confirm("Buat ulang Tasks dan ganti semua task yang sudah tersimpan?")) return;
 
         if (
           st === "tasks" &&
@@ -793,11 +844,12 @@ export function WorkspaceShell() {
           current.roadmap.milestones.length > 1
         ) {
           const milestones = current.roadmap.milestones;
-          for (let mIdx = 0; mIdx < milestones.length; mIdx++) {
+          if (resumeAt >= milestones.length) throw new Error("Roadmap berubah. Periksa milestone sebelum melanjutkan.");
+          for (let mIdx = resumeAt; mIdx < milestones.length; mIdx++) {
             const ms = milestones[mIdx];
             current = await callStageApi("tasks", current, activeByok, ctrl.signal, router, {
               milestoneIndex: mIdx,
-              isLastChunk: mIdx === milestones.length - 1,
+              replaceTasks,
               progressMsg: `Menyusun Resep Task Milestone ${mIdx + 1}/${milestones.length}: ${ms.title}...`
             });
             setStudioTab("tasks");
@@ -805,7 +857,7 @@ export function WorkspaceShell() {
           continue;
         }
 
-        current = await callStageApi(st, current, activeByok, ctrl.signal, router);
+        current = await callStageApi(st, current, activeByok, ctrl.signal, router, { replaceTasks });
         if (st === "clarify") {
           setStudioTab("brief");
           if (
@@ -871,6 +923,7 @@ export function WorkspaceShell() {
           });
           const repData = await repRes.json().catch(() => null);
           if (repRes.ok && repData?.ok && repData.bundle) {
+            if (planRef.current !== current) return;
             current = {
               ...current,
               brief: repData.bundle.brief || current.brief,
@@ -880,7 +933,7 @@ export function WorkspaceShell() {
               health: repData.health || current.health
             };
             setPlan(current);
-            await savePlanToDb(current);
+            if (!(await savePlanToDb(current))) return;
           }
         } catch {
           // non-blocking auto-repair
@@ -950,7 +1003,7 @@ export function WorkspaceShell() {
     const updated: ActivePlanRecord = { ...plan, brief: answeredBrief };
     setPlan(updated);
     setPendingDiscovery(null);
-    await savePlanToDb(updated);
+    if (!(await savePlanToDb(updated))) return;
     await runPipelineFrom("prd", updated, byok, true);
   }
 
@@ -987,12 +1040,13 @@ export function WorkspaceShell() {
       if (Array.isArray(imported.messages)) setChatMessages(imported.messages);
       if (Array.isArray(imported.revisions)) setRevisions(imported.revisions);
 
-      if (imported.planId) {
+      if (imported.planId && imported.revision) {
+        acceptPlan(updated, imported.revision);
         await refreshSessions();
       } else {
         const savedOk = await savePlanToDb(updated);
         if (!savedOk) {
-          showToast("Impor berhasil, tetapi gagal menyinkronkan ke Recent Sessions.");
+          return;
         }
       }
       setNav("studio");
@@ -1014,6 +1068,7 @@ export function WorkspaceShell() {
   }
 
   async function handleQuickDemo(domain: "pos-fnb" | "game-3d") {
+    if (!(await flushEdits())) return;
     const demoByok: ByokConfig = { ...byok, provider: "demo", baseUrl: "demo", verified: true };
     setByok(demoByok);
     const seedIdea =
@@ -1025,6 +1080,7 @@ export function WorkspaceShell() {
       idea: seedIdea,
       domainPack: domain
     };
+    planRef.current = fresh;
     setPlan(fresh);
     await runPipelineFrom("clarify", fresh, demoByok, true);
   }
@@ -1037,7 +1093,6 @@ export function WorkspaceShell() {
     }
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-    const targetPlanId = plan.id;
     setRunningStage("audit");
     setFixingIssueId(targetIssue?.id || null);
     setRunProgressMsg(
@@ -1073,7 +1128,7 @@ export function WorkspaceShell() {
         })
       });
       const data = await res.json();
-      if (ctrl.signal.aborted || planRef.current.id !== targetPlanId) return;
+      if (ctrl.signal.aborted || planRef.current !== plan) return;
       if (!res.ok || !data.ok) {
         setRunError({ stage: "audit", message: data.error || "Auto-Repair gagal." });
         return;
@@ -1087,7 +1142,7 @@ export function WorkspaceShell() {
         health: data.health || planRef.current.health
       };
       setPlan(next);
-      await savePlanToDb(next);
+      if (!(await savePlanToDb(next))) return;
       const summary = data.summary || {};
       const beforeSc =
         typeof summary.beforeScore === "number"
@@ -1134,6 +1189,7 @@ export function WorkspaceShell() {
         })
       });
       const data = await res.json();
+      if (planRef.current !== plan) return;
       if (!res.ok || !data.ok) {
         showToast(data.error || "Gagal mengecek Health.");
         return;
@@ -1147,7 +1203,7 @@ export function WorkspaceShell() {
         health: data.health || plan.health
       };
       setPlan(next);
-      await savePlanToDb(next);
+      if (!(await savePlanToDb(next))) return;
       showToast(
         `Health diperbarui: skor ${data.health?.score ?? 0} (${data.health?.blockers?.length ?? 0} blocker).`
       );
@@ -1156,7 +1212,7 @@ export function WorkspaceShell() {
     }
   }
 
-  function handleUpdateTaskStatus(taskId: string, nextStatus: TaskItem["status"]) {
+  async function handleUpdateTaskStatus(taskId: string, nextStatus: TaskItem["status"]) {
     if (!plan.tasks) return;
     const updatedTasks = plan.tasks.tasks.map((t) =>
       t.id === taskId ? { ...t, status: nextStatus } : t
@@ -1166,13 +1222,12 @@ export function WorkspaceShell() {
       tasks: { ...plan.tasks, tasks: updatedTasks }
     };
     setPlan(next);
-    void savePlanToDb(next);
+    if (!(await savePlanToDb(next))) return;
     showToast(`${taskId} -> ${nextStatus}`);
   }
 
   async function syncHealthSilently(next: ActivePlanRecord) {
     if (!next.prd && !next.roadmap && !next.tasks) return;
-    const targetPlanId = next.id;
     try {
       const res = await fetch("/api/plan/health", {
         method: "POST",
@@ -1188,10 +1243,10 @@ export function WorkspaceShell() {
         })
       });
       const data = await res.json();
-      if (planRef.current.id !== targetPlanId) return;
+      if (planRef.current !== next) return;
       if (res.ok && data.ok && data.health) {
         const synced: ActivePlanRecord = { ...planRef.current, health: data.health };
-        setPlan((prev) => (prev.id === targetPlanId ? { ...prev, health: data.health } : prev));
+        setPlan(synced);
         void savePlanToDb(synced);
       }
     } catch {
@@ -1210,7 +1265,7 @@ export function WorkspaceShell() {
       brief: nextBrief
     };
     setPlan(next);
-    await savePlanToDb(next);
+    if (!(await savePlanToDb(next))) return;
     showToast("Perubahan Brief tersimpan ke database.");
     void syncHealthSilently(next);
   }
@@ -1226,8 +1281,8 @@ export function WorkspaceShell() {
       prd: nextPrd
     };
     setPlan(next);
-    await savePlanToDb(next);
-    showToast("Perubahan PRD tersimpan & Health diperbarui.");
+    if (!(await savePlanToDb(next))) return;
+    showToast("Perubahan PRD tersimpan.");
     void syncHealthSilently(next);
   }
 
@@ -1239,7 +1294,7 @@ export function WorkspaceShell() {
       tasks: { ...plan.tasks, tasks: nextTasks }
     };
     setPlan(next);
-    await savePlanToDb(next);
+    if (!(await savePlanToDb(next))) return;
     showToast(`Perubahan ${updatedTask.id} tersimpan ke database.`);
     void syncHealthSilently(next);
   }
@@ -1254,7 +1309,7 @@ export function WorkspaceShell() {
       roadmap: { ...plan.roadmap, milestones: nextMilestones }
     };
     setPlan(next);
-    await savePlanToDb(next);
+    if (!(await savePlanToDb(next))) return;
     showToast(`Perubahan ${updatedMilestone.id} tersimpan ke database.`);
     void syncHealthSilently(next);
   }
@@ -1291,11 +1346,13 @@ export function WorkspaceShell() {
     setRefining(true);
     try {
       const persisted = await ensurePersistedPlan(plan);
+      if (!(await flushEdits())) return;
       const res = await fetch("/api/plan/refine", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           planId: persisted.id,
+          revision: saved.current?.revision,
           message,
           provider: byok.provider,
           baseUrl: byok.baseUrl,
@@ -1318,7 +1375,7 @@ export function WorkspaceShell() {
         })
       });
       const data = await res.json();
-      if (planRef.current.id !== persisted.id) return;
+      if (planRef.current !== persisted) return;
       if (!res.ok || !data.ok) {
         showToast(data.error || "Revisi chat gagal dijalankan.");
         return;
@@ -1334,7 +1391,7 @@ export function WorkspaceShell() {
         tasks: data.bundle?.tasks || persisted.tasks,
         health: data.health || persisted.health
       };
-      setPlan(next);
+      acceptPlan(next, data.revision);
       if (Array.isArray(data.messages)) setChatMessages(data.messages);
       if (Array.isArray(data.revisions)) setRevisions(data.revisions);
       await refreshSessions();
@@ -1353,17 +1410,19 @@ export function WorkspaceShell() {
     setRefining(true);
     try {
       const persisted = await ensurePersistedPlan(plan);
+      if (!(await flushEdits())) return false;
       const res = await fetch(`/api/plans/${persisted.id}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "webchat-revise",
+          revision: saved.current?.revision,
           instruction,
           rawText
         })
       });
       const data = await res.json();
-      if (planRef.current.id !== persisted.id) return false;
+      if (planRef.current !== persisted) return false;
       if (!res.ok || !data.ok) {
         showToast(data.error || "Gagal menerapkan JSON revisi Web Chat.");
         return false;
@@ -1378,8 +1437,7 @@ export function WorkspaceShell() {
         tasks: data.bundle?.tasks || persisted.tasks,
         health: data.health || persisted.health
       };
-      planRef.current = next;
-      setPlan(next);
+      acceptPlan(next, data.revision);
       if (Array.isArray(data.messages)) setChatMessages(data.messages);
       if (Array.isArray(data.revisions)) setRevisions(data.revisions);
       await refreshSessions();
@@ -1394,14 +1452,26 @@ export function WorkspaceShell() {
   }
 
   async function handleOpenFromFolder(projectDir: string) {
+    if (runningStage || refining || !(await flushEdits())) return;
     setOpenFolderModalOpen(false);
     try {
-      const res = await fetch("/api/plans/open-folder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectDir })
-      });
-      const data = await res.json();
+      const previous = planRef.current;
+      const open = async (replaceId?: string, revision?: string) => {
+        const response = await fetch("/api/plans/open-folder", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ projectDir, replaceId, revision })
+        });
+        return { res: response, data: await response.json() };
+      };
+      let { res, data } = await open();
+      if (planRef.current !== previous) return;
+      if (res.status === 409 && data.code === "folder_connected") {
+        const replace = window.confirm("Ganti rencana, draf PRD, dan pengaturan sesi Studio dengan isi folder? Pilih Batal untuk membuka sesi Studio tanpa menggantinya.");
+        if (!replace) return handleSelectSession(data.planId);
+        ({ res, data } = await open(data.planId, data.revision));
+        if (planRef.current !== previous) return;
+      }
       if (!res.ok || !data.ok) {
         showToast(data.error || "Gagal memuat sesi dari folder lokal.");
         return;
@@ -1426,8 +1496,7 @@ export function WorkspaceShell() {
         gates: p.gates || defaultGatesConfig("agy"),
         connectMeta: p.connectMeta || null
       };
-      planRef.current = loaded;
-      setPlan(loaded);
+      acceptPlan(loaded, p.updatedAt);
       setPendingDiscovery(null);
       setRunError(null);
       if (Array.isArray(data.messages)) setChatMessages(data.messages);
@@ -1446,30 +1515,32 @@ export function WorkspaceShell() {
 
   async function handleRestoreRevision(revisionId: string) {
     if (!plan.id || restoringRevId) return;
+    if (!(await flushEdits())) return;
     setRestoringRevId(revisionId);
     try {
       const res = await fetch(`/api/plans/${plan.id}/revisions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "restore", revisionId })
+        body: JSON.stringify({ action: "restore", revisionId, revision: saved.current?.revision })
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
         showToast(data.error || "Gagal memulihkan revisi.");
         return;
       }
+      if (planRef.current !== plan) return;
       const snap = data.snapshot;
-      setPlan((prev) => ({
-        ...prev,
-        title: snap.title || prev.title,
-        domainPack: snap.domainPack || prev.domainPack,
-        starterId: snap.starterId ?? prev.starterId,
+      acceptPlan({
+        ...plan,
+        title: snap.title || plan.title,
+        domainPack: snap.domainPack || plan.domainPack,
+        starterId: snap.starterId ?? plan.starterId,
         brief: snap.brief || null,
         prd: snap.prd || null,
         roadmap: snap.roadmap || null,
         tasks: snap.tasks || null,
         health: snap.health || null
-      }));
+      }, data.revision);
       if (Array.isArray(data.revisions)) setRevisions(data.revisions);
       if (Array.isArray(data.messages)) setChatMessages(data.messages);
       await refreshSessions();
@@ -1591,7 +1662,13 @@ export function WorkspaceShell() {
     const patch: Partial<ActivePlanRecord> = { connectMeta: meta };
     if (updatedTasks) patch.tasks = updatedTasks;
     if (updatedHealth) patch.health = updatedHealth;
-    handleUpdatePlanField(patch);
+    if (planRef.current !== plan) {
+      setSaveError("Folder terhubung, tetapi sesi berubah. Buka kembali folder untuk sinkronisasi.");
+      return;
+    }
+    const next = { ...plan, ...patch };
+    setPlan(next);
+    void savePlanToDb(next);
   }
 
   const { ledgerSync, applyLedgerSnapshot, syncPlanTasksFromDisk } = useLiveLedgerSync({
@@ -1604,12 +1681,12 @@ export function WorkspaceShell() {
     showToast
   });
 
-  function handleUseStarterTemplate(starter: StarterBlueprint) {
+  async function handleUseStarterTemplate(starter: StarterBlueprint) {
     if (runningStage || refining) {
       showToast("Tunggu proses selesai sebelum membuat sesi baru dari template.");
       return;
     }
-    cancelPendingAutosave();
+    if (!(await flushEdits())) return;
     const fresh: ActivePlanRecord = {
       ...makeBlankPlan(""),
       starterId: starter.id,
@@ -1625,7 +1702,7 @@ export function WorkspaceShell() {
   }
 
   async function handleLogout() {
-    cancelPendingAutosave();
+    if (!(await flushEdits())) return;
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } catch {
@@ -2529,6 +2606,7 @@ export function WorkspaceShell() {
           open={webChatOpen}
           theme={theme}
           plan={plan}
+          revision={saved.current?.revision}
           includeDiscoveryDefault={byok.interactiveClarify}
           onClose={() => setWebChatOpen(false)}
           onImported={(res) => void handleWebChatImported(res)}
@@ -2593,6 +2671,22 @@ export function WorkspaceShell() {
       )}
 
       {/* Floating Toast */}
+      {saveError && (
+        <div role="alert" className="fixed bottom-5 left-1/2 z-[200] w-[min(92vw,36rem)] -translate-x-1/2 rounded-xl bg-red-950 p-4 text-sm text-white shadow-lg">
+          <strong>Perubahan belum disimpan.</strong> {saveError}
+          <div className="mt-2 flex gap-4 underline">
+            <button type="button" onClick={() => void flushEdits()}>Coba simpan lagi</button>
+            <button type="button" onClick={() => {
+              const link = document.createElement("a");
+              link.href = URL.createObjectURL(new Blob([JSON.stringify(planRef.current, null, 2)], { type: "application/json" }));
+              link.download = "perubahan-lokal.json";
+              link.click();
+              URL.revokeObjectURL(link.href);
+            }}>Unduh perubahan lokal</button>
+          </div>
+        </div>
+      )}
+
       {toast && (
         <div
           role="status"

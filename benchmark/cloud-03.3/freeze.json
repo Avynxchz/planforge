@@ -1,0 +1,13 @@
+{
+  "version": "03.3",
+  "parent": "9acdb5e036a22a12753bcb7ba11613649a8ee87417c1356e11d76263f43bfcd8",
+  "files": {
+    "README.md": "dbd86ffe1bf99f3ce4424cfd35c52696184ea5e56ad28a60738f0a68171cc404",
+    "protocol.json": "cc750c4a465a72559d0b6a324dbd90eaa0ab340a6a0824dc1c72a68b8ce4de4f",
+    "preflight.json": "92367a896e7a1edaa8e634e47b7f526435e717a6b1ee25ec7ccb2820f32df011",
+    "run.mjs": "74d375b24eaf147d6001efb39d0e5dd89893b59c479d3d8389e7fb86293746ca",
+    "replay.mjs": "50cde3352520407a8c252f16d7a435eb4be50ce498f093bd596b1cdbbb304bf3"
+  },
+  "protocol": "03fa03faae59181cecd97ec1cd6d29b64e7e44ad46de1c8fa58a54eb1d3780be",
+  "frozenAt": "2026-12-23T14:42:26.260Z"
+}

@@ -575,13 +575,13 @@ export const TasksBoardView = memo(function TasksBoardView({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <span className={`block font-mono text-[10.5px] uppercase tracking-[0.14em] ${subtleCls}`}>
-                    Progres Eksekusi
+                    Checklist Studio
                   </span>
                   <span className={`mt-0.5 block text-xs ${mutedCls}`}>
                     {doneCount} dari {tasks.length} task selesai
                   </span>
                 </div>
-                {pct === 100 && tasks.length > 0 && (
+                {doneCount === tasks.length && tasks.length > 0 && (
                   <span
                     className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
                       isDay
@@ -589,7 +589,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                         : "border-emerald-400/30 bg-emerald-500/15 text-slate-300"
                     }`}
                   >
-                    TUNTAS
+                    Cek Worker di Monitor
                   </span>
                 )}
               </div>
@@ -1529,7 +1529,7 @@ export const TasksBoardView = memo(function TasksBoardView({
                         {selectedTask.behavior.checks.map((chk, idx) => (
                           <span
                             key={idx}
-                            className={`rounded-md border px-2 py-0.5 font-mono text-[10.5px] ${
+                            className={`max-w-full break-all rounded-md border px-2 py-0.5 font-mono text-[10.5px] ${
                               isDay
                                 ? "border-teal-200 bg-white text-slate-800"
                                 : "border-teal-400/25 bg-black/35 text-slate-200"
@@ -1537,6 +1537,8 @@ export const TasksBoardView = memo(function TasksBoardView({
                           >
                             {chk.type}
                             {chk.selector ? `(${chk.selector})` : ""}
+                            {Object.entries(chk).filter(([key]) => key !== "type" && key !== "selector")
+                              .map(([key, value]) => " " + key + "=" + JSON.stringify(value)).join("")}
                           </span>
                         ))}
                       </div>

@@ -1,15 +1,12 @@
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { PlanDocsSchema, providerFields } from "@/app/api/plan-request";
 import { getCurrentUser, getGuestId, resolveServerSavedKey } from "@/lib/auth";
-import { getDb, schema } from "@/lib/db";
 import {
   appendChatMessage,
-  buildPlanOwnerFilter,
+  commitWithBackup,
   listPlanChatMessages,
   listPlanRevisions,
-  snapshotPlanRevision,
   verifyOwnedPlan
 } from "@/lib/plan-history";
 import { checkRateLimitPersistent } from "@/lib/rate-limit-store";
@@ -76,6 +73,7 @@ export async function POST(req: Request) {
 
     // Check DB plan ownership when planId is supplied
     const ownedPlan = input.planId ? await verifyOwnedPlan(input.planId, user?.id || null, guestId) : null;
+    if (ownedPlan && ownedPlan.updatedAt.toISOString() !== raw.revision) return NextResponse.json({ ok: false, error: "Sesi berubah atau sedang disimpan. Muat ulang sesi." }, { status: 409 });
     if (input.planId && !ownedPlan) {
       return NextResponse.json({ ok: false, error: "Sesi proyek tidak ditemukan." }, { status: 404 });
     }
@@ -137,50 +135,23 @@ export async function POST(req: Request) {
     const starterId = (input.config.starterId || ownedPlan?.starterId || "") as StarterBlueprintId;
     const result = applyRefinementWithCascade(bundle, patchResponse, starterId);
 
+    let revision: string | null = null;
     let revisionId: string | null = null;
     let messages = existingHistory;
     let revisions = ownedPlan ? await listPlanRevisions(ownedPlan.id) : [];
 
     if (ownedPlan) {
-      let prevHealth = null;
-      if (ownedPlan.healthJson) {
-        try {
-          prevHealth = JSON.parse(ownedPlan.healthJson);
-        } catch {
-          prevHealth = null;
-        }
-      }
-      // Snapshot BEFORE state automatically so user always has 1-click Rollback
-      revisionId = await snapshotPlanRevision(
-        ownedPlan.id,
-        `Sebelum: ${input.message.slice(0, 80)}`,
-        {
-          title: ownedPlan.title,
-          domainPack: ownedPlan.domainPack,
-          starterId: ownedPlan.starterId,
-          brief: bundle.brief || null,
-          prd: bundle.prd || null,
-          roadmap: bundle.roadmap || null,
-          tasks: bundle.tasks || null,
-          health: prevHealth
-        }
-      );
-
-      const ownerFilter = buildPlanOwnerFilter(user?.id || null, guestId);
-      const db = await getDb();
-      await db
-        .update(schema.plans)
-        .set({
+      const saved = await commitWithBackup(ownedPlan, {
           title: result.bundle.prd?.project_name || ownedPlan.title,
           starterId: result.effectiveStarterId,
           briefJson: result.bundle.brief ? JSON.stringify(result.bundle.brief) : ownedPlan.briefJson,
           prdJson: result.bundle.prd ? JSON.stringify(result.bundle.prd) : ownedPlan.prdJson,
           roadmapJson: result.bundle.roadmap ? JSON.stringify(result.bundle.roadmap) : ownedPlan.roadmapJson,
           tasksJson: result.bundle.tasks ? JSON.stringify(result.bundle.tasks) : ownedPlan.tasksJson,
-          healthJson: JSON.stringify(result.health),
-          updatedAt: new Date()
-        })
-        .where(ownerFilter ? and(eq(schema.plans.id, ownedPlan.id), ownerFilter) : eq(schema.plans.id, ownedPlan.id));
+          healthJson: JSON.stringify(result.health)
+      }, `Sebelum: ${input.message.slice(0, 80)}`);
+      if (!saved) return NextResponse.json({ ok: false, error: "Sesi berubah atau sedang disimpan. Muat ulang sesi." }, { status: 409 });
+      ({ revision, revisionId } = saved);
 
       await appendChatMessage(ownedPlan.id, "user", input.message);
       await appendChatMessage(ownedPlan.id, "assistant", result.reply, {
@@ -200,6 +171,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       ok: true,
+      revision,
       reply: result.reply,
       bundle: result.bundle,
       health: result.health,

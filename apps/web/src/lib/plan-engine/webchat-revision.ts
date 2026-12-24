@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { normalizeRawBehavior } from "./worker-contract.ts";
 import { evaluatePlanHealthV2 } from "./health.ts";
 import { normId, normalizePlanV2, parsePlanBundle } from "./normalize.ts";
 import { applyRefinementWithCascade, findRefineTarget, RefinePatchResponseSchema } from "./refine.ts";
 import {
-  BlueprintSopSchema, BriefDocSchema, PrdDocSchema, RoadmapDocSchema, TasksDocSchema,
+  BlueprintSopSchema, BriefDocSchema, PrdDocSchema, RoadmapDocSchema, TaskItemSchema, TaskBehaviorSchema,
   type PlanBundle, type StarterBlueprintId
 } from "./schema.ts";
 
@@ -17,7 +18,12 @@ const documents = z.object({
   }).refine(nonempty).optional(),
   roadmap: RoadmapDocSchema.partial().refine(nonempty).optional(),
   tasks: z.preprocess(value => Array.isArray(value) ? { tasks: value } : value,
-    TasksDocSchema.partial().refine(nonempty)).optional()
+    z.object({
+      tasks: z.array(TaskItemSchema.extend({
+        // Inspect the raw assertion before Zod can discard an unsupported comparator.
+        behavior: z.preprocess(normalizeRawBehavior, TaskBehaviorSchema.optional())
+      }))
+    })).optional()
 });
 
 // Reserve explicit IDs first. A position in a shortened list is not a free feature ID.

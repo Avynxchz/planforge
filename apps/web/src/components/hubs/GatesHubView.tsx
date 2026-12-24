@@ -98,7 +98,7 @@ export const GatesHubView = memo(function GatesHubView({
   function commit(next: GatesConfigV2, silent = false) {
     setDraft(next);
     onSaveGates(next);
-    if (!silent) onToast("Pengaturan Gates & Watchlist tersimpan ke sesi");
+    if (!silent) onToast("Pengaturan Gates & Watchlist diperbarui di editor");
   }
 
   function addWatchItem(text: string) {

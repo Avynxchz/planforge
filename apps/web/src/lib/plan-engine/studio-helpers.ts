@@ -820,6 +820,7 @@ export function exportFullPlanMarkdown(
         for (const ac of t.acceptance_criteria) lines.push(`- [ ] ${ac}`);
       }
       if (t.verification) lines.push("", `**Verifikasi:** \`${t.verification}\``);
+      if (t.behavior) lines.push("", "**Browser behavior**", "```json", JSON.stringify(t.behavior, null, 2), "```");
       if (t.agent_prompt) lines.push("", `**Resep Eksekusi Agen:** ${t.agent_prompt}`);
       if (t.agent_hint) lines.push("", `> **Catatan Penting:** ${t.agent_hint}`);
       lines.push("");

@@ -285,8 +285,10 @@ export function reconcileEvidence(
   // If all work is complete but the final source has since changed, no
   // positional range can identify which obligations the edit affected.
   const latest = [...receipts].at(-1);
-  if (full.length && complete && !state.giliran && !pending.length && latest?.final && latest.candidate &&
-      latest.candidate !== candidate(latest.contract!)) pending.push(...current);
+  // Removing unfinished tasks can leave only periodic approvals. They never
+  // certified a final candidate. A human waiver remains a separate stop.
+  if (full.length && complete && !state.giliran && !pending.length && !skipped.size &&
+      (!latest?.final || latest.candidate !== candidate(latest.contract!))) pending.push(...current);
   function openReview(list: string[]) {
     if (!full.length || !list.length || state.giliran || state.fullHalt) return;
     const n = state.giliranKe = (state.giliranKe || 0) + 1;
@@ -326,7 +328,8 @@ export function reconcileEvidence(
     return current.has(job.id) && entry.evidence?.jobId === job.jobId && contracts.get(job.id) === job.contract
       ? entry : undefined;
   }
-  return { contracts, fullTiers, hardContract, seal, retire, review, openReview, coverage, reviewSeal, candidate, skipped, resultFor };
+  return { contracts, fullTiers, hardContract, seal, retire, review, openReview, coverage, reviewSeal, candidate,
+    skipped, resultFor, receipts, last, limits: policy.limits };
 }
 
 export function projectEvidence(root: string, plan: PlanBundle, state: WorkerStateDisk, policy?: Policy) {

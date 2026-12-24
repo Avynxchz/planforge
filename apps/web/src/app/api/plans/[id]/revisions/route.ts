@@ -5,6 +5,7 @@ import {
   listPlanRevisions,
   restorePlanRevision,
   snapshotPlanRevision,
+  PlanConflict,
   verifyOwnedPlan,
   type RevisionSnapshot
 } from "@/lib/plan-history";
@@ -67,18 +68,21 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       return NextResponse.json({ ok: true, revisionId, revisions });
     }
 
-    const restored = await restorePlanRevision(id, parsed.data.revisionId, user?.id || null, guestId);
+    if (!raw.revision) throw new PlanConflict();
+    const restored = await restorePlanRevision(id, parsed.data.revisionId, user?.id || null, guestId, raw.revision);
     if (!restored) {
       return NextResponse.json({ ok: false, error: "Revisi tidak ditemukan." }, { status: 404 });
     }
 
     return NextResponse.json({
       ok: true,
+      revision: restored.revision,
       snapshot: restored.snapshot,
       revisions: restored.revisions,
       messages: restored.messages
     });
   } catch (err) {
+    if (err instanceof PlanConflict) return NextResponse.json({ ok: false, error: "Sesi berubah atau sedang disimpan. Muat ulang sesi." }, { status: 409 });
     return NextResponse.json(
       { ok: false, error: formatSafeServerError(err, "Gagal memproses revisi sesi.") },
       { status: 500 }

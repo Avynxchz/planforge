@@ -1,7 +1,7 @@
 import type { PlanBundle, PrdDoc, RoadmapDoc, TasksDoc } from "./schema.ts";
 import { buildProjectDesignMarkdown } from "./design-system.ts";
 import { exportPrdToMarkdown, exportSopToMarkdown } from "./studio-helpers.ts";
-import { ensureWorkerReadyPlan, isHeavySsrProject } from "./worker-contract.ts";
+import { BehaviorContractError, ensureWorkerReadyPlan, isHeavySsrProject, validateTaskBehavior } from "./worker-contract.ts";
 
 export { ensureWorkerReadyPlan, exportSopToMarkdown };
 
@@ -676,6 +676,7 @@ export function buildZeroMcpCliKickoffPrompt(projectDir: string, rulesFile = "AG
 }
 
 export function buildResumePromptV2(params: {
+  delivery?: import("./delivery.ts").Delivery;
   projectDir: string;
   agentKey: string;
   connectMode?: ConnectMode;
@@ -694,10 +695,13 @@ export function buildResumePromptV2(params: {
   const progressBits = [
     `${params.doneTasks}/${params.totalTasks} task selesai`,
     params.lastTask ? `terakhir ${params.lastTask}` : "",
-    params.giliranCount ? `${params.giliranCount} GILIRAN tercatat` : ""
+    params.delivery ? `${params.giliranCount ?? 0} GILIRAN dibuka, ${params.delivery.acceptedGiliranCount} diterima` :
+      params.giliranCount ? `${params.giliranCount} GILIRAN tercatat` : "",
+    params.delivery && params.delivery.reasonCode !== "work" ? params.delivery.reasonText : ""
   ]
     .filter(Boolean)
     .join(" · ");
+  if (params.delivery?.retryTaskId) return `Folder ${normDir}. Baca ${agent.rules}. ${progressBits}\nCek node worker.mjs cli status sebelum melanjutkan.`;
   const nextLabel = params.pendingGiliranId
     ? `${params.pendingGiliranId} (gerbang penuh)`
     : params.nextTaskId
@@ -709,7 +713,7 @@ export function buildResumePromptV2(params: {
       `Lanjutkan autopilot PlanForge (baca ${agent.rules} & .planforge/DESIGN.md) lewat Mode Tanpa-MCP di folder ${normDir}.`,
       `Status ledger saat ini: ${progressBits}. Pekerjaan berikutnya: ${nextLabel}.`,
       `1. Jalankan \`node worker.mjs cli status\` di terminal dan pastikan proyek cocok.`,
-      `2. JANGAN mengulang task yang sudah selesai; langsung jalankan \`node worker.mjs cli next\` lalu ulangi loop (kerjakan -> verifikasi -> \`node worker.mjs cli done <ID> --proof "..."\`) sampai seluruh ${params.totalTasks} task selesai.`
+      `2. JANGAN mengulang task yang sudah selesai; langsung jalankan \`node worker.mjs cli next\` lalu ulangi loop (kerjakan -> verifikasi -> \`node worker.mjs cli done <ID> --proof "..."\`) sampai Worker mengonfirmasi semua task dan GILIRAN wajib lulus. Jika verifikasi berjalan, tunggu hasilnya. Patuhi BERHENTI.`
     ].join("\n");
   }
 
@@ -718,7 +722,7 @@ export function buildResumePromptV2(params: {
       `Lanjutkan autopilot PlanForge (baca ${agent.rules} & .planforge/DESIGN.md) menggunakan connector MCP global \`planforge\` dengan projectDir: "${normDir}".`,
       `Status ledger saat ini: ${progressBits}. Pekerjaan berikutnya: ${nextLabel}.`,
       `1. Panggil plan_status({ projectDir: "${normDir}" }) dan pastikan folder proyek cocok. Jika tidak cocok, STOP.`,
-      `2. JANGAN mengulang task yang sudah selesai; langsung panggil next_task({ projectDir: "${normDir}" }) lalu lanjutkan loop otomatis (kerjakan -> verifikasi -> mark_done -> next_task) sampai seluruh ${params.totalTasks} task selesai.`
+      `2. JANGAN mengulang task yang sudah selesai; langsung panggil next_task({ projectDir: "${normDir}" }) lalu lanjutkan loop otomatis (kerjakan -> verifikasi -> mark_done -> next_task) sampai Worker mengonfirmasi semua task dan GILIRAN wajib lulus. Jika verifikasi berjalan, tunggu hasilnya. Patuhi BERHENTI.`
     ].join("\n");
   }
 
@@ -726,7 +730,7 @@ export function buildResumePromptV2(params: {
     `Lanjutkan autopilot PlanForge (baca ${agent.rules}) menggunakan connector ${name}.`,
     `Status ledger saat ini: ${progressBits}. Pekerjaan berikutnya: ${nextLabel}.`,
     `1. Panggil plan_status dan pastikan folder proyek cocok (${normDir}). Jika tidak cocok, STOP.`,
-    `2. JANGAN mengulang task yang sudah selesai; langsung panggil next_task lalu lanjutkan loop otomatis (kerjakan -> verifikasi -> mark_done -> next_task) sampai seluruh ${params.totalTasks} task selesai.`
+    `2. JANGAN mengulang task yang sudah selesai; langsung panggil next_task lalu lanjutkan loop otomatis (kerjakan -> verifikasi -> mark_done -> next_task) sampai Worker mengonfirmasi semua task dan GILIRAN wajib lulus. Jika verifikasi berjalan, tunggu hasilnya. Patuhi BERHENTI.`
   ].join("\n");
 }
 
@@ -765,6 +769,7 @@ export function exportTasksToMarkdown(tasksDoc?: TasksDoc | null, projectName = 
       for (const ac of t.acceptance_criteria) lines.push(`- [ ] ${ac}`);
     }
     if (t.verification) lines.push(`\n**Verifikasi:** \`${t.verification}\``);
+    if (t.behavior) lines.push("", "**Browser behavior**", "```json", JSON.stringify(t.behavior, null, 2), "```");
     lines.push("");
   }
   return lines.join("\n").trim();
@@ -963,6 +968,10 @@ export function buildPlanforgeBundleFiles(params: {
   } = params;
   const gates = params.gates || defaultGatesConfig(agentKey);
   const prepared = ensureWorkerReadyPlan(bundle, { starterId, hasExistingProject, packageScripts });
+  for (const task of prepared.bundle.tasks?.tasks || []) {
+    const issue = validateTaskBehavior(task)[0];
+    if (issue) throw new BehaviorContractError(task.id + ": " + issue);
+  }
   const readyBundle = prepared.bundle;
   const fingerprint = planFingerprintV2(readyBundle);
   const projectName = readyBundle.prd?.project_name || readyBundle.brief?.project_name || "Proyek PlanForge";

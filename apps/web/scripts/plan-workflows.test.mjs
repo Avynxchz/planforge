@@ -1,3 +1,4 @@
+import { nilaiCheck } from "../../../src/worker/browser/checks.mjs";
 // Run after npm run build. Exercise the production routes with isolated SQLite and loopback HTTP.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -8,7 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { createClient } from "@libsql/client";
-import { defaultGatesConfig } from "../src/lib/plan-engine/connect-bundle.ts";
+import { buildPlanforgeBundleFiles, defaultGatesConfig } from "../src/lib/plan-engine/connect-bundle.ts";
+import { ProjectInstall } from "../src/lib/plan-engine/project-install.ts";
 import { getDemoPlanV2 } from "../src/lib/plan-engine/demo.ts";
 import { PRD_SECTIONS, readPrdSection } from "../src/lib/plan-engine/prd-sections.ts";
 import { buildWebChatRevisionPrompt } from "../src/lib/plan-engine/webchat-bridge.ts";
@@ -71,6 +73,10 @@ function request(route, body, method = body ? "POST" : "GET", guest = "guest_wor
   });
 }
 async function json(route, body, method, expected = 200) {
+  if ((method === "PATCH" || body?.action === "webchat-revise" || body?.action === "restore") && !body.revision) {
+    const session = route.split("/").slice(0, 2).join("/");
+    body = { ...body, revision: (await json(session)).plan.updatedAt };
+  }
   const res = await request(route, body, method);
   const data = await res.json();
   assert.equal(res.status, expected, route + " HTTP " + res.status + " " + (data.error || ""));
@@ -133,7 +139,7 @@ async function zip(gates, docs = demo) {
     const name = bytes.toString("utf8", i + 30, nameEnd);
     const start = nameEnd + bytes.readUInt16LE(i + 28);
     i = start + bytes.readUInt32LE(i + 18);
-    if (/^\.planforge\/(gates|plan)\.json$/.test(name)) files[name] = bytes.toString("utf8", start, i);
+    if (name === "PLANNING-LENGKAP.md" || /^\.planforge\/(gates|plan)\.json$/.test(name)) files[name] = bytes.toString("utf8", start, i);
   }
   return { files, disk: JSON.parse(files[".planforge/gates.json"]) };
 }
@@ -159,14 +165,27 @@ test("ZIP -> folder -> Studio -> ZIP preserves blocking gates, review order and 
     assert.deepEqual(again.reviews, disk.reviews);
     assert.deepEqual(again.limits, disk.limits);
   }
+  const route = "plans/" + imported.id;
+  const edited = structuredClone(saved.tasks);
+  edited.tasks[0].title = "Updated in Studio";
+  const receipt = await json(route, { tasks: edited }, "PATCH");
+  const conflict = await json("plans/open-folder", { projectDir }, "POST", 409);
+  assert.equal(conflict.revision, receipt.revision);
+  assert.deepEqual((await json(route)).plan.tasks, edited);
+  await json("plans/open-folder", { projectDir, replaceId: imported.id, revision: saved.updatedAt }, "POST", 409);
+  assert.deepEqual((await json(route)).plan.tasks, edited);
+  const reopened = await json("plans/open-folder", { projectDir, replaceId: imported.id, revision: receipt.revision });
+  assert.equal(reopened.plan.id, imported.id);
+  assert.deepEqual((await json(route)).plan.tasks, saved.tasks);
   fs.writeFileSync(path.join(projectDir, ".planforge/gates.json"), "{");
   await json("plans/open-folder", { projectDir }, "POST", 422);
   assert.deepEqual((await json("plans/" + imported.id)).plan.gates, saved.gates);
 });
 
-function generate(route, fields) {
+async function generate(route, fields) {
+  const revision = fields.revision ?? (await json(route)).plan.updatedAt;
   return request("plan/generate", {
-    provider: "custom", baseUrl, model: "fixture", config, sessionId: route.split("/")[1], ...fields
+    provider: "custom", baseUrl, model: "fixture", config, revision, sessionId: route.split("/")[1], ...fields
   });
 }
 
@@ -349,6 +368,60 @@ test("production reconnect and handoff preserve human instructions, config, snap
   assert.ok(read("worker.mjs").endsWith("// customized\n"));
 });
 
+for (const action of ["resume", "handoff"]) {
+  test("ordinary " + action + " preserves the installed limits, blocking build and UI proof", async () => {
+    const projectDir = fs.mkdtempSync(path.join(dir, action));
+    const gates = defaultGatesConfig("codex");
+    gates.autoScaleBudget = false;
+    Object.assign(gates.limits, { maxCallsPerRun: 1, maxCalls: 3, fullAtMilestoneEnd: true });
+    gates.fullEvery = 2;
+    gates.hardChecks = [{ id: "build", cmd: "npm run build:release", label: "Release", enabled: true, blocking: true }];
+    const bundle = structuredClone(demo);
+    bundle.tasks.tasks[3].verification = "npm run build";
+    const install = new ProjectInstall(projectDir);
+    for (const file of buildPlanforgeBundleFiles({ bundle, gates, packageScripts: ["dev", "build", "build:release"] })) {
+      if (file.path.endsWith(".json")) install.document(file.path, file.content);
+    }
+    install.apply();
+    fs.writeFileSync(path.join(projectDir, "package.json"), JSON.stringify({
+      scripts: { test: "node tests.cjs", build: "node build.cjs", "build:release": "node release.cjs" }
+    }));
+    const snapshot = () => ["gates", "plan"].map(name =>
+      fs.readFileSync(path.join(projectDir, ".planforge", name + ".json"), "utf8"));
+    const before = snapshot();
+    const policy = JSON.parse(before[0]);
+    assert.equal(policy.limits.maxCallsPerRun, 1);
+    assert.equal(policy.limits.maxCalls, 3);
+    assert.equal(policy.hard[0].cmd, "npm run build:release");
+    assert.equal(policy.hard[0].blocking, true);
+    const ui = JSON.parse(before[1]).tasks.tasks[3];
+    assert.ok(ui.behavior.server.cmd);
+    assert.equal(ui.verification, "npm run build");
+    const result = await json("connect/" + action, {
+      projectDir, agentKey: "codex", connectMode: "cli-only", targetAgentKey: "claude", targetConnectMode: "cli-only"
+    });
+    assert.deepEqual(snapshot(), before);
+    assert.match(result.recommendations.join(" "), /maxCallsPerRun/);
+    const cli = (...args) => execFileSync(process.execPath, ["worker.mjs", "cli", ...args], {
+      cwd: projectDir, encoding: "utf8", windowsHide: true
+    });
+    assert.match(cli("next"), /^TASK T-001:/m);
+    const ledger = () => JSON.parse(fs.readFileSync(path.join(projectDir, ".planforge/state.json"), "utf8"));
+    const issued = ledger();
+    const stopped = await json("connect/" + action, {
+      projectDir, agentKey: "codex", connectMode: "cli-only", targetAgentKey: "claude", targetConnectMode: "cli-only"
+    });
+    assert.equal(stopped.progress.delivery.reasonCode, "budget");
+    assert.match(stopped[action + "Prompt"], /maxCallsPerRun/);
+    assert.doesNotMatch(stopped[action + "Prompt"], /cli next|next_task/);
+    assert.equal((await json("monitor/status", { projectDir })).stoppage.reasonCode, "budget");
+    assert.equal(ledger().runId, issued.runId);
+    assert.equal(ledger().mcpCalls, 1);
+    assert.match(cli("next"), /BERHENTI.*maxCallsPerRun/);
+    assert.deepEqual(snapshot(), before);
+  });
+}
+
 test("Connect, Monitor, Resume and Handoff agree on manual, verified and retired evidence", async () => {
   const projectDir = path.join(dir, "evidence");
   fs.mkdirSync(projectDir);
@@ -368,6 +441,10 @@ test("Connect, Monitor, Resume and Handoff agree on manual, verified and retired
   const resume = { projectDir, agentKey: "codex", connectMode: "cli-only", optimizeAntiTimeout: false };
   const handoff = { projectDir, targetAgentKey: "claude", targetConnectMode: "cli-only", optimizeAntiTimeout: false };
   const monitor = () => json("monitor/status", { projectDir });
+  const fallback = await json("monitor/status", { fallbackTasks: docs.tasks.tasks });
+  assert.equal(fallback.source, "session-db");
+  assert.equal(fallback.kpi.done, 2);
+  assert.equal(fallback.stoppage, undefined);
   put("check.cjs", 'console.log("verified")');
   await json("connect/local", local);
   const initial = await monitor();
@@ -389,6 +466,7 @@ test("Connect, Monitor, Resume and Handoff agree on manual, verified and retired
     const result = await json("connect/resume", resume);
     assert.equal(result.progress.done, 0);
     assert.equal(result.progress.nextTaskId, "T-001");
+    assert.match(result.resumePrompt, /T-001 \(invalidated\)/);
     assert.equal((await json("connect/handoff", handoff)).progress.done, 0);
     assert.equal((await monitor()).tasks[0].evidence, "invalidated");
     assert.equal(ledger().tasks["T-001"].finishedAt, undefined);
@@ -401,6 +479,46 @@ test("Connect, Monitor, Resume and Handoff agree on manual, verified and retired
   await json("connect/local", local);
   for (const id of ["T-001", "T-002"]) cli("done", id, "--proof", "node check.cjs -> verified");
   const turn = ledger().giliran.id;
+  // The two task certificates cannot approve the mandatory audit. Compare
+  // each surface against the persisted transition, including a fresh read.
+  async function compare(reason, pending, opened, accepted, canResume, expected, done = 2) {
+    const status = cli("status");
+    assert.match(status, expected);
+    assert.match(status, new RegExp("GILIRAN diterima: " + accepted));
+    if (!canResume) assert.doesNotMatch(status, /ambil lewat next_task/);
+    const snapshot = await monitor();
+    assert.equal(snapshot.kpi.done, done);
+    assert.equal(snapshot.pendingGiliranId, pending);
+    assert.equal(snapshot.giliranCount, opened);
+    assert.equal(snapshot.delivery.acceptedGiliranCount, accepted);
+    assert.equal(snapshot.stoppage.reasonCode, reason);
+    assert.equal(snapshot.stoppage.state === "completed", reason === "completed");
+    assert.equal(snapshot.stoppage.recommendedTargets.length > 0, canResume);
+    assert.match(snapshot.stoppage.headline + " " + snapshot.stoppage.reasonText, expected);
+    for (const [action, input] of [["resume", resume], ["handoff", handoff]]) {
+      const result = await json("connect/" + action, input, "POST", reason === "verifying" ? 409 : 200);
+      assert.equal(result.progress.done, done);
+      assert.equal(result.progress.pendingGiliranId, pending);
+      assert.equal(result.progress.giliranCount, opened);
+      assert.deepEqual(result.progress.delivery, snapshot.delivery);
+      const prompt = result[action + "Prompt"];
+      assert.match(prompt, expected);
+      assert.match(prompt, new RegExp(opened + " GILIRAN dibuka, " + accepted + " diterima"));
+      if (canResume) assert.match(prompt, /cli next/);
+      else {
+        assert.deepEqual(result.actionsApplied, []);
+        assert.doesNotMatch(prompt + JSON.stringify(result.tutorialSteps), /cli next|next_task|task berikutnya|Ctrl\+V/);
+      }
+    }
+    assert.deepEqual((await monitor()).delivery, snapshot.delivery);
+  }
+  const job = ".planforge/verify-job.json";
+  const previous = fs.readFileSync(path.join(projectDir, job));
+  put(job, JSON.stringify({ jobId: "vj_active", id: turn, isGiliran: true, pid: process.pid, status: "running" }));
+  await compare("verifying", turn, 1, 0, false, /verify-status vj_active/);
+  assert.match(cli("next"), /vj_active/);
+  put(job, previous);
+  await compare("review_pending", turn, 1, 0, true, /GILIRAN-1/);
   const pending = await monitor();
   assert.equal(pending.pendingGiliranId, turn);
   assert.notEqual(pending.stoppage.state, "completed");
@@ -409,9 +527,219 @@ test("Connect, Monitor, Resume and Handoff agree on manual, verified and retired
   cli("done", turn, "--proof", candidate + '\naudit: {"status":"PASS","evidence":["node check.cjs -> exit 0"]}');
   assert.deepEqual(ledger().history.at(-1).cek, ["T-001=OK", "T-002=OK"]);
   assert.equal((await monitor()).stoppage.state, "completed");
+  handoff.targetAgentKey = "cursor";
+  await compare("completed", null, 1, 1, false, /Proyek terverifikasi/);
   put("code.js", "changed after review\n");
   assert.notEqual((await monitor()).stoppage.state, "completed");
   cli("status");
+  const reopened = ledger().giliran.id;
+  const fresh = cli("next").match(/candidate: [0-9a-f]{64}/)[0];
+  assert.throws(() => cli("done", reopened, "--proof", fresh + '\naudit: {"status":"REJECT","evidence":[]}'));
+  await compare("failed_gate", reopened, 2, 1, true, /REJECT/);
+  cli("failed", reopened, "needs owner");
+  const halt = ledger();
+  await compare("human_halt", reopened, 2, 1, false, /giliran --ulang/);
+  assert.deepEqual(ledger(), halt);
   execFileSync(process.execPath, ["worker.mjs", "giliran", "--lewati"], { cwd: projectDir, windowsHide: true });
   assert.notEqual((await monitor()).stoppage.state, "completed");
+  await compare("waived", null, 2, 1, false, /dilewati manusia/);
+  put("check.cjs", "process.exit(1)");
+  assert.throws(() => cli("done", "T-001", "--proof", "node check.cjs -> failed"));
+  await compare("failed_gate", null, 2, 1, true, /Verifikasi gagal.*T-001/, 0);
+  cli("blocked", "T-001", "needs input");
+  const blocked = await monitor();
+  assert.equal(blocked.activeTask, null);
+  assert.equal(blocked.delivery.retryTaskId, "T-001");
+  assert.match(cli("next"), /BERHENTI.*T-001/);
+  const recovery = await json("connect/handoff", handoff);
+  assert.match(recovery.handoffPrompt, /cli retry T-001/);
+  assert.doesNotMatch(recovery.handoffPrompt, /cli next/);
+  assert.equal((await json("connect/resume", { ...resume, retryTaskId: "T-001" })).progress.done, 0);
+  assert.match(cli("next"), /TASK T-001/);
+});
+
+// Phase 02D: observe both the HTTP acknowledgement and a separate read.
+test("02D save, reopen, prepare and evaluate the actual Worker ZIP", async () => {
+  const docs = structuredClone(demo);
+  const checks = [
+    { type: "text", selector: "main", equals: "Paid" },
+    { type: "text", selector: "main", contains: "Paid" },
+    { type: "attr", selector: "#amount", name: "data-id", equals: "012", contains: "12" },
+    { type: "text", selector: "aside", matches: " USD " },
+    { type: "count", selector: "li", min: 0, max: 2 },
+    { type: "url", equals: "https://example.org/paid?" },
+    { type: "request", urlContains: "paid/" },
+    { type: "count", selector: "button" }
+  ];
+  docs.tasks.tasks[1].behavior = { url: "https://example.org/paid?", checks };
+  const route = await plan(docs);
+  const saved = (await json(route)).plan;
+  assert.deepEqual(saved.tasks, docs.tasks);
+  const prepared = await json("plan/health", { docs: saved });
+  const { files } = await zip(undefined, prepared.bundle);
+  const exported = JSON.parse(files[".planforge/plan.json"]);
+  assert.match(files["PLANNING-LENGKAP.md"], /"equals":\s*"Paid"/);
+  const behavior = exported.tasks.tasks.find(t => t.id === "T-002").behavior;
+  const results = behavior.checks.slice(0, 2).map(c =>
+    ["Paid", "Not Paid"].map(teks => nilaiCheck(c, { ada: true, teks }, {}).pass));
+  assert.deepEqual(checks.slice(0, 2).map(c => nilaiCheck(c, { ada: true, teks: "Not Paid" }, {}).pass), [false, true]);
+  console.log("02D exported", behavior, results, prepared.fixes);
+  assert.deepEqual(results, [[true, false], [true, true]]);
+  assert.equal(behavior.url, docs.tasks.tasks[1].behavior.url);
+  assert.deepEqual(behavior.checks, [...checks.slice(0,-1), { ...checks.at(-1), min: 1 }]);
+});
+
+test("02D unrepresentable checks cannot silently become Worker defaults", async () => {
+  for (const extra of [
+    { type: "request", urlContains: "/pay", status: 201 },
+    { type: "request", urlContains: "/pay", urlMatches: "complete$" },
+    { type: "text", selector: "main", matches: "[" },
+    { type: "unknown" }
+  ]) {
+    const docs = structuredClone(demo);
+    docs.tasks.tasks[1].behavior = { url: "https://example.org/", checks: [
+      { type: "text", selector: "main", equals: "Paid" }, extra
+    ] };
+    const failed = await json("connect/export", { docs }, "POST", 422);
+    assert.match(failed.error, /checks\[1\]/);
+  }
+});
+
+test("02D Web Chat validates checks before schema defaults and unknown field removal", async () => {
+  const route = await plan(demo);
+  const tasks = structuredClone(demo.tasks);
+  const check = { type: "text", selector: "#root", contains: "Paid", notContains: "Not Paid" };
+  tasks.tasks[1].behavior = { url: "https://example.org", checks: [check] };
+  const error = await json(route + "/chat", revision({ tasks }), "POST", 422);
+  assert.match(error.error, /notContains/);
+  assert.deepEqual((await json(route)).plan.tasks, demo.tasks);
+  tasks.tasks[1].behavior.checks = [{ type: "textContains", expected: " Paid " }];
+  await json(route + "/chat", revision({ tasks }));
+  assert.deepEqual((await json(route)).plan.tasks.tasks[1].behavior.checks, [
+    { type: "text", selector: "body", contains: " Paid " }
+  ]);
+});
+
+test("02D explicit obligations survive repair", async () => {
+  const docs = structuredClone(demo);
+  const t = docs.tasks.tasks[1];
+  Object.assign(t, { ui: true, layer: "ui", files_or_areas: ["index.html"] });
+  t.depends_on = ["T-001", "T-099"];
+  t.verification = "npm run test:e2e";
+  t.behavior = { url: "https://example.org/", checks: [
+    { type: "text", selector: "main", equals: "Paid" }, { type: "text", selector: "aside", matches: "[" }
+  ] };
+  const result = await json("plan/repair", { provider: "demo", config, docs });
+  const repaired = result.bundle.tasks.tasks[1];
+  console.log("02D repair", repaired.depends_on, repaired.verification, repaired.behavior.checks, result.health.score);
+  assert.deepEqual(repaired.depends_on, t.depends_on);
+  assert.equal(repaired.verification, t.verification);
+  assert.deepEqual(repaired.behavior.checks, t.behavior.checks);
+  assert.equal(result.health.ready, false);
+});
+
+test("02D accepted edit, rejected payload and delayed older edit", async () => {
+  const route = await plan(demo);
+  const read = async () => (await json(route)).plan;
+  const revision = (await read()).updatedAt;
+  const delayed = () => request(route, { title: "older", revision }, "PATCH");
+  const newer = await json(route, { title: "accepted", revision }, "PATCH");
+  assert.ok(newer.ok);
+  const accepted = await read();
+  assert.equal(accepted.title, "accepted");
+  assert.equal(newer.revision, accepted.updatedAt);
+  assert.ok(newer.revision > revision);
+  assert.equal((await request(route, { title: "foreign", revision: newer.revision }, "PATCH", "guest_otherperson")).status, 404);
+  const bad = await json(route, { revision: accepted.updatedAt, title: "rejected", gates: "invalid" }, "PATCH", 400);
+  assert.equal(bad.ok, false);
+  assert.deepEqual(await read(), accepted);
+  const old = await delayed();
+  console.log("02D writes", newer.ok, bad.error, old.status, (await read()).title);
+  assert.equal(old.status, 409);
+  assert.deepEqual(await read(), accepted);
+  assert.equal((await request(route, { title: "unversioned" }, "PATCH")).status, 428);
+});
+
+test("02D generation cannot replace a newer accepted edit", { timeout: 30000 }, async () => {
+  const route = await plan(demo);
+  const revision = (await json(route)).plan.updatedAt;
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  answers.push(() => { started.resolve(); return release.promise; });
+  const pending = generate(route, { stage: "roadmap", docs: demo, revision });
+  try {
+    await started.promise;
+    await json(route, { title: "edited during generation", revision }, "PATCH");
+  } finally { release.resolve(demo.roadmap); }
+  const res = await pending;
+  const saved = (await json(route)).plan;
+  console.log("02D generation", res.status, saved.title);
+  assert.equal(res.status, 409);
+  assert.equal(saved.title, "edited during generation");
+});
+
+test("02D interrupted milestones retain accepted tasks on restart", async () => {
+  const docs = { ...demo, tasks: null };
+  const route = await plan(docs);
+  const read = async () => (await json(route)).plan;
+  const chunk = (milestoneIndex, docs) => generate(route, { stage: "tasks", milestoneIndex, docs });
+  answers.push(() => ({ tasks: [demo.tasks.tasks[0]] }), () => null);
+  assert.equal((await chunk(0, docs)).status, 200);
+  const first = await read();
+  assert.equal(first.tasks.tasks.length, 1);
+  assert.equal(first.status, "tasks:1");
+  assert.ok(!(await chunk(1, first)).ok);
+  assert.deepEqual(await read(), first);
+  const edit = structuredClone(first.tasks);
+  edit.tasks[0].title = "accepted first task";
+  await json(route, { tasks: edit, revision: first.updatedAt }, "PATCH");
+  const edited = await read();
+  const before = calls;
+  answers.push(() => ({ tasks: [demo.tasks.tasks[1]] }));
+  const restart = await chunk(0, edited);
+  console.log("02D restart", restart.status, calls - before, (await read()).tasks.tasks[0].title);
+  assert.equal(restart.status, 409);
+  assert.equal(calls, before);
+  assert.deepEqual((await read()).tasks, edit);
+  assert.equal((await chunk(1, edited)).status, 200);
+  const resumed = await read();
+  assert.deepEqual(resumed.tasks.tasks[0], edit.tasks[0]);
+  assert.equal(resumed.tasks.tasks.length, 2);
+  assert.equal(resumed.status, docs.roadmap.milestones.length === 2 ? "ready" : "tasks:2");
+});
+
+test("02D rejected restores cannot publish or prune backups", async () => {
+  const route = await plan(demo);
+  const { revisionId } = await json(route + "/revisions", { action: "snapshot", note: "original" });
+  const { revision } = await json(route, { title: "changed" }, "PATCH");
+  const restore = () => request(route + "/revisions", { revisionId, revision, action: "restore" });
+  const responses = await Promise.all([restore(), restore()]);
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+  const history = await json(route + "/chat");
+  assert.equal(history.revisions.length, 2);
+  assert.equal(history.messages.length, 1);
+  assert.notEqual((await json(route)).plan.title, "changed");
+});
+
+test("02D invalid recovery preserves disk bytes, valid retry publishes once", async () => {
+  const projectDir = path.join(dir, "retry");
+  fs.mkdirSync(projectDir);
+  await json("connect/local", { projectDir, docs: demo, connectMode: "cli-only" });
+  execFileSync(process.execPath, ["worker.mjs", "cli", "blocked", "T-001", "input"], { cwd: projectDir, windowsHide: true });
+  const pf = path.join(projectDir, ".planforge");
+  const planPath = path.join(pf, "plan.json");
+  const original = fs.readFileSync(planPath);
+  const bytes = () => Object.fromEntries([...fs.readdirSync(pf).filter(f => fs.statSync(path.join(pf,f)).isFile()), "../worker.mjs"]
+    .map(f => [f, fs.readFileSync(path.join(pf,f))]));
+  const state = () => JSON.parse(bytes()["state.json"]);
+  const before = state();
+  const retry = { projectDir, connectMode: "cli-only", retryTaskId: "T-001" };
+  fs.writeFileSync(planPath, "{");
+  const invalid = bytes();
+  await json("connect/resume", retry, "POST", 409);
+  assert.deepEqual(bytes(), invalid);
+  fs.writeFileSync(planPath, original);
+  await json("connect/resume", retry);
+  console.log("02D recovery", before.rev, before.tasks["T-001"].status, state().rev, state().tasks["T-001"].status);
+  assert.equal(state().tasks["T-001"].status, "dikerjakan");
+  assert.equal(state().rev, before.rev + 1);
 });

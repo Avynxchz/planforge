@@ -1,16 +1,15 @@
 import { gitSummary } from "@/lib/plan-engine/monitor-helpers";
-import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser, getGuestId } from "@/lib/auth";
-import { getDb, schema } from "@/lib/db";
-import { buildPlanOwnerFilter, verifyOwnedPlan } from "@/lib/plan-history";
+import { commitPlan, verifyOwnedPlan } from "@/lib/plan-history";
 import {
   buildAgentHandoffPrompt,
   buildBeginnerHandoffTutorial
 } from "@/lib/plan-engine/agent-handoff";
 import {
   detectCurrentAgentOnDisk,
+  recoveryStatus,
   prepareSafeResumeAndHandoffOnDisk
 } from "@/lib/plan-engine/agent-handoff-server";
 import {
@@ -69,6 +68,13 @@ export async function POST(req: Request) {
     }
 
     const projectDir = pathCheck.normalized;
+    const { planId } = parsed.data;
+    const user = planId ? await getCurrentUser() : null;
+    const owned = planId ? await verifyOwnedPlan(planId, user?.id || null, user ? null : await getGuestId()) : null;
+    if (planId && !owned) return NextResponse.json({ ok: false, error: "Sesi tidak ditemukan." }, { status: 404 });
+    if (owned && owned.updatedAt.toISOString() !== raw.revision) {
+      return NextResponse.json({ ok: false, error: "Sesi berubah. Muat ulang sesi." }, { status: 409 });
+    }
     const install = new ProjectInstall(projectDir);
     install.worker();
     const targetAgentKey = CONNECT_AGENTS[parsed.data.targetAgentKey]
@@ -88,6 +94,13 @@ export async function POST(req: Request) {
 
     const { diskPlan, actionsApplied, workerProcess, progress } = prepared;
     const fromAgentKey = detectCurrentAgentOnDisk(projectDir, parsed.data.fromAgentKey || null);
+    const status = recoveryStatus(prepared);
+    if (status) return NextResponse.json({
+      ...status, projectDir, fromAgentKey, targetAgentKey, targetAgentLabel: targetAgent.label,
+      rulesFile: targetAgent.rules, serverName: null,
+      targetConnectMode: parsed.data.targetConnectMode, globalAutoInstalled: false, handoffPrompt: status.summary,
+      tutorialSteps: [], connectMeta: null
+    }, { status: status.ok ? 200 : 409 });
     const projectName = diskPlan.prd?.project_name || diskPlan.brief?.project_name || "Proyek PlanForge";
 
     // Resolve connection mode: Codex CLI & generic terminal default cleanly to cli-only if project-specific MCP isn't supported globally
@@ -103,9 +116,7 @@ export async function POST(req: Request) {
     }
 
     const rulesFile = targetAgent.rules;
-    const nextLabel = progress.pendingGiliranId
-      ? `${progress.pendingGiliranId} -> ${progress.nextTaskId || "berikutnya"}`
-      : progress.nextTaskId || "task berikutnya";
+    const nextLabel = progress.delivery.retryTaskId || progress.pendingGiliranId || progress.nextTaskId || "task berikutnya";
 
     const kickoffPrompt =
       effectiveMode === "global-mcp"
@@ -116,6 +127,7 @@ export async function POST(req: Request) {
     install.agent(targetAgentKey, effectiveMode, projectName, kickoffPrompt);
 
     const handoffPrompt = buildAgentHandoffPrompt({
+      delivery: progress.delivery,
       projectDir,
       fromAgentKey,
       targetAgentKey,
@@ -132,7 +144,8 @@ export async function POST(req: Request) {
 
     install.document(".planforge/RESUME.txt", handoffPrompt + "\n");
     const updatePointer = effectiveMode === "global-mcp" ? prepareActiveProjectPointer(projectDir) : null;
-    for (const file of install.apply()) actionsApplied.push("Memperbarui " + file);
+    const installed = install.apply();
+    for (const file of installed) actionsApplied.push("Memperbarui " + file);
 
     // Configure connector according to effectiveMode
     let globalAutoInstalled = false;
@@ -173,7 +186,8 @@ export async function POST(req: Request) {
           : mcpServerNameV2(projectDir);
 
     const needsIdeReload =
-      effectiveMode === "project-mcp" || globalAutoInstalled || workerProcess.state !== "running";
+      effectiveMode === "project-mcp" || globalAutoInstalled || workerProcess.state !== "running" ||
+      (effectiveMode === "global-mcp" && installed.includes("worker.mjs"));
 
     const tutorialSteps = buildBeginnerHandoffTutorial({
       projectDir,
@@ -196,27 +210,15 @@ export async function POST(req: Request) {
       connectMode: effectiveMode
     };
 
-    // Persist new connectMeta.agentKey & targetAgent into plan DB row if owned
-    if (parsed.data.planId) {
-      const user = await getCurrentUser();
-      const guestId = user ? null : await getGuestId();
-      const owned = await verifyOwnedPlan(parsed.data.planId, user?.id || null, guestId);
-      if (owned) {
-        const ownerFilter = buildPlanOwnerFilter(user?.id || null, guestId);
-        const db = await getDb();
-        await db
-          .update(schema.plans)
-          .set({
-            targetAgent: targetAgent.label,
-            connectMetaJson: JSON.stringify(updatedConnectMeta),
-            updatedAt: new Date()
-          })
-          .where(ownerFilter ? and(eq(schema.plans.id, owned.id), ownerFilter) : eq(schema.plans.id, owned.id));
-      }
-    }
+    const revision = owned ? await commitPlan(owned, {
+      targetAgent: targetAgent.label,
+      connectMetaJson: JSON.stringify(updatedConnectMeta)
+    }) : undefined;
 
     return NextResponse.json({
       ok: true,
+      revision,
+      ...(owned && !revision ? { warning: "Folder diperbarui tetapi sesi berubah dan belum disimpan." } : {}),
       projectDir,
       fromAgentKey,
       targetAgentKey,
@@ -227,6 +229,7 @@ export async function POST(req: Request) {
       needsIdeReload,
       globalAutoInstalled,
       actionsApplied,
+      recommendations: prepared.recommendations,
       handoffPrompt,
       tutorialSteps,
       connectMeta: updatedConnectMeta,

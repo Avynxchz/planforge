@@ -1,5 +1,6 @@
 import { CONNECT_AGENTS, mcpServerNameV2, type ConnectMode } from "./connect-bundle.ts";
 import type { WorkerProcessStatus } from "./monitor-helpers.ts";
+import type { Delivery } from "./delivery.ts";
 
 export interface HandoffTutorialStep {
   step: number;
@@ -11,6 +12,7 @@ export interface HandoffTutorialStep {
 export interface ExecutionStoppageSignal {
   state: "active" | "likely_stopped" | "idle_standby" | "not_started" | "completed";
   reasonCode:
+    | Delivery["reasonCode"]
     | "none"
     | "completed"
     | "not_started"
@@ -66,6 +68,7 @@ export function recommendTargetAgents(currentAgentKey: string): string[] {
 }
 
 export function buildAgentHandoffPrompt(params: {
+  delivery?: Delivery;
   projectDir: string;
   fromAgentKey?: string | null;
   targetAgentKey: string;
@@ -89,13 +92,16 @@ export function buildAgentHandoffPrompt(params: {
     remaining > 0 ? `${remaining} task tersisa` : "semua task dikerjakan",
     params.gitSummary || "Git: belum dikonfirmasi, periksa state.json dan git status",
     params.lastTask ? `terakhir ${params.lastTask}` : "",
-    params.giliranCount ? `${params.giliranCount} GILIRAN tercatat` : ""
+    params.delivery ? `${params.giliranCount ?? 0} GILIRAN dibuka, ${params.delivery.acceptedGiliranCount} diterima` :
+      params.giliranCount ? `${params.giliranCount} GILIRAN tercatat` : "",
+    params.delivery && params.delivery.reasonCode !== "work" ? params.delivery.reasonText : ""
   ]
     .filter(Boolean)
     .join(" · ");
 
+  if (params.delivery?.retryTaskId) return `Folder ${normDir}. Baca ${targetAgent.rules}. ${progressSummary}\nCek node worker.mjs cli status sebelum melanjutkan.`;
   const nextLabel = params.pendingGiliranId
-    ? `${params.pendingGiliranId} (gerbang review berkala sebelum lanjut ke ${params.nextTaskId || "task berikutnya"})`
+    ? `${params.pendingGiliranId} (gerbang penuh)`
     : params.nextTaskId
       ? `${params.nextTaskId}${params.nextTaskTitle ? ` (${params.nextTaskTitle})` : ""}`
       : "task berikutnya";
@@ -109,7 +115,7 @@ export function buildAgentHandoffPrompt(params: {
       `${handoffOrigin}Baca ${targetAgent.rules} & .planforge/DESIGN.md di folder ${normDir} (Mode Tanpa-MCP / Terminal CLI).`,
       `Status ledger saat ini: ${progressSummary}. Pekerjaan berikutnya: ${nextLabel}.`,
       `1. Jalankan \`node worker.mjs cli status\` di terminal dan pastikan folder proyek cocok.`,
-      `2. JANGAN mengulang atau merusak ${params.doneTasks} task yang sudah selesai; langsung jalankan \`node worker.mjs cli next\`, kerjakan tugas/GILIRAN tersebut sampai hijau, lalu laporkan \`node worker.mjs cli done <ID> --proof "<bukti nyata>"\` berulang hingga seluruh ${params.totalTasks} task selesai.`
+      `2. JANGAN mengulang atau merusak ${params.doneTasks} task yang sudah selesai; langsung jalankan \`node worker.mjs cli next\`, kerjakan tugas/GILIRAN tersebut sampai hijau, lalu laporkan \`node worker.mjs cli done <ID> --proof "<bukti nyata>"\` berulang hingga Worker mengonfirmasi semua task dan GILIRAN wajib lulus. Jika verifikasi berjalan, tunggu hasilnya. Patuhi BERHENTI.`
     ].join("\n");
   }
 
@@ -118,7 +124,7 @@ export function buildAgentHandoffPrompt(params: {
       `${handoffOrigin}Baca ${targetAgent.rules} & .planforge/DESIGN.md, gunakan connector MCP global \`planforge\` dengan parameter projectDir: "${normDir}".`,
       `Status ledger saat ini: ${progressSummary}. Pekerjaan berikutnya: ${nextLabel}.`,
       `1. Panggil plan_status({ projectDir: "${normDir}" }) untuk memastikan folder proyek cocok. Jika berbeda, STOP.`,
-      `2. JANGAN mengulang ${params.doneTasks} task yang sudah selesai; langsung panggil next_task({ projectDir: "${normDir}" }) lalu ulangi loop otomatis (kerjakan -> verifikasi -> mark_done -> pantau verify_status jika status running) sampai seluruh ${params.totalTasks} task selesai.`
+      `2. JANGAN mengulang ${params.doneTasks} task yang sudah selesai; langsung panggil next_task({ projectDir: "${normDir}" }) lalu ulangi loop otomatis (kerjakan -> verifikasi -> mark_done -> pantau verify_status jika status running) sampai Worker mengonfirmasi semua task dan GILIRAN wajib lulus. Jika verifikasi berjalan, tunggu hasilnya. Patuhi BERHENTI.`
     ].join("\n");
   }
 
@@ -127,7 +133,7 @@ export function buildAgentHandoffPrompt(params: {
     `${handoffOrigin}Baca ${targetAgent.rules} & .planforge/DESIGN.md, gunakan connector ${serverName}.`,
     `Status ledger saat ini: ${progressSummary}. Pekerjaan berikutnya: ${nextLabel}.`,
     `1. Panggil plan_status dan pastikan folder proyek cocok (${normDir}). Jika tidak cocok, STOP.`,
-    `2. JANGAN mengulang ${params.doneTasks} task yang sudah selesai; langsung panggil next_task lalu lanjutkan loop otomatis (kerjakan -> verifikasi -> mark_done -> pantau verify_status jika status running) sampai seluruh ${params.totalTasks} task selesai.`
+    `2. JANGAN mengulang ${params.doneTasks} task yang sudah selesai; langsung panggil next_task lalu lanjutkan loop otomatis (kerjakan -> verifikasi -> mark_done -> pantau verify_status jika status running) sampai Worker mengonfirmasi semua task dan GILIRAN wajib lulus. Jika verifikasi berjalan, tunggu hasilnya. Patuhi BERHENTI.`
   ].join("\n");
 }
 
@@ -169,7 +175,7 @@ export function buildBeginnerHandoffTutorial(params: {
       step: 1,
       done: true,
       title: `Progres dari ${fromLabel} di Ledger`,
-      detail: `${params.doneTasks} dari ${params.totalTasks} task sudah tercatat di .planforge/state.json. Periksa status Git secara terpisah. Sisa ${remaining} task (mulai dari ${params.nextLabel}) tidak mengulang dari awal.`
+      detail: `${params.doneTasks} dari ${params.totalTasks} task sudah tercatat di .planforge/state.json. Periksa status Git secara terpisah. Sisa ${remaining} task. Periksa ${params.nextLabel}.`
     },
     {
       step: 2,
@@ -184,12 +190,13 @@ export function buildBeginnerHandoffTutorial(params: {
     {
       step: 4,
       title: `Tempel Prompt Sambung di Chat ${targetAgent.label}`,
-      detail: `Prompt sambung sudah otomatis disalin ke clipboard (bisa salin ulang di bawah). Buka chat baru di ${targetAgent.label} -> tekan Ctrl+V -> Enter. Agen langsung melanjutkan tepat dari ${params.nextLabel}!`
+      detail: `Prompt sambung sudah otomatis disalin ke clipboard (bisa salin ulang di bawah). Buka chat baru di ${targetAgent.label} -> tekan Ctrl+V -> Enter. Cek status sebelum melanjutkan dari ${params.nextLabel}.`
     }
   ];
 }
 
 export function classifyStoppageFromMetrics(params: {
+  delivery?: Delivery;
   workerProcess: WorkerProcessStatus;
   done: number;
   inProgress: number;
@@ -206,7 +213,8 @@ export function classifyStoppageFromMetrics(params: {
   reviewBlocked?: boolean;
 }): ExecutionStoppageSignal {
   const remainingTasks = Math.max(0, params.total - params.done);
-  const allCompleted = params.total > 0 && remainingTasks === 0 && params.failed === 0 &&
+  const allCompleted = params.delivery ? params.delivery.reasonCode === "completed" :
+    params.total > 0 && remainingTasks === 0 && params.failed === 0 &&
     !params.hasActiveVerifyJob && !params.pendingGiliranId && !params.reviewBlocked;
   const agentLabel = CONNECT_AGENTS[params.detectedAgentKey]?.label || params.detectedAgentKey;
   const recommendedTargets = recommendTargetAgents(params.detectedAgentKey);
@@ -217,6 +225,16 @@ export function classifyStoppageFromMetrics(params: {
     params.calls > 0 ||
     Boolean(params.pendingGiliranId);
 
+  const delivery = params.delivery;
+  if (delivery && delivery.reasonCode !== "work") {
+    const state = allCompleted ? "completed" : delivery.reasonCode === "verifying" ? "active" : "likely_stopped";
+    return {
+      state, reasonCode: delivery.reasonCode, headline: delivery.headline, reasonText: delivery.reasonText,
+      detectedAgentKey: params.detectedAgentKey, lastActivityAt: params.lastActivityAt, idleMinutes: params.idleMinutes,
+      rateLimitDetected: false, rateLimitEvidence: null, doneTasks: params.done, totalTasks: params.total,
+      remainingTasks, pendingGiliranId: params.pendingGiliranId, recommendedTargets: delivery.canResume ? recommendedTargets : []
+    };
+  }
   if (params.reviewBlocked && remainingTasks === 0) {
     return {
       state: "likely_stopped", reasonCode: "failed_gate", headline: "Review belum disetujui",
